@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="docker-compose.yml" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Hemou.Api/Hemou.Api.csproj" />
+    <Project Path="src/Hemou.Core/Hemou.Core.csproj" />
+    <Project Path="src/Hemou.Infrastructure/Hemou.Infrastructure.csproj" />
+  </Folder>
+</Solution>

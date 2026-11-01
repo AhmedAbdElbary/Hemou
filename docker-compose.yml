@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: hemou-pg
+    environment:
+      POSTGRES_DB: hemou
+      POSTGRES_USER: hemou
+      POSTGRES_PASSWORD: dev_only_change_me
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - hemou_pg_data:/var/lib/postgresql/data
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: hemou-ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - hemou_ollama_data:/root/.ollama
+
+volumes:
+  hemou_pg_data:
+  hemou_ollama_data:
