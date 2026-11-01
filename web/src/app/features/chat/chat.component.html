@@ -1,0 +1,40 @@
+<main class="chat">
+  <header class="chat-header">
+    <h1>Hemou</h1>
+  </header>
+
+  <section class="messages" #messageList aria-live="polite">
+    @for (message of messages(); track $index) {
+      <article class="message" [class.user]="message.role === 'user'" [class.assistant]="message.role === 'assistant'" [class.error]="message.isError">
+        <div class="speaker">{{ message.role === 'user' ? 'You' : 'Hemou' }}</div>
+        @if (message.text) {
+          <div class="text">{{ message.text }}</div>
+        } @else if (isStreaming() && $last) {
+          <div class="pending">Thinking…</div>
+        }
+        @if (message.stopped) {
+          <div class="stopped">(stopped)</div>
+        }
+      </article>
+    } @empty {
+      <p class="empty">Ask Hemou a question to get started.</p>
+    }
+  </section>
+
+  <div class="composer">
+    <textarea
+      rows="3"
+      placeholder="Type a message. Enter to send, Shift+Enter for a new line."
+      aria-label="Message"
+      [value]="draft()"
+      (input)="onDraftInput($event)"
+      (keydown)="onKeydown($event)"
+    ></textarea>
+    <div class="actions">
+      @if (isStreaming()) {
+        <button type="button" class="stop" (click)="stop()">Stop</button>
+      }
+      <button type="button" class="send" [disabled]="!canSend()" (click)="send()">Send</button>
+    </div>
+  </div>
+</main>
