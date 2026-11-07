@@ -62,10 +62,10 @@ As-built commits already merged on `develop` (summarized by logical delivery sli
 | M0 Type (`Hemou.Core`) | Target Layer & Context (M1 C0) | DDD Role |
 | :--- | :--- | :--- |
 | `SourceLocator`, `KnowledgeSourceKind` | `Hemou.Domain/Knowledge` | Value Objects |
-| `KnowledgeDocument` | Replaced/evolved into `Document` in `Hemou.Domain/Knowledge` | Aggregate Root |
+| `KnowledgeDocument` | `Hemou.Application/Knowledge` (connector output DTO; `Document` aggregate arrives in M1 C7, not C0) | Application Contract |
 | `IKnowledgeSourceConnector` | `Hemou.Application/Knowledge` | Application Port |
 | `IndexProfile` | `Hemou.Domain/Retrieval` | Value Object |
-| `ChatRequest`, `ChatStreamEvent` | `Hemou.Application/Conversation` | Command / Stream DTO |
+| `ChatRequest`, `ChatStreamEvent` | `Hemou.Application/Conversation` | Application Contracts (Command / Stream DTO) |
 
 ---
 
