@@ -105,7 +105,8 @@ The **current state** is Phase 0, on `develop`. It has the .NET API with SSE cha
 | M7 | More formats and hardening | DOCX, XLSX/CSV, HTML, EML parsers; optional OCR; guardrails; caching; rate limits; provider swap | v0.8.0 |
 | M8 | Code knowledge (Track B) | Git connector, code chunking by syntax tree (AST), `code` index profile | v0.9.0 |
 | M9 | API contracts and query router | OpenAPI / AsyncAPI / proto connector, routing questions across indexes | v0.10.0 |
-| M10 | Service graph (GraphRAG) | Service dependency graph, GraphRAG retrieval, impact explorer | v1.0.0 |
+| M10 | Service graph (GraphRAG) | Service dependency graph, GraphRAG retrieval, impact explorer | v0.11.0 |
+| M11 | Production readiness | Production single-VM Compose + managed Postgres deployment, local-mode parity, TLS, SLOs/alerting, backups/DR, GDPR DSRs, ISO 27001/SOC 2 controls, load testing, final `v1.0.0` release sign-off | v1.0.0 |
 
 ---
 
@@ -141,7 +142,7 @@ Every document records its current level, the parser and extractor versions used
 
 ### 5.3 Blob store
 - BS-1: Files are stored by content address (SHA-256). Identical files are stored once.
-- BS-2: Two providers, selected through configuration: local file system (default) and S3-compatible storage (MinIO in Docker Compose as an option).
+- BS-2: Two providers, selected through configuration: local file system (default) and S3-compatible storage (SeaweedFS [Apache-2.0] in Docker Compose as an option).
 - BS-3: Originals are kept until every document that references them is deleted (reference counting or a garbage-collection job).
 - BS-4: Downloads are streamed through the API with an ACL check. The store is never reachable directly from clients.
 
@@ -258,6 +259,13 @@ Every document records its current level, the parser and extractor versions used
 | NFR-A11Y-1 | Accessibility | WCAG 2.1 AA for the main flows. Keyboard navigation. ARIA live region for streamed answers. |
 | NFR-I18N-1 | Internationalization | English UI and English full-text search in v1. UI strings are kept outside the code so more languages can be added later. |
 | NFR-MAINT-1 | Maintainability | Bounded-context structure, one type per file, ADRs for key decisions, and the test coverage described in section 10. |
+| PRD-OPS-1 | Deployment & hosting parity | Production mode runs one application VM with Docker Compose (API, web, workers, TLS reverse proxy, Ollama or hosted provider) + managed PostgreSQL (with `pgvector`, compatible version, private networking, TLS). Fully local mode remains first-class from the same container images via configuration and Compose profiles only. Model hosting is configurable (self-hosted Ollama, optional vLLM on a GPU node, or hosted providers). |
+| PRD-OPS-2 | Production hardening & TLS | TLS everywhere (reverse proxy with automatic or provided certificates). Production secrets via env/secret files with documented rotation (no vault product required). Hardened containers (non-root, read-only root filesystem where possible, pinned image digests) and an enforced production configuration checklist disabling all dev gates. |
+| PRD-OPS-3 | SLOs, alerting & runbooks | OpenTelemetry exported to permissive-licensed tooling: Prometheus + Alertmanager (Apache-2.0) with Aspire Dashboard or Perses (Apache-2.0); Grafana is optional/external and never bundled. Alert rules cover availability, latency, error rate, queue depth, ingestion failures, certificate expiry, and backup failures. Includes operational runbooks (deploy, rollback, backup/restore, DR drill, key rotation, model swap, incident), release procedure, and forward-only DbUp migration safety (backup before migrating). |
+| NFR-AVAIL-1 | Availability & scale | Production target: 99.9% availability at medium scale (up to 500 users, ~500k documents) with documented capacity assumptions, load tests, and VM sizing guidance. Managed PostgreSQL provides HA; app VM single-point-of-failure mitigations (health checks, auto-restart, immutable images, scripted re-provisioning within RTO, off-host/replicated blob storage) are documented and verified. Local mode documents relaxed targets. |
+| NFR-DR-1 | Backup & disaster recovery | Production targets: RPO ≤ 15 min (managed PostgreSQL PITR) and RTO ≤ 2 h (scripted VM re-provisioning + verified restore). Local mode provides scheduled logical dumps and/or WAL archiving to a local or off-host target with a tested restore runbook. |
+| COMP-1 | GDPR data subject requests | Export and delete a user's conversations, feedback, and personal data fields. Reconciled with the M6 immutable hash-chained audit log via payload separation: delete the payload, append a retention/tombstone event, and keep the audit chain valid. |
+| COMP-2 | ISO 27001 / SOC 2 controls | Access reviews (role membership reports), change management via PRs and tagged releases, evidence collection (CI logs, release notes, audit exports), vulnerability management cadence, backup/restore test records, incident response runbook, and a documented data retention policy. |
 
 ---
 
