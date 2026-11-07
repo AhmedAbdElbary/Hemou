@@ -15,13 +15,14 @@ Hemou is a **DDD + Clean Architecture modular monolith**. To keep project count 
 | `Hemou.Application` | Application | Commands, queries, mediator handlers, command validators, application ports (e.g., `IKnowledgeSourceConnector`, `IBlobStore`, `IDocumentParser`, `IUnitOfWork`), integration event contracts, pipeline behaviors | `Hemou.Domain`, `Hemou.SharedKernel`, permissive Mediator & validation abstractions |
 | `Hemou.Infrastructure` | Infrastructure | EF Core aggregate repositories (write side), Dapper/raw SQL query handlers (CQRS read side), DbUp SQL migrations (single schema owner), AI/Ollama/ONNX/Copilot SDK adapters, blob stores, parsers, Keycloak/HTTP clients | `Hemou.Application`, `Hemou.Domain`, `Hemou.SharedKernel` |
 | `Hemou.Api` | Presentation / Host | ASP.NET Core Minimal API endpoints, SSE streaming, ProblemDetails, auth/RBAC middleware, DI composition root, startup option validation (`ValidateOnStart`) | `Hemou.Application`, `Hemou.Infrastructure` (composition root only) |
-| `Hemou.Architecture.Tests` | Verification | Automated architecture tests (`NetArchTest` or `ArchUnitNET`, permissive license) enforcing inward dependency direction, Domain purity, and zero cross-context Domain/Application references | Test references to all projects |
+| `Hemou.Architecture.Tests` | Verification | Automated architecture tests (`NetArchTest` or `ArchUnitNET`, permissive license) enforcing inward dependency direction, Domain purity, and bounded-context isolation across **all layers including Infrastructure** (forbidding cross-context repository use and cross-context table access, while explicitly allowing references to other contexts' public Application contract namespaces and exempting the `Hemou.Api` composition root). Foreign-table isolation is enforced via a per-context schema/table-prefix convention (`knowledge_*`, `retrieval_*`, `conversation_*`, `workflow_*`, `audit_*`, `eval_*`, `code_*` or dedicated schemas) plus automated repository/query inspection tests. | Test references to all projects |
 
 ### Key Technical Decisions (Recorded as M1 ADRs)
-- **Migration from M0 `Hemou.Core`:** In M1 Commit C0, `Hemou.Core` is split into `Hemou.SharedKernel`, `Hemou.Domain`, and `Hemou.Application`. Existing seams move to their proper layer (e.g., `SourceLocator`, `KnowledgeSourceKind`, `IndexProfile` → Domain value objects; `IKnowledgeSourceConnector` → Application port).
+- **Migration from M0 `Hemou.Core`:** In M1 Commit C0, `Hemou.Core` is split into `Hemou.SharedKernel`, `Hemou.Domain`, and `Hemou.Application`. Existing seams move to their proper layer: `SourceLocator`, `KnowledgeSourceKind`, `IndexProfile` → Domain value objects; `IKnowledgeSourceConnector`, `KnowledgeDocument` (connector output), `ChatRequest`, `ChatStreamEvent` → Application contracts. The `Document` aggregate arrives in M1 C7, not C0.
 - **Mediator:** Uses the permissively licensed source-generated `Mediator` library (MIT; avoids MediatR v13+ commercial licensing) with pipeline behaviors for command validation, structured logging, and unit-of-work transaction management.
 - **CQRS Persistence:** Write side persists aggregates through EF Core + Npgsql repositories (`Pgvector.EntityFrameworkCore` where needed); read side (hybrid search, document library lists, audit viewer, dashboards) uses Dapper/raw SQL query handlers. **DbUp SQL scripts remain the single source of truth for schema migrations**; EF Core maps existing tables and never generates migrations.
-- **Domain & Integration Events:** Aggregates raise domain events dispatched after commit inside the same unit of work starting in M1. A **transactional outbox** for guaranteed integration-event delivery (required for tamper-evident audit and cross-context reliability) is introduced in M6.
+- **Knowledge ↔ Retrieval Projection Consistency (Decision X1):** Knowledge (`Document`, `RevisionGroup`, review corrections) and Retrieval's read projections (`ChunkProjection`, `DocumentMetadataProjection`) reside in the same Postgres database and must commit **atomically in one unit of work**. The Knowledge Application handler invokes a Retrieval-owned **public Application contract** (`IRetrievalProjectionWriter`) inside the same transaction using the shared database connection/unit of work — never via post-commit events. A crash or rollback between steps leaves neither side modified.
+- **Domain & Integration Events:** Post-commit domain events are for lightweight in-process notifications only (never for Knowledge↔Retrieval index consistency). A **transactional outbox** is introduced in M6 for asynchronous cross-context integration events such as tamper-evident Audit and Track B (`SoftwareKnowledge` → `Retrieval`).
 - **Validation Split:** Command/input shape validation lives in `Hemou.Application` (pipeline behavior); business invariants live inside `Hemou.Domain` aggregates; configuration validation stays on `ValidateOnStart`.
 
 ---
@@ -49,17 +50,18 @@ flowchart TB
         SW[Software Knowledge<br/>Git Repos · AST Symbols<br/>API Contracts · Service Graph]
     end
 
-    K -->|Integration Events:<br/>DocumentIndexed / RevisionChanged / DocumentDeleted| R
-    SW -->|Integration Events:<br/>CodeIndexed / ApiSpecIndexed / GraphUpdated| R
+    K -->|Same-UoW Public Contract (X1):<br/>IRetrievalProjectionWriter| R
+    R -.->|Integration Event:<br/>DocumentIndexingCompleted / DocumentRemovedFromIndex| K
+    SW -->|Integration Events (Outbox):<br/>CodeUnitReadyForIndexing / ApiContractReadyForIndexing / ServiceGraphUpdated| R
     C -->|Application Query Contract| R
     C -->|Application Command Contract| W
     ID -->|Principal / Policy Contract| K
     ID -->|Principal / Policy Contract| R
     ID -->|Principal / Policy Contract| C
     ID -->|Principal / Policy Contract| W
-    K -.->|Audit Events| A
-    C -.->|Audit Events| A
-    W -.->|Audit Events| A
+    K -.->|Audit Events (Outbox M6)| A
+    C -.->|Audit Events (Outbox M6)| A
+    W -.->|Audit Events (Outbox M6)| A
     C -.->|Feedback Events| E
     R -.->|Query Metrics| E
     K -.->|Metadata Accuracy| E
@@ -83,7 +85,8 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 | **RevisionGroup** | Knowledge | Logical grouping of documents sharing an identity key (e.g., drawing number + sheet), owning the single `CurrentDocumentId`. |
 | **ReviewItem** | Knowledge | Human-in-the-loop verification task for a low-confidence classification or extracted field; accepted corrections are versioned and immune to overwrite. |
 | **IngestionJob** | Knowledge | Durable, claimable unit of ingestion or re-processing work for one source, ensuring at most one active job per source. |
-| **ChunkProjection** | Retrieval | Read/search projection owned by Retrieval holding chunk text, locator, embedding vector, `tsvector`, denormalized `document_type`, `is_current_revision`, and ACL copy. **Not** an entity inside `Document`. |
+| **ChunkProjection** | Retrieval | Read/search projection owned by Retrieval holding chunk text, Retrieval-owned `ChunkLocator` (mapped from Application contract data, never Knowledge's Domain `BlockLocator`), embedding vector, `tsvector`, denormalized `document_type`, `is_current_revision`, and ACL copy. **Not** an entity inside `Document`. Maintained atomically with Knowledge under Decision X1. |
+| **DocumentMetadataProjection** | Retrieval | Retrieval-owned read projection of document metadata (type, source, revision status, ACL, type-specific fields needed for filters and `FR-RET-6`), maintained atomically under Decision X1 so Retrieval never joins into Knowledge tables. |
 | **IndexProfile** | Retrieval | Named retrieval/indexing configuration (`docs`, `code`, `api_specs`) defining embedding model, dimensions, FTS config, chunking budget, and ranking weights. |
 | **Conversation** | Conversation | User-owned multi-turn Q&A session storing messages, verified `Citation` references, and optional answer `Feedback`. |
 | **WorkflowRun** | Workflow | Stateful, pause/resume multi-step agent execution coordinating read tools and approval-gated write tools. |
@@ -126,17 +129,19 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
   - `RevisionGroup` (M2): root `RevisionGroup`; VOs: `RevisionIdentityKey`, `RevisionLabel`. **Invariants:** `CurrentDocumentId` points to exactly one highest-ranked valid revision; unrecognized revision labels never become current automatically.
   - `ReviewItem` (M2): root `ReviewItem`; VOs: `ReviewDecision`, `ReviewStatus`. **Invariants:** a resolved item cannot be resolved again; `Corrected` decision requires a non-empty value and reviewer principal.
 - **Configuration Value Objects:** `FormatDefinition` (M1), `DocumentTypeDefinition` (M2), `FieldSchemaDefinition` (M2), `TitleBlockTemplate` (M2), `SourceDefinition` (M1).
-- **Domain Events:** `BlobStored`, `DocumentStoredAtL0`, `DocumentParsed`, `DocumentClassified`, `DocumentMetadataExtracted`, `DocumentAclUpdated`, `DocumentDeleted`, `RevisionCurrentChanged`, `ReviewItemCreated`, `ReviewItemResolved`, `IngestionJobCompleted`.
-- **Integration Events (published to Retrieval / Audit):** `DocumentReadyForIndexing`, `DocumentAclChanged`, `DocumentRevisionStatusChanged`, `DocumentRemovedFromIndex`, `MetadataCorrectionApplied`.
+- **Domain Events (post-commit notifications only):** `BlobStored`, `DocumentStoredAtL0`, `DocumentParsed`, `DocumentClassified`, `DocumentMetadataExtracted`, `DocumentAclUpdated`, `DocumentDeleted`, `RevisionCurrentChanged`, `ReviewItemCreated`, `ReviewItemResolved`, `IngestionJobCompleted`.
+- **Cross-Context Projection Sync (Decision X1 — same UoW):** Knowledge Application handlers invoke Retrieval's public Application contract (`IRetrievalProjectionWriter`) inside the same Postgres transaction/unit of work to atomically upsert/replace chunks, update metadata projections, sync ACLs, flip `is_current_revision`, or remove a document from the index.
+- **Integration Events (asynchronous notifications / Audit outbox in M6):** Knowledge emits `DocumentReadyForIndexing` (for external/async observers), `DocumentAclChanged`, `DocumentRevisionStatusChanged`, `DocumentRemovedFromIndex` (distinct from domain `DocumentDeleted`), and `MetadataCorrectionApplied`. Retrieval emits `DocumentIndexingCompleted` after projection writes.
 - **Commands / Queries:** `StartIngestionJobCommand`, `ReprocessDocumentsCommand`, `UploadDocumentCommand` (M4), `SubmitReviewDecisionCommand` (M2); `ListDocumentsQuery`, `GetDocumentDetailQuery`, `GetDocumentPreviewQuery` (M3), `DownloadDocumentQuery`, `ListIngestionJobsQuery`, `ListReviewItemsQuery` (M2).
 - **Repositories:** `IStoredBlobRepository`, `IDocumentRepository`, `IIngestionJobRepository`, `IRevisionGroupRepository`, `IReviewItemRepository`.
 
 ### 5.2 Retrieval Context (`M1` projection, `M3`, `M8`, `M9`, `M10`)
 - **Projections & Value Objects (no mutable business aggregate; CQRS index/query context):**
-  - `ChunkProjection` (M1/M3): owned by Retrieval; stores chunk text, `BlockLocator`, `IndexProfileName`, embedding vector, `embedding_model`, `fts_config`, `tsvector`, `AccessControlList`, `document_type`, `is_current_revision`. **Invariants:** vector length matches profile `EmbeddingDimensions`; rebuilt atomically per document; every query pre-filters `AccessControlList` in SQL before ranking.
+  - `ChunkProjection` (M1/M3): owned by Retrieval; stores chunk text, Retrieval-owned `ChunkLocator` (mapped from public Application contract DTOs — never stores Knowledge's Domain `BlockLocator`), `IndexProfileName`, embedding vector, `embedding_model`, `fts_config`, `tsvector`, `AccessControlList`, `document_type` (default `Generic` in M1), `is_current_revision` (default `true` in M1). **Invariants:** vector length matches profile `EmbeddingDimensions`; rebuilt atomically with Knowledge inside the same UoW (Decision X1); every query pre-filters `AccessControlList` in SQL before ranking.
+  - `DocumentMetadataProjection` (M3): owned by Retrieval; stores document type, source, revision status, ACL, and type-specific metadata fields required for `FR-RET-3` filters and `FR-RET-6` structured queries, updated atomically with Knowledge under Decision X1 so Retrieval never joins into Knowledge tables.
   - `IndexProfile` (M0/M1/M3/M8/M9): VO holding model, dimensions, FTS config, chunking budget, and hybrid weights (`docs`, `code`, `api_specs`).
   - `QueryRoutingPlan` (M3 seam, M9 full): VO selecting target profiles, metadata filters, and structured-vs-hybrid execution.
-- **Domain/Application Services:** `IChunkIndexWriter` (atomic replace/delete/ACL-sync/revision-sync on Knowledge/Software Knowledge integration events), `IHybridSearchReadStore` (Dapper/raw SQL), `IMetadataQueryReadStore` (allow-listed parameterized Dapper query), `IReranker`, `IQueryRouter`.
+- **Public Application Contracts & Services:** `IRetrievalProjectionWriter` (public Application contract invoked by Knowledge inside the shared UoW transaction under Decision X1 for atomic chunk + metadata projection replace, ACL sync, revision-status flip, and removal), `IHybridSearchReadStore` (Dapper/raw SQL), `IMetadataQueryReadStore` (allow-listed parameterized Dapper query against Retrieval's `DocumentMetadataProjection`), `IReranker`, `IQueryRouter`.
 - **Queries:** `HybridSearchQuery` (M3), `StructuredMetadataQuery` (M3), `RouteQueryCommand`/`Query` (M9), `GraphAugmentedSearchQuery` (M10).
 
 ### 5.3 Conversation Context (`M0` baseline, `M3`, `M4`, `M6`)
