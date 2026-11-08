@@ -1,0 +1,331 @@
+using Hemou.Application.Knowledge.Formats;
+using Hemou.Application.Knowledge.Parsing;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Chunking;
+using Hemou.Domain.Knowledge.Parsing;
+using Hemou.SharedKernel;
+using Mediator;
+using Microsoft.Extensions.Logging;
+
+namespace Hemou.Application.Knowledge;
+
+public sealed class IngestDocumentService(
+    IBlobStore blobStore,
+    IStoredBlobRepository storedBlobRepository,
+    IDocumentRepository documentRepository,
+    IContentSniffer contentSniffer,
+    IFormatRegistry formatRegistry,
+    IDocumentParserResolver parserResolver,
+    IDocumentClassifier classifier,
+    IChunkerRegistry chunkerRegistry,
+    IIndexProfileProvider indexProfileProvider,
+    IBatchEmbeddingService batchEmbeddingService,
+    IRetrievalProjectionWriter projectionWriter,
+    IPublisher publisher,
+    ILogger<IngestDocumentService> logger)
+{
+    public async Task<FileIngestionResult> IngestFileAsync(
+        IngestFileItem item,
+        IngestionSourceDescriptor source,
+        CancellationToken cancellationToken = default)
+    {
+        BlobDescriptor blobDesc;
+        await using (var putStream = item.OpenStream())
+        {
+            blobDesc = await blobStore.PutAsync(putStream, cancellationToken);
+        }
+
+        var contentHash = ContentHash.Parse(blobDesc.Hash.Value);
+        var aclPrincipals = source.AllowedPrincipals.Select(Principal.Parse).ToArray();
+        var acl = AccessControlList.Create(aclPrincipals);
+        var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+        var profile = indexProfileProvider.Get(source.IndexProfile);
+
+        var existing = await documentRepository.GetBySourceAndExternalIdAsync(
+            source.Name,
+            item.ExternalId,
+            cancellationToken);
+
+        if (existing is not null &&
+            existing.Status != DocumentStatus.Deleted &&
+            existing.ContentHash == contentHash &&
+            string.Equals(existing.IndexProfile, profile.Name, StringComparison.Ordinal) &&
+            string.Equals(existing.EmbeddingModel, profile.EmbeddingModel, StringComparison.Ordinal) &&
+            !existing.IsOutdated &&
+            IsParserCurrent(existing))
+        {
+            if (existing.UpdateAcl(acl))
+            {
+                await projectionWriter.UpdateDocumentAclAsync(existing.Id, aclStrings, cancellationToken);
+                return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
+            }
+
+            return new FileIngestionResult(FileIngestionOutcome.Skipped, 0);
+        }
+
+        Domain.Knowledge.Formats.SniffResult sniff;
+        await using (var sniffStream = item.OpenStream())
+        {
+            sniff = await contentSniffer.SniffAsync(sniffStream, item.FileName, cancellationToken);
+        }
+
+        var decision = formatRegistry.Resolve(sniff.DeclaredExtension, sniff.DetectedMimeType, blobDesc.Size.Value);
+        var detectedMime = MimeType.Parse(sniff.DetectedMimeType);
+        var defaultTitle = Path.GetFileNameWithoutExtension(item.FileName);
+        if (string.IsNullOrWhiteSpace(defaultTitle))
+            defaultTitle = item.FileName;
+
+        await EnsureBlobReferenceAsync(blobDesc, detectedMime, existing?.BlobHash, existing is null, cancellationToken);
+
+        var warnings = sniff.Warning is not null ? new[] { sniff.Warning } : Array.Empty<string>();
+        Document doc;
+        if (existing is null)
+        {
+            doc = Document.StoreAtL0(
+                Guid.NewGuid(),
+                source.Name,
+                item.ExternalId,
+                defaultTitle,
+                item.FileName,
+                sniff.DeclaredExtension,
+                sniff.DetectedMimeType,
+                detectedMime,
+                blobDesc.Size,
+                blobDesc.Hash,
+                contentHash,
+                acl,
+                warnings);
+            documentRepository.Add(doc);
+        }
+        else
+        {
+            doc = existing;
+            doc.ReplaceContent(
+                blobDesc.Hash,
+                contentHash,
+                blobDesc.Size,
+                detectedMime,
+                item.FileName,
+                sniff.DeclaredExtension,
+                sniff.DetectedMimeType,
+                defaultTitle,
+                warnings);
+            doc.UpdateAcl(acl);
+        }
+
+        return await ProcessContentAsync(
+            doc,
+            () => Task.FromResult(item.OpenStream()),
+            decision,
+            profile,
+            aclStrings,
+            warnings,
+            cancellationToken);
+    }
+
+    public async Task<FileIngestionResult> ReprocessFromBlobAsync(
+        Document doc,
+        IngestionSourceDescriptor source,
+        CancellationToken cancellationToken = default)
+    {
+        var aclPrincipals = source.AllowedPrincipals.Select(Principal.Parse).ToArray();
+        var acl = AccessControlList.Create(aclPrincipals);
+        var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+        doc.UpdateAcl(acl);
+
+        var profile = indexProfileProvider.Get(source.IndexProfile);
+
+        Domain.Knowledge.Formats.SniffResult sniff;
+        await using (var sniffStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
+        {
+            sniff = await contentSniffer.SniffAsync(sniffStream, doc.FileName, cancellationToken);
+        }
+
+        var decision = formatRegistry.Resolve(sniff.DeclaredExtension, sniff.DetectedMimeType, doc.Size.Value);
+        var warnings = sniff.Warning is not null ? new[] { sniff.Warning } : Array.Empty<string>();
+
+        return await ProcessContentAsync(
+            doc,
+            () => blobStore.OpenReadAsync(doc.BlobHash, cancellationToken),
+            decision,
+            profile,
+            aclStrings,
+            warnings,
+            cancellationToken);
+    }
+
+    public async Task DeleteMissingDocumentAsync(
+        Document doc,
+        CancellationToken cancellationToken = default)
+    {
+        doc.MarkDeleted();
+        documentRepository.Remove(doc);
+        await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+
+        var blob = await storedBlobRepository.GetAsync(doc.BlobHash, cancellationToken);
+        blob?.RemoveReference();
+    }
+
+    public async Task PublishPostCommitNotificationsAsync(
+        Guid documentId,
+        int chunkCount,
+        string indexProfile,
+        bool removed,
+        CancellationToken cancellationToken = default)
+    {
+        if (removed)
+            await publisher.Publish(new DocumentRemovedFromIndex(documentId, DateTimeOffset.UtcNow), cancellationToken);
+        else
+            await publisher.Publish(new DocumentIndexingCompleted(documentId, chunkCount, indexProfile, DateTimeOffset.UtcNow), cancellationToken);
+    }
+
+    private async Task<FileIngestionResult> ProcessContentAsync(
+        Document doc,
+        Func<Task<Stream>> openStreamAsync,
+        FormatDecision decision,
+        IndexProfileDescriptor profile,
+        IReadOnlyCollection<string> aclStrings,
+        string[] initialWarnings,
+        CancellationToken cancellationToken)
+    {
+        if (!decision.IsSupported || decision.Definition is null)
+        {
+            doc.MarkUnsupported(initialWarnings.FirstOrDefault());
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
+        }
+
+        var parser = parserResolver.Resolve(decision.Definition);
+        if (parser is null)
+        {
+            doc.MarkUnsupported($"No parser registered for format '{decision.Definition.Name}'.");
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
+        }
+
+        ParseOutcome parseOutcome;
+        await using (var parseStream = await openStreamAsync())
+        {
+            parseOutcome = await parser.ParseAsync(
+                parseStream,
+                new ParseRequest(doc.FileName, decision.Definition),
+                cancellationToken);
+        }
+
+        if (parseOutcome.Status == ParseStatus.NeedsOcr)
+        {
+            var ocrWarnings = initialWarnings.Concat(parseOutcome.Document?.Warnings ?? []).ToArray();
+            doc.MarkNeedsOcr(ocrWarnings);
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
+        }
+
+        if (parseOutcome.Status == ParseStatus.Failed || parseOutcome.Document is null)
+        {
+            doc.MarkFailed(parseOutcome.ErrorMessage ?? "Document parsing failed.");
+            return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
+        }
+
+        var parsedDoc = parseOutcome.Document;
+        var docType = classifier.Classify(parsedDoc, doc.FileName);
+        var title = parsedDoc.Attributes.TryGetValue("title", out var parsedTitle) && !string.IsNullOrWhiteSpace(parsedTitle)
+            ? parsedTitle
+            : doc.Title;
+        var combinedWarnings = initialWarnings.Concat(parsedDoc.Warnings).ToArray();
+
+        doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
+
+        var chunker = chunkerRegistry.Resolve(docType);
+        var budget = new ChunkingBudget(profile.TargetTokens, profile.MaxTokens, profile.OverlapTokens);
+        var drafts = chunker.Chunk(parsedDoc, budget, doc.Title);
+
+        if (drafts.Count == 0)
+        {
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
+            return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
+        }
+
+        EmbeddingBatchResult embedResult;
+        try
+        {
+            embedResult = await batchEmbeddingService.EmbedAsync(
+                drafts.Select(d => d.EmbeddingText).ToArray(),
+                profile.Name,
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Embedding generation failed for document {DocumentId}", doc.Id);
+            doc.MarkFailed("Embedding generation failed.");
+            return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
+        }
+
+        var projectionInputs = new List<ChunkProjectionInput>(drafts.Count);
+        for (var i = 0; i < drafts.Count; i++)
+        {
+            var draft = drafts[i];
+            projectionInputs.Add(new ChunkProjectionInput(
+                draft.Ordinal,
+                draft.Content,
+                embedResult.Vectors[i],
+                draft.TokenCount,
+                new ChunkLocatorDto(
+                    draft.PageNumber,
+                    draft.StartLine,
+                    draft.EndLine,
+                    draft.SectionPath,
+                    draft.CharOffset,
+                    draft.Length),
+                docType));
+        }
+
+        await projectionWriter.ReplaceDocumentChunksAsync(
+            doc.Id,
+            projectionInputs,
+            aclStrings,
+            profile.Name,
+            cancellationToken);
+
+        doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
+        return new FileIngestionResult(FileIngestionOutcome.Processed, embedResult.CallCount);
+    }
+
+    private bool IsParserCurrent(Document existing)
+    {
+        var decision = formatRegistry.Resolve(existing.Extension, existing.DetectedMimeType.Value, existing.Size.Value);
+        if (!decision.IsSupported || decision.Definition is null)
+            return existing.Status == DocumentStatus.Unsupported;
+
+        var parser = parserResolver.Resolve(decision.Definition);
+        return parser is not null &&
+               string.Equals(existing.ParserName, parser.Name, StringComparison.Ordinal) &&
+               string.Equals(existing.ParserVersion, parser.Version, StringComparison.Ordinal);
+    }
+
+    private async Task EnsureBlobReferenceAsync(
+        BlobDescriptor blobDesc,
+        MimeType detectedMime,
+        BlobHash? previousBlobHash,
+        bool isNewDocument,
+        CancellationToken cancellationToken)
+    {
+        var blob = await storedBlobRepository.GetAsync(blobDesc.Hash, cancellationToken);
+        if (blob is null)
+        {
+            blob = StoredBlob.Create(blobDesc.Hash, blobDesc.Size, detectedMime, initialReferenceCount: 1);
+            storedBlobRepository.Add(blob);
+        }
+        else if (isNewDocument || previousBlobHash != blobDesc.Hash)
+        {
+            blob.AddReference();
+        }
+
+        if (!isNewDocument && previousBlobHash is not null && previousBlobHash != blobDesc.Hash)
+        {
+            var oldBlob = await storedBlobRepository.GetAsync(previousBlobHash, cancellationToken);
+            oldBlob?.RemoveReference();
+        }
+    }
+}

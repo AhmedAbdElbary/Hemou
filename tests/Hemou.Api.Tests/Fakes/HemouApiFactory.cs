@@ -15,6 +15,7 @@ public sealed class HemouApiFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("ConnectionStrings:Hemou", "Host=127.0.0.1;Port=5432;Database=hemou_test;Username=hemou");
         builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "false");
+        builder.UseSetting("Hemou:Ingestion:EnableWorker", "false");
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IChatClient>();

@@ -7,6 +7,7 @@ using Hemou.Application.Conversation;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Formats;
+using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Knowledge.Parsing;
 using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
@@ -30,6 +31,7 @@ builder.Services.AddHemouKnowledgeStorage(builder.Configuration);
 builder.Services.AddHemouKnowledgeFormats(builder.Configuration);
 builder.Services.AddHemouKnowledgeParsing(builder.Configuration);
 builder.Services.AddHemouKnowledgeChunking(builder.Configuration);
+builder.Services.AddHemouKnowledgeIngestion(builder.Configuration);
 builder.Services.AddHemouRetrieval(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()

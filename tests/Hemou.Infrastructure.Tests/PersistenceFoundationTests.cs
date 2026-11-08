@@ -275,17 +275,18 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
 
         var source = $"src-{Guid.NewGuid():N}";
         var firstId = Guid.NewGuid();
+        var thirdId = Guid.NewGuid();
         await conn.ExecuteAsync(
             """
             INSERT INTO knowledge.ingestion_jobs (id, source, kind, status)
-            VALUES (@firstId, @source, 'Ingest', 'Queued');
+            VALUES (@firstId, @source, 'FullSync', 'Queued');
             """,
             new { firstId, source });
 
         var conflictEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
             """
             INSERT INTO knowledge.ingestion_jobs (id, source, kind, status)
-            VALUES (@secondId, @source, 'Ingest', 'Running');
+            VALUES (@secondId, @source, 'FullSync', 'Running');
             """,
             new { secondId = Guid.NewGuid(), source }));
         Assert.Equal(PostgresErrorCodes.UniqueViolation, conflictEx.SqlState);
@@ -297,9 +298,13 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
         await conn.ExecuteAsync(
             """
             INSERT INTO knowledge.ingestion_jobs (id, source, kind, status)
-            VALUES (@thirdId, @source, 'Ingest', 'Queued');
+            VALUES (@thirdId, @source, 'FullSync', 'Queued');
             """,
-            new { thirdId = Guid.NewGuid(), source });
+            new { thirdId, source });
+
+        await conn.ExecuteAsync(
+            "DELETE FROM knowledge.ingestion_jobs WHERE id IN (@firstId, @thirdId);",
+            new { firstId, thirdId });
     }
 
     [Fact]

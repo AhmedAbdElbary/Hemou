@@ -14,6 +14,7 @@ public sealed class DatabaseOptionsTests
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "false");
+            builder.UseSetting("Hemou:Ingestion:EnableWorker", "false");
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 config.AddInMemoryCollection(new Dictionary<string, string?>

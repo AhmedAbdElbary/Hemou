@@ -172,6 +172,7 @@ public sealed class Document : AggregateRoot<Guid>
         ArgumentException.ThrowIfNullOrWhiteSpace(parserVersion);
 
         Level = ProcessingLevel.L1Parsed;
+        Status = DocumentStatus.Pending;
         ParserName = parserName.Trim();
         ParserVersion = parserVersion.Trim();
         IsOutdated = false;

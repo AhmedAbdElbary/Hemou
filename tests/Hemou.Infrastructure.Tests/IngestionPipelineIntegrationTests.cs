@@ -1,0 +1,512 @@
+using Dapper;
+using Hemou.Application;
+using Hemou.Application.Common;
+using Hemou.Application.Knowledge;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Knowledge;
+using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Knowledge.Chunking;
+using Hemou.Infrastructure.Knowledge.Formats;
+using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Knowledge.Parsing;
+using Hemou.Infrastructure.Knowledge.Storage;
+using Hemou.Infrastructure.Persistence;
+using Hemou.Infrastructure.Retrieval;
+using Mediator;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Hemou.Infrastructure.Tests;
+
+[Collection(PostgresCollection.Name)]
+public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture postgres) : IAsyncLifetime
+{
+    private readonly string _tempRoot = Path.Combine(Path.GetTempPath(), $"hemou-ing-{Guid.NewGuid():N}");
+    private readonly List<string> _createdSources = [];
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        if (_createdSources.Count > 0)
+        {
+            await using var conn = new Npgsql.NpgsqlConnection(postgres.ConnectionString);
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                "DELETE FROM knowledge.ingestion_jobs WHERE source = ANY(@sources);",
+                new { sources = _createdSources.ToArray() });
+        }
+
+        if (Directory.Exists(_tempRoot))
+            Directory.Delete(_tempRoot, recursive: true);
+    }
+
+    [Fact]
+    public async Task SkipLocked_TwoConcurrentClaimers_NeverClaimSameJob()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("skip-locked");
+        await using var provider = BuildProvider(sourceName, sourceDir);
+
+        using (var scope = provider.CreateScope())
+        {
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await mediator.Send(new StartIngestionJobCommand(sourceName));
+            Assert.True(res.IsSuccess);
+        }
+
+        var stale = TimeSpan.FromMinutes(5);
+        using var scope1 = provider.CreateScope();
+        using var scope2 = provider.CreateScope();
+
+        var uow1 = scope1.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var uow2 = scope2.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var repo1 = scope1.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
+        var repo2 = scope2.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
+
+        await uow1.BeginAsync();
+        await uow2.BeginAsync();
+
+        var claim1 = await repo1.TryClaimNextAsync("w1", stale);
+        var claim2 = await repo2.TryClaimNextAsync("w2", stale);
+
+        await uow1.CommitAsync();
+        await uow2.CommitAsync();
+
+        var claimed = new[] { claim1, claim2 }.Where(c => c is not null).ToList();
+        Assert.Single(claimed);
+    }
+
+    [Fact]
+    public async Task StartIngestionJobCommand_DuplicateActiveJob_ReturnsConflict()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("dup-job");
+        await using var provider = BuildProvider(sourceName, sourceDir);
+
+        using var scope = provider.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var first = await mediator.Send(new StartIngestionJobCommand(sourceName));
+        var second = await mediator.Send(new StartIngestionJobCommand(sourceName));
+
+        Assert.True(first.IsSuccess);
+        Assert.True(second.IsFailure);
+        Assert.Equal("ingestion.conflict", second.Error.Code);
+    }
+
+    [Fact]
+    public async Task CrashRecovery_StaleRunningJob_IsReclaimedAndCompleted()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("crash-rec");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "guide.md"), "# Guide\nRecovered content.");
+        await using var provider = BuildProvider(sourceName, sourceDir, staleSeconds: 10);
+
+        Guid jobId;
+        using (var scope = provider.CreateScope())
+        {
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            jobId = (await mediator.Send(new StartIngestionJobCommand(sourceName))).Value;
+        }
+
+        // Simulate a crashed worker that claimed the job and left a stale heartbeat
+        var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                """
+                UPDATE knowledge.ingestion_jobs
+                SET status = 'Running',
+                    claimed_by = 'dead-worker',
+                    started_at = now() - interval '10 minutes',
+                    heartbeat_at = now() - interval '10 minutes'
+                WHERE id = @jobId;
+                """,
+                new { jobId });
+        }
+
+        var worker = provider.GetRequiredService<IngestionWorker>();
+        var ran = await worker.ProcessOneJobAsync(CancellationToken.None);
+        Assert.True(ran);
+
+        using var checkScope = provider.CreateScope();
+        var job = await checkScope.ServiceProvider.GetRequiredService<IIngestionJobRepository>().GetAsync(jobId);
+        Assert.NotNull(job);
+        Assert.Equal(IngestionJobStatus.Completed, job.Status);
+        Assert.Equal(1, job.Processed);
+    }
+
+    [Fact]
+    public async Task DecisionX1_FailureInProjectionWriter_RollsBackDocumentAndChunks()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("x1-rollback");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "spec.md"), "# Spec\nAtomic write test.");
+
+        await using var provider = BuildProvider(sourceName, sourceDir, throwOnProjectionWrite: true);
+
+        Guid jobId;
+        using (var scope = provider.CreateScope())
+        {
+            jobId = (await scope.ServiceProvider.GetRequiredService<IMediator>()
+                .Send(new StartIngestionJobCommand(sourceName))).Value;
+        }
+
+        var worker = provider.GetRequiredService<IngestionWorker>();
+        await worker.ProcessOneJobAsync(CancellationToken.None);
+
+        var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+        await using var conn = await connFactory.OpenConnectionAsync();
+
+        var docCount = await conn.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM knowledge.documents WHERE source = @sourceName", new { sourceName });
+        var chunkCountForDoc = await conn.ExecuteScalarAsync<int>(
+            """
+            SELECT COUNT(*) FROM retrieval.chunks c
+            WHERE EXISTS (SELECT 1 FROM knowledge.documents d WHERE d.id = c.document_id AND d.source = @sourceName)
+               OR c.content LIKE '%Atomic write test.%'
+            """,
+            new { sourceName });
+
+        Assert.Equal(0, docCount);
+        Assert.Equal(0, chunkCountForDoc);
+
+        using var checkScope = provider.CreateScope();
+        var job = await checkScope.ServiceProvider.GetRequiredService<IIngestionJobRepository>().GetAsync(jobId);
+        Assert.Equal(IngestionJobStatus.Completed, job!.Status);
+        Assert.Equal(1, job.Failed);
+    }
+
+    [Fact]
+    public async Task IncrementalSync_UnchangedRerun_ZeroEmbeddingCalls_AndAclOnlyUpdate_ZeroEmbeddingCalls()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("incremental");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "doc.md"), "# Title\nHello world.");
+
+        var generator = new CountingEmbeddingGenerator(dims: 4);
+        await using (var provider = BuildProvider(sourceName, sourceDir, principals: ["group:eng"], generator: generator))
+        {
+            await RunFullSyncAsync(provider, sourceName);
+            var firstCalls = generator.CallCount;
+            Assert.True(firstCalls > 0);
+
+            // Rerun unchanged -> 0 new embedding calls
+            generator.ResetCount();
+            var secondJob = await RunFullSyncAsync(provider, sourceName);
+            Assert.Equal(0, generator.CallCount);
+            Assert.Equal(1, secondJob.Skipped);
+        }
+
+        // ACL-only change -> doc + chunk ACL updated, 0 embedding calls
+        generator.ResetCount();
+        await using (var provider2 = BuildProvider(sourceName, sourceDir, principals: ["group:qa", "role:admin"], generator: generator))
+        {
+            var aclJob = await RunFullSyncAsync(provider2, sourceName);
+            Assert.Equal(0, generator.CallCount);
+            Assert.Equal(1, aclJob.Processed);
+
+            var connFactory = provider2.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            var docRow = await conn.QuerySingleAsync<(Guid Id, string[] Principals, string DocType)>(
+                "SELECT id, allowed_principals, document_type FROM knowledge.documents WHERE source = @sourceName",
+                new { sourceName });
+
+            Assert.Equal(["group:qa", "role:admin"], docRow.Principals);
+            Assert.Equal("Generic", docRow.DocType);
+
+            var chunkRow = await conn.QuerySingleAsync<(string[] Principals, string DocType)>(
+                "SELECT allowed_principals, document_type FROM retrieval.chunks WHERE document_id = @docId",
+                new { docId = docRow.Id });
+
+            Assert.Equal(["group:qa", "role:admin"], chunkRow.Principals);
+            Assert.Equal("Generic", chunkRow.DocType);
+        }
+    }
+
+    [Fact]
+    public async Task ModifiedAndDeletedFiles_UnsupportedAndCorruptPdf_HandledCorrectly()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("mod-del");
+        var mdPath = Path.Combine(sourceDir, "notes.md");
+        await File.WriteAllTextAsync(mdPath, "# Notes\nOriginal content alpha.");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "tool.exe"), "MZ-not-an-exe");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "bad.pdf"), "%PDF-1.7\ncorrupt-payload");
+
+        await using var provider = BuildProvider(sourceName, sourceDir);
+        var firstJob = await RunFullSyncAsync(provider, sourceName);
+
+        Assert.Equal(IngestionJobStatus.Completed, firstJob.Status);
+        Assert.Equal(3, firstJob.Discovered);
+        Assert.Equal(2, firstJob.Processed); // notes.md (Indexed) + tool.exe (Unsupported)
+        Assert.Equal(1, firstJob.Failed);    // bad.pdf (Failed)
+
+        var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            var exeStatus = await conn.QuerySingleAsync<(string Level, string Status, Guid Id)>(
+                "SELECT level, status, id FROM knowledge.documents WHERE source = @sourceName AND external_id = 'tool.exe'",
+                new { sourceName });
+            Assert.Equal("L0Stored", exeStatus.Level);
+            Assert.Equal("Unsupported", exeStatus.Status);
+
+            var exeChunks = await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM retrieval.chunks WHERE document_id = @id", new { id = exeStatus.Id });
+            Assert.Equal(0, exeChunks);
+
+            var pdfStatus = await conn.QuerySingleAsync<string>(
+                "SELECT status FROM knowledge.documents WHERE source = @sourceName AND external_id = 'bad.pdf'",
+                new { sourceName });
+            Assert.Equal("Failed", pdfStatus);
+        }
+
+        // Modify notes.md and delete bad.pdf
+        await File.WriteAllTextAsync(mdPath, "# Notes\nUpdated content omega.");
+        File.Delete(Path.Combine(sourceDir, "bad.pdf"));
+
+        var secondJob = await RunFullSyncAsync(provider, sourceName);
+        Assert.Equal(1, secondJob.Deleted);
+
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            var notesId = await conn.QuerySingleAsync<Guid>(
+                "SELECT id FROM knowledge.documents WHERE source = @sourceName AND external_id = 'notes.md'",
+                new { sourceName });
+            var contents = (await conn.QueryAsync<string>(
+                "SELECT content FROM retrieval.chunks WHERE document_id = @id", new { id = notesId })).ToList();
+            Assert.Single(contents);
+            Assert.Contains("Updated content omega", contents[0]);
+            Assert.DoesNotContain("Original content alpha", contents[0]);
+
+            var deletedPdfCount = await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM knowledge.documents WHERE source = @sourceName AND external_id = 'bad.pdf'",
+                new { sourceName });
+            Assert.Equal(0, deletedPdfCount);
+        }
+    }
+
+    [Fact]
+    public async Task ReprocessFromBlobStore_WithSourceFileDeletedFromDisk_SucceedsAfterFormatEnabled()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("reprocess-blob");
+        var txtPath = Path.Combine(sourceDir, "manual.txt");
+        await File.WriteAllTextAsync(txtPath, "Pump manual paragraph from blob store.");
+
+        // First ingest with PlainText format disabled -> stored at L0 Unsupported
+        await using (var providerDisabled = BuildProvider(sourceName, sourceDir, textFormatEnabled: false))
+        {
+            await RunFullSyncAsync(providerDisabled, sourceName);
+        }
+
+        // Delete the source file from disk to prove reprocess reads from blob store, not source
+        File.Delete(txtPath);
+
+        await using (var providerEnabled = BuildProvider(sourceName, sourceDir, textFormatEnabled: true))
+        {
+            using (var scope = providerEnabled.CreateScope())
+            {
+                var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+                var res = await mediator.Send(new ReprocessDocumentsCommand(sourceName, OnlyOutdated: true));
+                Assert.True(res.IsSuccess);
+                Assert.Single(res.Value);
+            }
+
+            var worker = providerEnabled.GetRequiredService<IngestionWorker>();
+            Assert.True(await worker.ProcessOneJobAsync(CancellationToken.None));
+
+            var connFactory = providerEnabled.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            var docRow = await conn.QuerySingleAsync<(Guid Id, string Status, string Level)>(
+                "SELECT id, status, level FROM knowledge.documents WHERE source = @sourceName AND external_id = 'manual.txt'",
+                new { sourceName });
+
+            Assert.Equal("Indexed", docRow.Status);
+            Assert.Equal("L2Indexed", docRow.Level);
+
+            var chunkText = await conn.QuerySingleAsync<string>(
+                "SELECT content FROM retrieval.chunks WHERE document_id = @id",
+                new { id = docRow.Id });
+            Assert.Contains("Pump manual paragraph", chunkText);
+        }
+    }
+
+    private string CreateTempSubdir(string name)
+    {
+        var path = Path.Combine(_tempRoot, name);
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static async Task<IngestionJob> RunFullSyncAsync(ServiceProvider provider, string sourceName)
+    {
+        Guid jobId;
+        using (var scope = provider.CreateScope())
+        {
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await mediator.Send(new StartIngestionJobCommand(sourceName));
+            Assert.True(res.IsSuccess, res.IsFailure ? res.Error.Message : string.Empty);
+            jobId = res.Value;
+        }
+
+        var worker = provider.GetRequiredService<IngestionWorker>();
+        Assert.True(await worker.ProcessOneJobAsync(CancellationToken.None));
+
+        using var checkScope = provider.CreateScope();
+        var job = await checkScope.ServiceProvider.GetRequiredService<IIngestionJobRepository>().GetAsync(jobId);
+        Assert.NotNull(job);
+        return job;
+    }
+
+    private ServiceProvider BuildProvider(
+        string sourceName,
+        string sourceDir,
+        string[]? principals = null,
+        CountingEmbeddingGenerator? generator = null,
+        bool textFormatEnabled = true,
+        int staleSeconds = 300,
+        bool throwOnProjectionWrite = false)
+    {
+        _createdSources.Add(sourceName);
+        var blobDir = Path.Combine(_tempRoot, "blobs");
+        var allowedPrincipals = principals ?? ["group:engineering"];
+
+        var dict = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Hemou"] = postgres.ConnectionString,
+            ["Hemou:Persistence:RunMigrationsOnStartup"] = "true",
+            ["Hemou:Ai:Provider"] = "Ollama",
+            ["Hemou:Ai:Endpoint"] = "http://127.0.0.1:11434",
+            ["Hemou:Ai:ChatModel"] = "llama3.2:3b",
+            ["Hemou:Ai:EmbeddingModel"] = "qwen3-embedding:0.6b",
+            ["Hemou:Ai:EmbeddingDimensions"] = "4",
+            ["Hemou:Ai:Temperature"] = "0.2",
+            ["Hemou:BlobStore:Provider"] = "LocalFileSystem",
+            ["Hemou:BlobStore:LocalRootPath"] = blobDir,
+            ["Hemou:BlobStore:GcBatchSize"] = "100",
+            ["Hemou:Formats:DefaultMaxBytes"] = "52428800",
+            ["Hemou:Formats:ParseTimeoutSeconds"] = "30",
+            ["Hemou:Formats:MaxPages"] = "500",
+            ["Hemou:Formats:SniffHeadBytes"] = "512",
+            ["Hemou:Formats:DeniedExtensions:0"] = ".exe",
+            ["Hemou:Formats:DeniedMimeTypes:0"] = "application/x-msdownload",
+            ["Hemou:Formats:Rules:0:Name"] = "pdf",
+            ["Hemou:Formats:Rules:0:Extensions:0"] = ".pdf",
+            ["Hemou:Formats:Rules:0:MimeTypes:0"] = "application/pdf",
+            ["Hemou:Formats:Rules:0:Enabled"] = "true",
+            ["Hemou:Formats:Rules:0:ParserName"] = "PdfPig",
+            ["Hemou:Formats:Rules:1:Name"] = "markdown",
+            ["Hemou:Formats:Rules:1:Extensions:0"] = ".md",
+            ["Hemou:Formats:Rules:1:MimeTypes:0"] = "text/markdown",
+            ["Hemou:Formats:Rules:1:MimeTypes:1"] = "text/plain",
+            ["Hemou:Formats:Rules:1:Enabled"] = "true",
+            ["Hemou:Formats:Rules:1:ParserName"] = "Markdig",
+            ["Hemou:Formats:Rules:2:Name"] = "text",
+            ["Hemou:Formats:Rules:2:Extensions:0"] = ".txt",
+            ["Hemou:Formats:Rules:2:MimeTypes:0"] = "text/plain",
+            ["Hemou:Formats:Rules:2:Enabled"] = textFormatEnabled ? "true" : "false",
+            ["Hemou:Formats:Rules:2:ParserName"] = "PlainText",
+            ["Hemou:Parsing:HeaderFooterMinPages"] = "3",
+            ["Hemou:Parsing:HeaderFooterRepeatThreshold"] = "0.6",
+            ["Hemou:Knowledge:TokenCounter:CharsPerToken"] = "3.5",
+            ["Hemou:Knowledge:TokenCounter:SafetyMarginRatio"] = "0.05",
+            ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingModel"] = "qwen3-embedding:0.6b",
+            ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingDimensions"] = "4",
+            ["Hemou:Knowledge:IndexProfiles:docs:FullTextConfig"] = "english",
+            ["Hemou:Knowledge:IndexProfiles:docs:Chunking:TargetTokens"] = "400",
+            ["Hemou:Knowledge:IndexProfiles:docs:Chunking:MaxTokens"] = "512",
+            ["Hemou:Knowledge:IndexProfiles:docs:Chunking:OverlapTokens"] = "50",
+            ["Hemou:Ingestion:EnableWorker"] = "false",
+            ["Hemou:Ingestion:StaleJobTimeoutSeconds"] = staleSeconds.ToString(),
+            ["Hemou:Ingestion:EmbeddingBatchSize"] = "16",
+            ["Hemou:Ingestion:Sources:0:Name"] = sourceName,
+            ["Hemou:Ingestion:Sources:0:Kind"] = "LocalFolder",
+            ["Hemou:Ingestion:Sources:0:RootPath"] = sourceDir,
+            ["Hemou:Ingestion:Sources:0:IndexProfile"] = "docs"
+        };
+
+        for (var i = 0; i < allowedPrincipals.Length; i++)
+            dict[$"Hemou:Ingestion:Sources:0:AllowedPrincipals:{i}"] = allowedPrincipals[i];
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(dict).Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
+        services.AddHemouApplication();
+        services.AddHemouAi(config);
+        services.AddHemouPersistence(config);
+        services.AddHemouKnowledgeStorage(config);
+        services.AddHemouKnowledgeFormats(config);
+        services.AddHemouKnowledgeParsing(config);
+        services.AddHemouKnowledgeChunking(config);
+        services.AddHemouKnowledgeIngestion(config);
+        services.AddHemouRetrieval(config);
+
+        services.RemoveAll<IEmbeddingGenerator<string, Embedding<float>>>();
+        services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(
+            generator ?? new CountingEmbeddingGenerator(dims: 4));
+
+        if (throwOnProjectionWrite)
+        {
+            services.RemoveAll<IRetrievalProjectionWriter>();
+            services.AddScoped<IRetrievalProjectionWriter, ThrowingRetrievalProjectionWriter>();
+        }
+
+        var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<DbMigrationRunner>().RunMigrations();
+        return provider;
+    }
+
+    public sealed class CountingEmbeddingGenerator(int dims) : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        public int CallCount { get; private set; }
+
+        public void ResetCount() => CallCount = 0;
+
+        public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values,
+            EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            var list = values.Select(_ =>
+            {
+                var v = new float[dims];
+                v[0] = 0.5f;
+                return new Embedding<float>(v);
+            }).ToArray();
+
+            return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(list));
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class ThrowingRetrievalProjectionWriter : IRetrievalProjectionWriter
+    {
+        public Task ReplaceDocumentChunksAsync(
+            Guid documentId,
+            IReadOnlyList<ChunkProjectionInput> chunks,
+            IReadOnlyCollection<string> allowedPrincipals,
+            string profileName,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Simulated projection write failure for Decision X1 test.");
+
+        public Task UpdateDocumentAclAsync(
+            Guid documentId,
+            IReadOnlyCollection<string> allowedPrincipals,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task DeleteDocumentChunksAsync(
+            Guid documentId,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+}
