@@ -12,6 +12,9 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Hemou.Api.Tests/Hemou.Api.Tests.csproj" />
+    <Project Path="tests/Hemou.Application.Tests/Hemou.Application.Tests.csproj" />
     <Project Path="tests/Hemou.Architecture.Tests/Hemou.Architecture.Tests.csproj" />
+    <Project Path="tests/Hemou.Domain.Tests/Hemou.Domain.Tests.csproj" />
+    <Project Path="tests/Hemou.Infrastructure.Tests/Hemou.Infrastructure.Tests.csproj" />
   </Folder>
 </Solution>

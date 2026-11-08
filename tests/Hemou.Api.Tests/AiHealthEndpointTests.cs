@@ -60,4 +60,57 @@ public sealed class AiHealthEndpointTests
             "AI provider returned 502.",
             doc.RootElement.GetProperty("detail").GetString());
     }
+
+    [Fact]
+    public async Task HealthAi_ZeroEmbeddings_Returns503ProblemDetails()
+    {
+        using var factory = new HemouApiFactory();
+        factory.EmbeddingGenerator.GenerateHandler = (_, _, _) =>
+            Task.FromResult(new GeneratedEmbeddings<Embedding<float>>([]));
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/api/health/ai");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("AI provider returned an empty embedding.", doc.RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task HealthAi_EmptyEmbeddingVector_Returns503ProblemDetails()
+    {
+        using var factory = new HemouApiFactory();
+        factory.EmbeddingGenerator.GenerateHandler = (_, _, _) =>
+            Task.FromResult(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(Array.Empty<float>())]));
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/api/health/ai");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("AI provider returned an empty embedding.", doc.RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task HealthAi_ProviderFailure_NeverExposesInternalEndpointUrl()
+    {
+        const string internalHost = "internal-ollama.secret.corp";
+        const string internalUrl = $"http://{internalHost}:11434";
+
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Ai:Endpoint", internalUrl));
+        baseFactory.EmbeddingGenerator.GenerateHandler = (_, _, _) =>
+            throw new HttpRequestException($"Failed to connect to {internalUrl}");
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/api/health/ai");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain(internalHost, body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(internalUrl, body, StringComparison.OrdinalIgnoreCase);
+    }
 }

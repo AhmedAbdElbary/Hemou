@@ -147,6 +147,28 @@ public sealed class ChatStreamEndpointTests
         });
     }
 
+    [Fact]
+    public async Task Stream_ProviderFailures_NeverExposeInternalEndpointUrl()
+    {
+        const string internalHost = "internal-ollama.secret.corp";
+        const string internalUrl = $"http://{internalHost}:11434";
+
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Ai:Endpoint", internalUrl));
+        baseFactory.ChatClient.StreamHandler = (_, _, _) => ThrowBeforeFirstTokenAsync();
+        using var client = factory.CreateClient();
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/chat/stream",
+            new { conversationId = "conv-1", message = "Hi" });
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain(internalHost, body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(internalUrl, body, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static List<(string EventType, string Data)> ParseSseEvents(string body)
     {
         var result = new List<(string, string)>();
