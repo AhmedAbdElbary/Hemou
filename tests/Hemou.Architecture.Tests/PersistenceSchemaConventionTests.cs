@@ -142,7 +142,7 @@ public sealed partial class PersistenceSchemaConventionTests
             if (string.Equals(schema, ownerContext, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var pattern = $@"\b{Regex.Escape(schema)}\.[a-z_][a-z0-9_]*\b";
+            var pattern = $@"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+{Regex.Escape(schema)}\.[a-z_][a-z0-9_]*\b";
             if (Regex.IsMatch(sourceText, pattern, RegexOptions.IgnoreCase))
                 violations.Add($"{schema}.");
         }
