@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace Hemou.Api.Configuration;
+namespace Hemou.Infrastructure.Persistence;
 
 public sealed class DatabaseOptions
 {

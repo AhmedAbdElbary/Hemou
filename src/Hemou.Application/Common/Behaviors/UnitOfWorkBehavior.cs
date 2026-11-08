@@ -16,9 +16,20 @@ public sealed class UnitOfWorkBehavior<TMessage, TResponse>(IServiceProvider ser
             return await next(message, cancellationToken);
 
         var unitOfWork = serviceProvider.GetRequiredService<IUnitOfWork>();
-        var response = await next(message, cancellationToken);
+        await unitOfWork.BeginAsync(cancellationToken);
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        TResponse response;
+        try
+        {
+            response = await next(message, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(CancellationToken.None);
+            throw;
+        }
 
         var events = unitOfWork.CollectAndClearDomainEvents();
         if (events.Count > 0)

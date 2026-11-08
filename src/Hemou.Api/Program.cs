@@ -5,6 +5,7 @@ using Hemou.Application;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Persistence;
 using Mediator;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.AI;
@@ -19,11 +20,7 @@ builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false
 builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
 builder.Services.AddHemouApplication();
 builder.Services.AddHemouAi(builder.Configuration);
-
-builder.Services.AddOptions<DatabaseOptions>()
-    .Bind(builder.Configuration.GetSection(DatabaseOptions.SectionName))
-    .ValidateDataAnnotations()
-    .ValidateOnStart();
+builder.Services.AddHemouPersistence(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
     .Bind(builder.Configuration.GetSection(ChatSettings.SectionName))
@@ -114,6 +111,9 @@ app.MapPost("/api/chat/stream", async (
     return TypedResults.ServerSentEvents(
         StreamTokensAsync(result.Updates!, result.FirstToken, result.ModelId, logger, ct));
 });
+
+if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
+    app.Services.GetRequiredService<DbMigrationRunner>().RunMigrations();
 
 app.Run();
 

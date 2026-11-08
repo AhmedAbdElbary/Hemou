@@ -34,7 +34,10 @@ public sealed class UnitOfWorkDomainEventDispatchTests
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await mediator.Send(new TestTransactionalCommand("doc-fail", ThrowInHandler: true)));
 
+        Assert.Equal(1, uow.BeginCount);
         Assert.Equal(0, uow.SaveChangesCount);
+        Assert.Equal(0, uow.CommitCount);
+        Assert.Equal(1, uow.RollbackCount);
         Assert.Empty(recorder.Received);
     }
 
@@ -51,6 +54,9 @@ public sealed class UnitOfWorkDomainEventDispatchTests
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await mediator.Send(new TestTransactionalCommand("doc-save-fail")));
 
+        Assert.Equal(1, uow.BeginCount);
+        Assert.Equal(0, uow.CommitCount);
+        Assert.Equal(1, uow.RollbackCount);
         Assert.Empty(recorder.Received);
     }
 
