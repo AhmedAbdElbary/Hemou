@@ -9,8 +9,7 @@ public sealed record StreamChatReplyCommand(
     string SystemPrompt,
     int MaxMessageLength,
     string ModelId,
-    float Temperature,
-    string ProviderEndpoint) : ICommand<StreamChatReplyResult>, IValidatableCommand
+    float Temperature) : ICommand<StreamChatReplyResult>, IValidatableCommand
 {
     public IReadOnlyDictionary<string, string[]> Validate()
     {

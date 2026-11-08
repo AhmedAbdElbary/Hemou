@@ -57,7 +57,7 @@ public sealed class AiHealthEndpointTests
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(
-            "AI provider at http://127.0.0.1:11434 returned 502 (BadGateway)",
+            "AI provider returned 502.",
             doc.RootElement.GetProperty("detail").GetString());
     }
 }

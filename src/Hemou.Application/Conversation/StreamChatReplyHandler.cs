@@ -42,7 +42,7 @@ public sealed class StreamChatReplyHandler(
         {
             await updates.DisposeAsync();
             logger.LogError(ex, "AI provider failed before the first token was streamed.");
-            return StreamChatReplyResult.FailedBeforeFirstToken(ex, command.ProviderEndpoint);
+            return StreamChatReplyResult.FailedBeforeFirstToken(ex);
         }
 
         return StreamChatReplyResult.Started(updates, firstToken, command.ModelId);

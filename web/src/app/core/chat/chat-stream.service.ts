@@ -28,13 +28,22 @@ export class ChatStreamService {
 
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const parser = new SseParser();
+    let receivedTerminalEvent = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
+          if (!receivedTerminalEvent) {
+            throw new Error('The chat stream ended unexpectedly without a completion event.');
+          }
           return;
         }
-        yield* parser.push(value);
+        for (const event of parser.push(value)) {
+          if (event.type === 'done' || event.type === 'error') {
+            receivedTerminalEvent = true;
+          }
+          yield event;
+        }
       }
     } finally {
       // Closes the connection if the consumer stops early (e.g. after "done").

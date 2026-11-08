@@ -3,19 +3,25 @@ services:
     image: pgvector/pgvector:pg17
     container_name: hemou-pg
     environment:
-      POSTGRES_DB: ${HEMOU_PG_DB}
-      POSTGRES_USER: ${HEMOU_PG_USER}
-      POSTGRES_PASSWORD: ${HEMOU_PG_PASSWORD}
+      POSTGRES_DB: ${HEMOU_PG_DB:?HEMOU_PG_DB is required}
+      POSTGRES_USER: ${HEMOU_PG_USER:?HEMOU_PG_USER is required}
+      POSTGRES_PASSWORD: ${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}
     ports:
-      - "127.0.0.1:${HEMOU_PG_PORT}:5432"
+      - "127.0.0.1:${HEMOU_PG_PORT:?HEMOU_PG_PORT is required}:5432"
     volumes:
       - hemou_pg_data:/var/lib/postgresql/data
 
   ollama:
-    image: ollama/ollama:${HEMOU_OLLAMA_IMAGE_TAG:-0.40.18}
+    image: ollama/ollama:${HEMOU_OLLAMA_IMAGE_TAG:?HEMOU_OLLAMA_IMAGE_TAG is required}
     container_name: hemou-ollama
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:?OLLAMA_MAX_LOADED_MODELS is required}
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:?OLLAMA_NUM_PARALLEL is required}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:?OLLAMA_KEEP_ALIVE is required}
+      OLLAMA_FLASH_ATTENTION: ${OLLAMA_FLASH_ATTENTION:?OLLAMA_FLASH_ATTENTION is required}
+      OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:?OLLAMA_KV_CACHE_TYPE is required}
     ports:
-      - "127.0.0.1:${HEMOU_OLLAMA_PORT}:11434"
+      - "127.0.0.1:${HEMOU_OLLAMA_PORT:?HEMOU_OLLAMA_PORT is required}:11434"
     volumes:
       - hemou_ollama_data:/root/.ollama
 

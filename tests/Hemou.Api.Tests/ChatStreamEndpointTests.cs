@@ -89,7 +89,7 @@ public sealed class ChatStreamEndpointTests
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(503, doc.RootElement.GetProperty("status").GetInt32());
-        Assert.Equal("AI provider unreachable at http://127.0.0.1:11434", doc.RootElement.GetProperty("detail").GetString());
+        Assert.Equal("AI provider is unreachable.", doc.RootElement.GetProperty("detail").GetString());
     }
 
     [Fact]

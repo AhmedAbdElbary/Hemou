@@ -20,6 +20,11 @@ builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
 builder.Services.AddHemouApplication();
 builder.Services.AddHemouAi(builder.Configuration);
 
+builder.Services.AddOptions<DatabaseOptions>()
+    .Bind(builder.Configuration.GetSection(DatabaseOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
 builder.Services.AddOptions<ChatSettings>()
     .Bind(builder.Configuration.GetSection(ChatSettings.SectionName))
     .ValidateDataAnnotations()
@@ -56,8 +61,13 @@ app.MapGet("/api/health/ai", async (
     }
     catch (Exception ex) when (!ct.IsCancellationRequested)
     {
-        return AiProviderUnavailable(ex, ai.Endpoint);
+        return AiProviderUnavailable(ex);
     }
+
+    if (sample.Count == 0 || sample[0].Vector.Length == 0)
+        return Results.Problem(
+            detail: "AI provider returned an empty embedding.",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
 
     var actualDims = sample[0].Vector.Length;
 
@@ -87,8 +97,7 @@ app.MapPost("/api/chat/stream", async (
                 chat.SystemPrompt,
                 chat.MaxMessageLength,
                 ai.ChatModel,
-                ai.Temperature,
-                ai.Endpoint),
+                ai.Temperature),
             ct);
     }
     catch (CommandValidationException ex)
@@ -100,7 +109,7 @@ app.MapPost("/api/chat/stream", async (
         return Results.Empty;
 
     if (result.ProviderException is not null)
-        return AiProviderUnavailable(result.ProviderException, result.ProviderEndpoint!);
+        return AiProviderUnavailable(result.ProviderException);
 
     return TypedResults.ServerSentEvents(
         StreamTokensAsync(result.Updates!, result.FirstToken, result.ModelId, logger, ct));
@@ -161,13 +170,13 @@ static async IAsyncEnumerable<SseItem<ChatStreamEvent>> StreamTokensAsync(
     }
 }
 
-static IResult AiProviderUnavailable(Exception ex, string endpoint) =>
+static IResult AiProviderUnavailable(Exception ex) =>
     Results.Problem(
         detail: ex switch
         {
-            HttpRequestException { StatusCode: null } => $"AI provider unreachable at {endpoint}",
-            HttpRequestException { StatusCode: { } status } => $"AI provider at {endpoint} returned {(int)status} ({status})",
-            _ => $"AI provider at {endpoint} failed to respond"
+            HttpRequestException { StatusCode: null } => "AI provider is unreachable.",
+            HttpRequestException { StatusCode: { } status } => $"AI provider returned {(int)status}.",
+            _ => "AI provider failed to respond."
         },
         statusCode: StatusCodes.Status503ServiceUnavailable);
 
