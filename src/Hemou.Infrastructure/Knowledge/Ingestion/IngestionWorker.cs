@@ -13,6 +13,7 @@ public sealed class IngestionWorker(
     IIngestionSourceRegistry sourceRegistry,
     LocalFolderConnector folderConnector,
     IngestionWakeupChannel wakeupChannel,
+    IngestionWorkerStatus workerStatus,
     IOptions<IngestionOptions> options,
     ILogger<IngestionWorker> logger) : BackgroundService
 {
@@ -23,29 +24,39 @@ public sealed class IngestionWorker(
         var opts = options.Value;
         if (!opts.EnableWorker || opts.Sources.Length == 0)
         {
+            workerStatus.SetEnabled(false);
             logger.LogInformation("IngestionWorker is disabled or no sources are configured.");
             return;
         }
 
+        workerStatus.SetEnabled(true);
         var pollInterval = TimeSpan.FromSeconds(opts.WorkerPollIntervalSeconds);
 
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                var processed = await ProcessOneJobAsync(stoppingToken);
-                if (!processed)
+                workerStatus.RecordLoopHeartbeat();
+                try
+                {
+                    var processed = await ProcessOneJobAsync(stoppingToken);
+                    if (!processed)
+                        await wakeupChannel.WaitAsync(pollInterval, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Unhandled error in IngestionWorker loop.");
                     await wakeupChannel.WaitAsync(pollInterval, stoppingToken);
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Unhandled error in IngestionWorker loop.");
-                await wakeupChannel.WaitAsync(pollInterval, stoppingToken);
-            }
+        }
+        finally
+        {
+            workerStatus.MarkStopped();
         }
     }
 

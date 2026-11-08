@@ -1,14 +1,17 @@
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using Hemou.Api.Configuration;
+using Hemou.Api.Endpoints;
 using Hemou.Application;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Formats;
 using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Knowledge.Parsing;
+using Hemou.Infrastructure.Knowledge.Queries;
 using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
@@ -32,7 +35,9 @@ builder.Services.AddHemouKnowledgeFormats(builder.Configuration);
 builder.Services.AddHemouKnowledgeParsing(builder.Configuration);
 builder.Services.AddHemouKnowledgeChunking(builder.Configuration);
 builder.Services.AddHemouKnowledgeIngestion(builder.Configuration);
+builder.Services.AddHemouKnowledgeQueries(builder.Configuration);
 builder.Services.AddHemouRetrieval(builder.Configuration);
+builder.Services.AddHemouHealth(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
     .Bind(builder.Configuration.GetSection(ChatSettings.SectionName))
@@ -57,33 +62,17 @@ if (!app.Environment.IsDevelopment())
 app.UseStatusCodePages();
 app.UseCors();
 
-app.MapGet("/api/health/ai", async (
-    IEmbeddingGenerator<string, Embedding<float>> embedder,
-    IOptions<AiProviderOptions> aiOptions,
-    CancellationToken ct) =>
+var ingestionOptions = app.Services.GetRequiredService<IOptions<IngestionOptions>>().Value;
+if (ingestionOptions.EnableAdminEndpoints)
 {
-    var ai = aiOptions.Value;
-    GeneratedEmbeddings<Embedding<float>> sample;
-    try
-    {
-        sample = await embedder.GenerateAsync(["hemou-health-check"], cancellationToken: ct);
-    }
-    catch (Exception ex) when (!ct.IsCancellationRequested)
-    {
-        return AiProviderUnavailable(ex);
-    }
+    if (!app.Environment.IsDevelopment())
+        throw new InvalidOperationException("Hemou:Ingestion:EnableAdminEndpoints cannot be enabled outside the Development environment.");
 
-    if (sample.Count == 0 || sample[0].Vector.Length == 0)
-        return Results.Problem(
-            detail: "AI provider returned an empty embedding.",
-            statusCode: StatusCodes.Status503ServiceUnavailable);
+    app.MapIngestionEndpoints();
+    app.MapKnowledgeEndpoints();
+}
 
-    var actualDims = sample[0].Vector.Length;
-
-    return actualDims != ai.EmbeddingDimensions
-        ? Results.Problem($"Embedding dimension mismatch: configured {ai.EmbeddingDimensions}, model returned {actualDims}.")
-        : Results.Ok(new { Service = "Hemou", ai.Provider, ai.ChatModel, ai.EmbeddingModel, Dimensions = actualDims });
-});
+app.MapHealthEndpoints();
 
 app.MapPost("/api/chat/stream", async (
     ChatRequest request,

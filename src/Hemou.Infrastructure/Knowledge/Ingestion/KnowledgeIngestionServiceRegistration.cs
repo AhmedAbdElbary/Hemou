@@ -27,6 +27,7 @@ public static class KnowledgeIngestionServiceRegistration
         services.AddSingleton<IKnowledgeSourceConnector>(sp => sp.GetRequiredService<LocalFolderConnector>());
         services.AddSingleton<IngestionWakeupChannel>();
         services.AddSingleton<IIngestionWakeupSignal>(sp => sp.GetRequiredService<IngestionWakeupChannel>());
+        services.AddSingleton<IngestionWorkerStatus>();
         services.AddSingleton<IngestionWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<IngestionWorker>());
 

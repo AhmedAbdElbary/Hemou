@@ -1,0 +1,141 @@
+using Dapper;
+using Hemou.Application.Knowledge.Queries;
+using Hemou.Infrastructure.Persistence;
+using Mediator;
+using Microsoft.Extensions.Options;
+
+namespace Hemou.Infrastructure.Knowledge.Queries;
+
+public sealed class ListDocumentsHandler(
+    IDbConnectionFactory connectionFactory,
+    IOptions<LibraryQueryOptions> options)
+    : IQueryHandler<ListDocumentsQuery, PagedResult<DocumentSummaryDto>>
+{
+    private static readonly Dictionary<string, string> SortColumnMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["updatedAt"] = "updated_at",
+        ["createdAt"] = "created_at",
+        ["title"] = "title",
+        ["fileName"] = "file_name",
+        ["sizeBytes"] = "size_bytes",
+        ["status"] = "status",
+        ["level"] = "level"
+    };
+
+    public async ValueTask<PagedResult<DocumentSummaryDto>> Handle(
+        ListDocumentsQuery query,
+        CancellationToken cancellationToken)
+    {
+        var opts = options.Value;
+        var page = Math.Max(1, query.Page);
+        var pageSize = query.PageSize <= 0
+            ? opts.DefaultPageSize
+            : Math.Min(query.PageSize, opts.MaxPageSize);
+
+        if (query.CallerPrincipals.Count == 0)
+            return new PagedResult<DocumentSummaryDto>([], 0, page, pageSize);
+
+        var sortColumn = query.SortBy is not null && SortColumnMap.TryGetValue(query.SortBy, out var mapped)
+            ? mapped
+            : "updated_at";
+
+        var sortDir = string.Equals(query.SortDirection, "asc", StringComparison.OrdinalIgnoreCase)
+            ? "ASC"
+            : "DESC";
+
+        var searchPattern = string.IsNullOrWhiteSpace(query.Search)
+            ? null
+            : $"%{EscapeLike(query.Search.Trim())}%";
+
+        var parameters = new
+        {
+            principals = query.CallerPrincipals.ToArray(),
+            source = string.IsNullOrWhiteSpace(query.Source) ? null : query.Source.Trim(),
+            status = string.IsNullOrWhiteSpace(query.Status) ? null : query.Status.Trim(),
+            level = string.IsNullOrWhiteSpace(query.Level) ? null : query.Level.Trim(),
+            search = searchPattern,
+            limit = pageSize,
+            offset = (page - 1) * pageSize
+        };
+
+        const string whereClause = """
+            WHERE status <> 'Deleted'
+              AND allowed_principals && @principals
+              AND (@source IS NULL OR source = @source)
+              AND (@status IS NULL OR status = @status)
+              AND (@level IS NULL OR level = @level)
+              AND (@search IS NULL OR file_name ILIKE @search ESCAPE '\' OR title ILIKE @search ESCAPE '\')
+            """;
+
+        await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
+
+        var totalCount = await conn.ExecuteScalarAsync<int>(
+            $"SELECT COUNT(*) FROM knowledge.documents {whereClause};",
+            parameters);
+
+        var rows = await conn.QueryAsync<DocumentSummaryRow>(
+            $"""
+            SELECT id AS Id,
+                   source AS Source,
+                   external_id AS ExternalId,
+                   title AS Title,
+                   file_name AS FileName,
+                   extension AS Extension,
+                   detected_mime_type AS DetectedMimeType,
+                   size_bytes AS SizeBytes,
+                   level AS Level,
+                   status AS Status,
+                   document_type AS DocumentType,
+                   is_outdated AS IsOutdated,
+                   created_at AS CreatedAtUtc,
+                   updated_at AS UpdatedAtUtc
+            FROM knowledge.documents
+            {whereClause}
+            ORDER BY {sortColumn} {sortDir}, id ASC
+            LIMIT @limit OFFSET @offset;
+            """,
+            parameters);
+
+        var items = rows.Select(r => new DocumentSummaryDto(
+            r.Id,
+            r.Source,
+            r.ExternalId,
+            r.Title,
+            r.FileName,
+            r.Extension,
+            r.DetectedMimeType,
+            r.SizeBytes,
+            r.Level,
+            r.Status,
+            r.DocumentType,
+            r.IsOutdated,
+            new DateTimeOffset(DateTime.SpecifyKind(r.CreatedAtUtc, DateTimeKind.Utc)),
+            new DateTimeOffset(DateTime.SpecifyKind(r.UpdatedAtUtc, DateTimeKind.Utc)))).ToList();
+
+        return new PagedResult<DocumentSummaryDto>(items, totalCount, page, pageSize);
+    }
+
+    private static string EscapeLike(string value) =>
+        value
+            .Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace("%", @"\%", StringComparison.Ordinal)
+            .Replace("_", @"\_", StringComparison.Ordinal);
+
+    private sealed class DocumentSummaryRow
+    {
+        public Guid Id { get; init; }
+        public string Source { get; init; } = string.Empty;
+        public string ExternalId { get; init; } = string.Empty;
+        public string Title { get; init; } = string.Empty;
+        public string FileName { get; init; } = string.Empty;
+        public string Extension { get; init; } = string.Empty;
+        public string DetectedMimeType { get; init; } = string.Empty;
+        public long SizeBytes { get; init; }
+        public string Level { get; init; } = string.Empty;
+        public string Status { get; init; } = string.Empty;
+        public string DocumentType { get; init; } = string.Empty;
+        public bool IsOutdated { get; init; }
+        public DateTime CreatedAtUtc { get; init; }
+        public DateTime UpdatedAtUtc { get; init; }
+    }
+}

@@ -1,0 +1,28 @@
+namespace Hemou.Application.Knowledge.Queries;
+
+public sealed record DocumentDetailDto(
+    Guid Id,
+    string Source,
+    string ExternalId,
+    string Title,
+    string FileName,
+    string Extension,
+    string DeclaredMimeType,
+    string DetectedMimeType,
+    long SizeBytes,
+    string ContentHash,
+    string Level,
+    string Status,
+    string DocumentType,
+    IReadOnlyDictionary<string, string> Metadata,
+    IReadOnlyList<string> Warnings,
+    string? ParserName,
+    string? ParserVersion,
+    string? ExtractorVersion,
+    string? EmbeddingModel,
+    string? IndexProfile,
+    bool IsOutdated,
+    string? ErrorMessage,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc,
+    int Version);
