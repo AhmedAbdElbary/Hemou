@@ -1,0 +1,74 @@
+# Configuration Reference
+
+All backend settings are bound to strongly typed options classes validated with `ValidateDataAnnotations()` / `IValidateOptions<T>` and `ValidateOnStart()`. No defaults are hardcoded outside configuration files.
+
+## Backend Configuration Keys (`appsettings.json` / Environment Variables)
+
+Use `__` as the hierarchy separator when setting keys via environment variables (e.g., `ConnectionStrings__Hemou`).
+
+| Key | Options Class | Default (`appsettings.json`) | Validation | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `ConnectionStrings:Hemou` | `DatabaseOptions` | *(none — required via env/user-secrets)* | `[Required]` | PostgreSQL connection string |
+| `Hemou:Persistence:RunMigrationsOnStartup` | `PersistenceOptions` | `false` (`true` in Dev) | `bool` | Run DbUp embedded SQL migrations on startup |
+| `Hemou:Ai:Provider` | `AiProviderOptions` | `"Ollama"` | `[Required]`, must be `"Ollama"` | Active AI provider |
+| `Hemou:Ai:Endpoint` | `AiProviderOptions` | `"http://127.0.0.1:11434"` | `[Required, Url]` | Internal AI provider base URL |
+| `Hemou:Ai:ChatModel` | `AiProviderOptions` | `"llama3.2:3b"` | `[Required]` | Chat completion model |
+| `Hemou:Ai:EmbeddingModel` | `AiProviderOptions` | `"qwen3-embedding:0.6b"` | `[Required]` | Embedding model |
+| `Hemou:Ai:EmbeddingDimensions` | `AiProviderOptions` | `1024` | `[Range(1, 8192)]` | Expected embedding vector length |
+| `Hemou:Ai:Temperature` | `AiProviderOptions` | `0.2` | `[Range(0.0, 2.0)]` | Chat sampling temperature |
+| `Hemou:Chat:SystemPrompt` | `ChatSettings` | `"You are Hemou..."` | `[Required]` | System prompt for `/api/chat/stream` |
+| `Hemou:Chat:MaxMessageLength` | `ChatSettings` | `8000` | `[Range(1, 100000)]` | Max user chat message length |
+| `Hemou:Cors:AllowedOrigins` | `CorsSettings` | `["http://localhost:4200"]` | `[MinLength(1)]` | Allowed CORS origins |
+| `Hemou:BlobStore:Provider` | `BlobStoreOptions` | `"LocalFileSystem"` | `[Required]`, `LocalFileSystem` \| `S3` | Blob storage backend |
+| `Hemou:BlobStore:LocalRootPath` | `BlobStoreOptions` | `".data/blobs"` (`"../../.data/blobs"` in Dev) | Required when `LocalFileSystem` | Root directory for local blob store |
+| `Hemou:BlobStore:S3:{ServiceUrl,BucketName,AccessKey,SecretKey,ForcePathStyle}` | `S3BlobStoreOptions` | *(unset)* | Required when `S3` | S3-compatible (SeaweedFS) credentials & endpoint |
+| `Hemou:BlobStore:GcBatchSize` | `BlobStoreOptions` | `100` | `[Range(1, 10000)]` | Max unreferenced blobs deleted per GC run |
+| `Hemou:Formats:DefaultMaxBytes` | `FormatRegistryOptions` | `52428800` (50 MiB) | `[Range(1, long.MaxValue)]` | Default max file size |
+| `Hemou:Formats:ParseTimeoutSeconds` | `FormatRegistryOptions` | `30` | `[Range(1, 3600)]` | Per-document parse timeout |
+| `Hemou:Formats:MaxPages` | `FormatRegistryOptions` | `500` | `[Range(1, 100000)]` | Max PDF pages per document |
+| `Hemou:Formats:SniffHeadBytes` | `FormatRegistryOptions` | `512` | `[Range(16, 65536)]` | Header bytes read by magic-byte sniffer |
+| `Hemou:Formats:DeniedExtensions` | `FormatRegistryOptions` | `[".exe",".dll",".bat",".cmd",".ps1",".sh",".msi"]` | `string[]` | Extensions always rejected as `Denied` |
+| `Hemou:Formats:DeniedMimeTypes` | `FormatRegistryOptions` | `["application/x-msdownload",...]` | `string[]` | Sniffed MIME types always rejected as `Denied` |
+| `Hemou:Formats:Rules` | `FormatRuleOptions[]` | `pdf`, `markdown`, `text` enabled | `Name` `[Required]`, `MaxBytes` `[Range(1, long.MaxValue)]` | Format-to-parser rules |
+| `Hemou:Parsing:HeaderFooterMinPages` | `ParsingOptions` | `3` | `[Range(2, 100)]` | Min pages before header/footer band detection runs |
+| `Hemou:Parsing:HeaderFooterRepeatThreshold` | `ParsingOptions` | `0.6` | `[Range(0.1, 1.0)]` | Fraction of pages a band line must repeat across |
+| `Hemou:Knowledge:TokenCounter:CharsPerToken` | `TokenCounterOptions` | `3.5` | `[Range(1.0, 10.0)]` | Token estimator ratio |
+| `Hemou:Knowledge:TokenCounter:SafetyMarginRatio` | `TokenCounterOptions` | `0.05` | `[Range(0.0, 1.0)]` | Safety margin added to token estimates |
+| `Hemou:Knowledge:Library:DefaultPageSize` | `LibraryQueryOptions` | `20` | `[Range(1, 200)]` | Default page size for library/jobs queries |
+| `Hemou:Knowledge:Library:MaxPageSize` | `LibraryQueryOptions` | `100` | `[Range(1, 500)]` | Maximum allowed page size |
+| `Hemou:Knowledge:IndexProfiles:{name}` | `IndexProfileOptions` | `docs` (`qwen3-embedding:0.6b`, `1024`, `english`, `400/512/50`) | Must match `Hemou:Ai`; `0 <= Overlap < Target <= Max` | Retrieval index profile configuration |
+| `Hemou:Ingestion:EnableAdminEndpoints` | `IngestionOptions` | `false` (`true` in Dev) | Fails startup if `true` outside `Development` | Gates ingestion/library/download endpoints |
+| `Hemou:Ingestion:DevelopmentPrincipals` | `IngestionOptions` | `[]` (`["group:engineering"]` in Dev) | `string[]` | Pre-M4 caller principals (empty = deny-by-default) |
+| `Hemou:Ingestion:EnableWorker` | `IngestionOptions` | `true` | `bool` | Enables background `IngestionWorker` |
+| `Hemou:Ingestion:WorkerPollIntervalSeconds` | `IngestionOptions` | `5` | `[Range(1, 3600)]` | Worker poll interval |
+| `Hemou:Ingestion:MaxConcurrency` | `IngestionOptions` | `1` | `[Range(1, 32)]` | Worker concurrency |
+| `Hemou:Ingestion:StaleJobTimeoutSeconds` | `IngestionOptions` | `300` | `[Range(5, 86400)]` | Heartbeat age before `Running` job is reclaimed |
+| `Hemou:Ingestion:EmbeddingBatchSize` | `IngestionOptions` / `EmbeddingBatchOptions` | `16` | `[Range(1, 512)]` | Texts per embedding API call |
+| `Hemou:Ingestion:Sources` | `IngestionSourceOptions[]` | `[]` (`docs-dev` in Dev) | Unique `Name`, `RootPath`, `IndexProfile`, non-empty `AllowedPrincipals` | Configured ingestion sources |
+| `Hemou:Health:AiTimeoutSeconds` | `HealthCheckOptions` | `5` | `[Range(1, 60)]` | Timeout for AI probe in `GET /api/health` |
+| `Hemou:Health:DatabaseTimeoutSeconds` | `HealthCheckOptions` | `5` | `[Range(1, 60)]` | Timeout for DB probe in `GET /api/health` |
+
+## Docker Compose Environment Variables (`.env`)
+
+Every variable in `docker-compose.yml` uses `:?` fail-fast interpolation.
+
+| Variable | Example (`.env.example`) | Description |
+| :--- | :--- | :--- |
+| `HEMOU_PG_DB` | `hemou` | Postgres database name |
+| `HEMOU_PG_USER` | `hemou` | Postgres user |
+| `HEMOU_PG_PASSWORD` | `change_me` | Postgres password (replace locally; never commit `.env`) |
+| `HEMOU_PG_PORT` | `5432` | Host port mapped to Postgres |
+| `HEMOU_OLLAMA_PORT` | `11434` | Host port mapped to Ollama |
+| `HEMOU_OLLAMA_IMAGE_TAG` | `0.40.18` | Pinned Ollama image tag |
+| `HEMOU_API_PORT` | `5000` | Host port mapped to `Hemou.Api` |
+| `HEMOU_WEB_PORT` | `4200` | Host port mapped to Angular/Nginx UI |
+| `HEMOU_AI_CHAT_MODEL` | `llama3.2:3b` | Chat model passed to `Hemou.Api` |
+| `HEMOU_AI_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | Embedding model passed to `Hemou.Api` |
+| `HEMOU_AI_EMBEDDING_DIMENSIONS` | `1024` | Embedding dimensions passed to `Hemou.Api` |
+| `HEMOU_CORS_ORIGIN` | `http://localhost:4200` | Allowed CORS origin for `Hemou.Api` |
+| `HEMOU_S3_PORT` | `8333` | Host port for optional `seaweedfs` (`--profile s3`) |
+| `OLLAMA_MAX_LOADED_MODELS` | `2` | Max models kept loaded in Ollama RAM |
+| `OLLAMA_NUM_PARALLEL` | `1` | Parallel requests per Ollama model |
+| `OLLAMA_KEEP_ALIVE` | `5m` | Idle model unload timeout |
+| `OLLAMA_FLASH_ATTENTION` | `1` | Enables flash attention |
+| `OLLAMA_KV_CACHE_TYPE` | `q8_0` | KV-cache quantization to fit ~4.8 GB RAM |

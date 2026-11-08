@@ -1,0 +1,50 @@
+# Hemou Architecture
+
+Hemou is a **DDD + Clean Architecture modular monolith** organized into layer projects (`SharedKernel`, `Domain`, `Application`, `Infrastructure`, `Api`) and bounded-context namespaces (`Knowledge`, `Retrieval`, `Conversation`, and future M2–M10 contexts).
+
+## Layer Dependencies
+
+```mermaid
+flowchart LR
+    Api[Hemou.Api<br/>Composition Root & Endpoints] --> App[Hemou.Application<br/>Commands · Queries · Contracts]
+    Api --> Infra[Hemou.Infrastructure<br/>EF Core · Dapper · DbUp · AI · Storage · Parsers]
+    Infra --> App
+    Infra --> Dom[Hemou.Domain<br/>Aggregates · VOs · Repo Interfaces]
+    App --> Dom
+    App --> SK[Hemou.SharedKernel<br/>Entity · AggregateRoot · Result · ACL]
+    Dom --> SK
+```
+
+Automated tests in `tests/Hemou.Architecture.Tests` enforce:
+1. Inward-only dependencies across all assemblies.
+2. Zero framework/vendor packages in `Hemou.SharedKernel` and `Hemou.Domain`.
+3. Bounded-context isolation across `Domain`, `Application`, and `Infrastructure` (contexts may only depend on another context's `Hemou.Application.<Target>.Contracts` namespace).
+4. Per-context PostgreSQL schemas (`knowledge.*`, `retrieval.*`) with no cross-schema SQL queries in Infrastructure context folders.
+
+## Decision X1: Atomic Knowledge + Retrieval Transaction Flow
+
+```mermaid
+sequenceDiagram
+    participant W as IngestionWorker
+    participant U as EfCoreUnitOfWork
+    participant K as IngestDocumentService
+    participant E as BatchEmbeddingService
+    participant R as PostgresRetrievalProjectionWriter
+    participant DB as PostgreSQL (Single Tx)
+
+    W->>U: BeginAsync()
+    U->>DB: BEGIN TRANSACTION (shared NpgsqlConnection)
+    W->>K: IngestFileAsync()
+    K->>E: EmbedAsync(chunks)
+    K->>DB: Save Document (knowledge.documents)
+    K->>R: ReplaceDocumentChunksAsync(docId, chunks, acl)
+    R->>DB: DELETE + INSERT retrieval.chunks (same tx)
+    W->>U: SaveChangesAsync() + CommitAsync()
+    alt Success
+        U->>DB: COMMIT (both schemas updated atomically)
+    else Failure / Exception
+        U->>DB: ROLLBACK (neither documents nor chunks modified)
+    end
+```
+
+See [docs/domain-model.md](domain-model.md) and [docs/adr/](adr/) for full design rationale.
