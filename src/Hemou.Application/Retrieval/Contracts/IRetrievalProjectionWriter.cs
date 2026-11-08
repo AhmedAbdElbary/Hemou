@@ -1,0 +1,20 @@
+namespace Hemou.Application.Retrieval.Contracts;
+
+public interface IRetrievalProjectionWriter
+{
+    Task ReplaceDocumentChunksAsync(
+        Guid documentId,
+        IReadOnlyList<ChunkProjectionInput> chunks,
+        IReadOnlyCollection<string> allowedPrincipals,
+        string profileName,
+        CancellationToken cancellationToken = default);
+
+    Task UpdateDocumentAclAsync(
+        Guid documentId,
+        IReadOnlyCollection<string> allowedPrincipals,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteDocumentChunksAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default);
+}

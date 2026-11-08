@@ -52,6 +52,24 @@ public sealed class BoundedContextIsolationTests
         Assert.True(allowed.IsSuccess, allowed.FailureMessage);
     }
 
+    [Fact]
+    public void RetrievalNamespaces_ShouldNeverDependOnKnowledgeBlockLocator()
+    {
+        var allTypes = Types.InAssemblies(EnforcedAssemblies);
+        var result = allTypes
+            .That()
+            .ResideInNamespace("Hemou.Domain.Retrieval")
+            .Or()
+            .ResideInNamespace("Hemou.Application.Retrieval")
+            .Or()
+            .ResideInNamespace("Hemou.Infrastructure.Retrieval")
+            .ShouldNot()
+            .HaveDependencyOn("Hemou.Domain.Knowledge.Parsing.BlockLocator")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"Retrieval depends on BlockLocator: {string.Join(", ", result.FailingTypeNames ?? [])}");
+    }
+
     public static IEnumerable<object[]> GetContextPairs()
     {
         foreach (var source in BoundedContexts)
