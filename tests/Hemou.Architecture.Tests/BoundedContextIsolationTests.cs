@@ -30,52 +30,26 @@ public sealed class BoundedContextIsolationTests
         string sourceContext,
         string targetContext)
     {
-        var sourcePatterns = new[]
-        {
-            $"Hemou.Domain.{sourceContext}",
-            $"Hemou.Application.{sourceContext}",
-            $"Hemou.Infrastructure.{sourceContext}"
-        };
-
-        var forbiddenTargets = new[]
-        {
-            $"Hemou.Domain.{targetContext}",
-            $"Hemou.Infrastructure.{targetContext}"
-        };
-
-        // Within Application, non-Contract namespaces of another context are also forbidden;
-        // only Hemou.Application.<TargetContext>.Contracts is permitted.
         var allTypes = Types.InAssemblies(EnforcedAssemblies);
+        var result = CheckContextPair(allTypes, sourceContext, targetContext);
 
-        foreach (var sourceNs in sourcePatterns)
-        {
-            var result = allTypes
-                .That()
-                .ResideInNamespace(sourceNs)
-                .ShouldNot()
-                .HaveDependencyOnAny(forbiddenTargets)
-                .GetResult();
+        Assert.True(result.IsSuccess, result.FailureMessage);
+    }
 
-            Assert.True(
-                result.IsSuccessful,
-                $"Context '{sourceContext}' ({sourceNs}) illegally depends on '{targetContext}': {string.Join(", ", result.FailingTypeNames ?? [])}");
+    [Fact]
+    public void BoundedContextIsolationRule_ShouldDetectNonContractMethodBodyDependency_AndAllowContracts()
+    {
+        var testAssemblyTypes = Types.InAssembly(typeof(BoundedContextIsolationTests).Assembly);
 
-            // Check Application non-Contract dependency on target Application context
-            var targetAppNs = $"Hemou.Application.{targetContext}";
-            var allowedContractNs = $"Hemou.Application.{targetContext}.Contracts";
+        var violation = CheckContextPair(testAssemblyTypes, "Knowledge", "Retrieval");
+        Assert.False(violation.IsSuccess);
+        Assert.Contains(
+            "Hemou.Application.Knowledge.ArchFixture.ViolatingService",
+            violation.FailureMessage,
+            StringComparison.Ordinal);
 
-            var appDependencies = allTypes
-                .That()
-                .ResideInNamespace(sourceNs)
-                .And()
-                .HaveDependencyOn(targetAppNs)
-                .GetTypes()
-                .Where(t => !IsAllowedContractDependencyOnly(t, targetAppNs, allowedContractNs))
-                .Select(t => t.FullName)
-                .ToArray();
-
-            Assert.Empty(appDependencies);
-        }
+        var allowed = CheckContextPair(testAssemblyTypes, "Conversation", "Retrieval");
+        Assert.True(allowed.IsSuccess, allowed.FailureMessage);
     }
 
     public static IEnumerable<object[]> GetContextPairs()
@@ -90,32 +64,75 @@ public sealed class BoundedContextIsolationTests
         }
     }
 
-    private static bool IsAllowedContractDependencyOnly(
-        Type type,
-        string targetAppNs,
-        string allowedContractNs)
+    private static (bool IsSuccess, string FailureMessage) CheckContextPair(
+        Types allTypes,
+        string sourceContext,
+        string targetContext)
     {
-        var referencedTypes = type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
-            .Select(f => f.FieldType)
-            .Concat(type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static).Select(p => p.PropertyType))
-            .Concat(type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).SelectMany(c => c.GetParameters().Select(p => p.ParameterType)))
-            .Concat(type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                .SelectMany(m => m.GetParameters().Select(p => p.ParameterType).Append(m.ReturnType)));
-
-        foreach (var dep in referencedTypes)
+        var sourcePatterns = new[]
         {
-            var ns = dep.Namespace;
-            if (ns is null)
-                continue;
+            $"Hemou.Domain.{sourceContext}",
+            $"Hemou.Application.{sourceContext}",
+            $"Hemou.Infrastructure.{sourceContext}"
+        };
 
-            if ((ns == targetAppNs || ns.StartsWith(targetAppNs + ".", StringComparison.Ordinal))
-                && ns != allowedContractNs
-                && !ns.StartsWith(allowedContractNs + ".", StringComparison.Ordinal))
+        var forbiddenTargets = new[]
+        {
+            $"Hemou.Domain.{targetContext}",
+            $"Hemou.Infrastructure.{targetContext}"
+        };
+
+        var targetAppNs = $"Hemou.Application.{targetContext}";
+        var allowedContractNs = $"Hemou.Application.{targetContext}.Contracts";
+
+        var nonContractAppTypeNames = allTypes
+            .That()
+            .ResideInNamespace(targetAppNs)
+            .GetTypes()
+            .Where(t => !IsInNamespaceOrSubnamespace(t.Namespace, allowedContractNs))
+            .Select(t => t.FullName!)
+            .Where(name => !string.IsNullOrEmpty(name))
+            .ToArray();
+
+        foreach (var sourceNs in sourcePatterns)
+        {
+            var domainInfraResult = allTypes
+                .That()
+                .ResideInNamespace(sourceNs)
+                .ShouldNot()
+                .HaveDependencyOnAny(forbiddenTargets)
+                .GetResult();
+
+            if (!domainInfraResult.IsSuccessful)
             {
-                return false;
+                return (
+                    false,
+                    $"Context '{sourceContext}' ({sourceNs}) illegally depends on '{targetContext}': {string.Join(", ", domainInfraResult.FailingTypeNames ?? [])}");
+            }
+
+            if (nonContractAppTypeNames.Length > 0)
+            {
+                var appResult = allTypes
+                    .That()
+                    .ResideInNamespace(sourceNs)
+                    .ShouldNot()
+                    .HaveDependencyOnAny(nonContractAppTypeNames)
+                    .GetResult();
+
+                if (!appResult.IsSuccessful)
+                {
+                    return (
+                        false,
+                        $"Context '{sourceContext}' ({sourceNs}) illegally depends on non-Contract '{targetContext}' Application types: {string.Join(", ", appResult.FailingTypeNames ?? [])}");
+                }
             }
         }
 
-        return true;
+        return (true, string.Empty);
     }
+
+    private static bool IsInNamespaceOrSubnamespace(string? ns, string prefix) =>
+        ns is not null &&
+        (string.Equals(ns, prefix, StringComparison.Ordinal) ||
+         ns.StartsWith(prefix + ".", StringComparison.Ordinal));
 }
