@@ -1,0 +1,15 @@
+**/.git
+**/.gitignore
+**/.vs
+**/.vscode
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/.data
+**/.env
+**/.env.*
+!/.env.example
+tests/
+docs/
+*.md

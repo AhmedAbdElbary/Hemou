@@ -10,6 +10,12 @@ services:
       - "127.0.0.1:${HEMOU_PG_PORT:?HEMOU_PG_PORT is required}:5432"
     volumes:
       - hemou_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
 
   ollama:
     image: ollama/ollama:${HEMOU_OLLAMA_IMAGE_TAG:?HEMOU_OLLAMA_IMAGE_TAG is required}
@@ -24,7 +30,75 @@ services:
       - "127.0.0.1:${HEMOU_OLLAMA_PORT:?HEMOU_OLLAMA_PORT is required}:11434"
     volumes:
       - hemou_ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 3500m
+
+  api:
+    build:
+      context: .
+      dockerfile: src/Hemou.Api/Dockerfile
+    container_name: hemou-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Hemou: "Host=postgres;Port=5432;Database=${HEMOU_PG_DB:?HEMOU_PG_DB is required};Username=${HEMOU_PG_USER:?HEMOU_PG_USER is required};Password=${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}"
+      Hemou__Persistence__RunMigrationsOnStartup: "true"
+      Hemou__Ingestion__EnableAdminEndpoints: "false"
+      Hemou__BlobStore__LocalRootPath: /app/data/blobs
+      Hemou__Ai__Endpoint: http://ollama:11434
+      Hemou__Ai__ChatModel: ${HEMOU_AI_CHAT_MODEL:?HEMOU_AI_CHAT_MODEL is required}
+      Hemou__Ai__EmbeddingModel: ${HEMOU_AI_EMBEDDING_MODEL:?HEMOU_AI_EMBEDDING_MODEL is required}
+      Hemou__Ai__EmbeddingDimensions: ${HEMOU_AI_EMBEDDING_DIMENSIONS:?HEMOU_AI_EMBEDDING_DIMENSIONS is required}
+      Hemou__Cors__AllowedOrigins__0: ${HEMOU_CORS_ORIGIN:?HEMOU_CORS_ORIGIN is required}
+    ports:
+      - "127.0.0.1:${HEMOU_API_PORT:?HEMOU_API_PORT is required}:8080"
+    volumes:
+      - hemou_blob_data:/app/data/blobs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: hemou-web
+    ports:
+      - "127.0.0.1:${HEMOU_WEB_PORT:?HEMOU_WEB_PORT is required}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.79
+    container_name: hemou-seaweedfs
+    profiles: ["s3"]
+    command: "server -s3 -s3.port=8333"
+    ports:
+      - "127.0.0.1:${HEMOU_S3_PORT:?HEMOU_S3_PORT is required}:8333"
+    volumes:
+      - hemou_s3_data:/data
+    mem_limit: 256m
 
 volumes:
   hemou_pg_data:
   hemou_ollama_data:
+  hemou_blob_data:
+  hemou_s3_data:

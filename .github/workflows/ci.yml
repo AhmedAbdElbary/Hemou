@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+    branches: [develop, master]
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: dotnet restore Hemou.slnx
+
+      - name: Build (warnings as errors)
+        run: dotnet build Hemou.slnx --no-restore -warnaserror
+
+      - name: Test (unit, architecture, API, Testcontainers)
+        run: dotnet test Hemou.slnx --no-build --verbosity normal
+
+      - name: Check vulnerable NuGet packages
+        run: |
+          dotnet list Hemou.slnx package --vulnerable --include-transitive | tee nuget-vuln.txt
+          if grep -qiE "has the following vulnerable packages|Critical|High" nuget-vuln.txt; then
+            echo "Vulnerable NuGet packages detected."
+            exit 1
+          fi
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint (TypeScript check)
+        run: npm run lint
+
+      - name: Test (headless)
+        run: npm test -- --watch=false
+
+      - name: Build
+        run: npm run build
+
+      - name: Audit npm dependencies (high+)
+        run: npm audit --audit-level=high
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build API image
+        run: docker build -f src/Hemou.Api/Dockerfile -t hemou-api:ci .
+
+      - name: Build Web image
+        run: docker build -f web/Dockerfile -t hemou-web:ci web
