@@ -80,4 +80,26 @@ describe('ChatComponent', () => {
     });
     expect(query<HTMLButtonElement>('button.stop')).toBeNull();
   });
+
+  it('shows an error state and re-enables input when stream ends at EOF without done or error', async () => {
+    vi.spyOn(service, 'stream').mockImplementation(async function* () {
+      yield { type: 'delta', content: 'Partial text' };
+      throw new Error('The chat stream ended unexpectedly without a completion event.');
+    });
+
+    const textarea = query<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Hello';
+    textarea.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    query<HTMLButtonElement>('button.send')!.click();
+
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(query('.message.error .text')?.textContent).toContain('Partial text');
+      expect(query('.message.error .text')?.textContent).toContain('Something went wrong while streaming the response.');
+    });
+
+    expect(query<HTMLButtonElement>('button.stop')).toBeNull();
+    expect(query<HTMLButtonElement>('button.send')).not.toBeNull();
+  });
 });

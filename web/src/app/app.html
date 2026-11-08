@@ -1,1 +1,11 @@
-<router-outlet />
+<div class="shell">
+  <nav class="top-nav" aria-label="Primary navigation">
+    <span class="brand">Hemou</span>
+    <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Chat</a>
+    <a routerLink="/library" routerLinkActive="active">Library</a>
+    <a routerLink="/jobs" routerLinkActive="active">Jobs</a>
+  </nav>
+  <main class="shell-main">
+    <router-outlet />
+  </main>
+</div>
