@@ -1,6 +1,6 @@
 # Hemou: Domain Model and Clean Architecture Specification
 
-> Authoritative DDD + Clean Architecture specification for Hemou (`docs/PRD.md`). All backend milestones (M1–M10) follow this bounded-context map, aggregate design, layer structure, and architectural rules.
+> Authoritative DDD + Clean Architecture specification for Hemou (`docs/PRD.md`). All backend milestones (M1–M11) follow this bounded-context map, aggregate design, layer structure, and architectural rules.
 
 ---
 
@@ -113,6 +113,7 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 | `WorkflowRun` | **Confirmed Aggregate Root** | Workflow | Owns step execution state and pause/resume transitions independently of approval lifecycle. |
 | `ApprovalRequest` | **Confirmed Aggregate Root** | Workflow | Enforces separation of duties, expiry, single decision transition, and exactly-once execution via `IdempotencyKey`. |
 | `AuditEntry` | **Confirmed Aggregate Root (Append-Only)** | Audit | Enforces immutability (no update/delete) and cryptographic `PreviousHash` → `EntryHash` chain continuity. |
+| `DataSubjectRequest` | **Confirmed Aggregate Root (M11)** | Identity & Access | Tracks GDPR-style DSR `Export` / `Delete` lifecycle and authorization invariants (self-service or audited `Admin`); coordinates cross-context deletion/redaction via the M6 outbox without breaking the audit chain. |
 | `EvalRun` | **Confirmed Aggregate Root** | Evaluation | Owns its `EvalResult` items and threshold pass/fail verdict for a golden dataset run. |
 | `Repository` | **Confirmed Aggregate Root** | Software Knowledge | Owns Git sync cursor (`LastSyncedCommit`), branch, and repo ACL mapping (M8). |
 | `ServiceNode` / `ServiceEdge` | **Confirmed Aggregate Root (`ServiceNode` with outgoing edges)** | Software Knowledge | Keeps graph mutations bounded per service node while allowing recursive/AGE blast-radius queries on the read side (M10). |
@@ -162,11 +163,16 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 - **Commands / Queries:** `InvokeReadToolCommand` (M4), `StartWorkflowCommand` (M5), `DecideApprovalCommand` (M5: Approve, EditAndApprove, Reject); `ListPendingApprovalsQuery` (M5), `GetWorkflowRunQuery` (M5).
 - **Repositories:** `IWorkflowRunRepository`, `IApprovalRequestRepository`.
 
-### 5.5 Identity & Access Context (`M4`)
-- **Model:** Policy & principal resolution context (no local user-password store; Keycloak is the OIDC IdP).
-- **Value Objects / Contracts:** `AuthenticatedUser` (subject, username, roles, groups → `Principal` set), `HemouRole` (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), `AclOverrideRule`.
+### 5.5 Identity & Access Context (`M4`, `M11`)
+- **Model:** Policy, principal resolution, and data-subject rights context (no local user-password store; Keycloak is the OIDC IdP).
+- **Aggregates:**
+  - `DataSubjectRequest` (introduced in `M11`): root `DataSubjectRequest`; VOs: `DsrRequestId`, `DsrRequestType` (`Export` | `Delete`), `DsrStatus` (`Pending` | `Completed` | `Failed`). **Invariants:** non-admin callers may request export/deletion only for their own `SubjectUserId` (`Admin` actions for another subject are always audited); `Delete` coordinates deletion of user-generated data, actor pseudonymization on retained workflow/approval evidence, atomic metadata+search redaction of M2 PII-tagged fields (per X1), retention of original blob files under retention policy, and M6 audit payload tombstoning without breaking the `AuditEntry` hash chain.
+- **Value Objects / Contracts:** `AuthenticatedUser` (subject, username, roles, groups → `Principal` set), `HemouRole` (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), `AclOverrideRule`, `AccessReviewSnapshot` (`M11`).
 - **Application Ports:** `ICurrentUserAccessor`, `IUserTokenAccessor` (for JWT pass-through / OBO in M4 tools; never logs tokens).
-- **Commands / Queries:** `GetCurrentUserProfileQuery` (M4), `UpdateDocumentAclOverrideCommand` (M4/M7).
+- **Domain Events:** `DataSubjectExportCompleted` (`M11`), `DataSubjectDeletionCompleted` (`M11`), `AccessReviewExported` (`M11`).
+- **Integration Events (via M6 outbox):** `UserDataDeletionRequestedV1` (`M11`, `Identity & Access` → `Conversation`, `Workflow`, `Knowledge`, `Audit`).
+- **Commands / Queries:** `GetCurrentUserProfileQuery` (M4), `UpdateDocumentAclOverrideCommand` (M4/M7), `ExportUserDataCommand` (`M11`), `DeleteUserDataCommand` (`M11`), `GetDataSubjectRequestQuery` (`M11`), `GenerateAccessReviewReportQuery` (`M11`).
+- **Repositories:** `IDataSubjectRequestRepository` (`M11`).
 
 ### 5.6 Audit Context (`M6`)
 - **Aggregates:**
