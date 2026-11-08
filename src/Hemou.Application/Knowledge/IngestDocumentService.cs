@@ -223,6 +223,7 @@ public sealed class IngestDocumentService(
 
         if (parseOutcome.Status == ParseStatus.Failed || parseOutcome.Document is null)
         {
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             doc.MarkFailed(parseOutcome.ErrorMessage ?? "Document parsing failed.");
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
         }
@@ -258,6 +259,7 @@ public sealed class IngestDocumentService(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "Embedding generation failed for document {DocumentId}", doc.Id);
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             doc.MarkFailed("Embedding generation failed.");
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
         }

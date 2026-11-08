@@ -335,6 +335,51 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         }
     }
 
+    [Fact]
+    public async Task ModifiedFile_WhenEmbeddingFails_DropsStaleChunksAndMarksFailed()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("stale-chunks");
+        var mdPath = Path.Combine(sourceDir, "spec.md");
+        await File.WriteAllTextAsync(mdPath, "# Spec\nInitial indexed content.");
+
+        var generator = new CountingEmbeddingGenerator(dims: 4);
+        await using var provider = BuildProvider(sourceName, sourceDir, generator: generator);
+
+        var firstJob = await RunFullSyncAsync(provider, sourceName);
+        Assert.Equal(IngestionJobStatus.Completed, firstJob.Status);
+
+        var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+        Guid docId;
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            docId = await conn.QuerySingleAsync<Guid>(
+                "SELECT id FROM knowledge.documents WHERE source = @sourceName AND external_id = 'spec.md'",
+                new { sourceName });
+            var initialChunks = await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM retrieval.chunks WHERE document_id = @docId", new { docId });
+            Assert.True(initialChunks > 0);
+        }
+
+        // Modify file and force embedding failure
+        await File.WriteAllTextAsync(mdPath, "# Spec\nModified content that fails embedding.");
+        generator.ShouldThrow = true;
+
+        var secondJob = await RunFullSyncAsync(provider, sourceName);
+        Assert.Equal(1, secondJob.Failed);
+
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            var status = await conn.QuerySingleAsync<string>(
+                "SELECT status FROM knowledge.documents WHERE id = @docId", new { docId });
+            var remainingChunks = await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM retrieval.chunks WHERE document_id = @docId", new { docId });
+
+            Assert.Equal("Failed", status);
+            Assert.Equal(0, remainingChunks);
+        }
+    }
+
     private string CreateTempSubdir(string name)
     {
         var path = Path.Combine(_tempRoot, name);
@@ -465,6 +510,7 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
     public sealed class CountingEmbeddingGenerator(int dims) : IEmbeddingGenerator<string, Embedding<float>>
     {
         public int CallCount { get; private set; }
+        public bool ShouldThrow { get; set; }
 
         public void ResetCount() => CallCount = 0;
 
@@ -473,6 +519,9 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
             EmbeddingGenerationOptions? options = null,
             CancellationToken cancellationToken = default)
         {
+            if (ShouldThrow)
+                throw new HttpRequestException("Simulated embedding outage.");
+
             CallCount++;
             var list = values.Select(_ =>
             {
