@@ -1,0 +1,49 @@
+using Hemou.Domain.Knowledge;
+using Hemou.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Hemou.Infrastructure.Knowledge.Ingestion;
+
+public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocumentRepository
+{
+    public async Task<Document?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
+        await dbContext.Set<Document>()
+            .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+
+    public async Task<Document?> GetBySourceAndExternalIdAsync(
+        string source,
+        string externalId,
+        CancellationToken cancellationToken = default) =>
+        await dbContext.Set<Document>()
+            .FirstOrDefaultAsync(d => d.Source == source && d.ExternalId == externalId, cancellationToken);
+
+    public async Task<IReadOnlyList<Document>> ListBySourceAsync(
+        string source,
+        CancellationToken cancellationToken = default) =>
+        await dbContext.Set<Document>()
+            .Where(d => d.Source == source && d.Status != DocumentStatus.Deleted)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<Document>> ListForReprocessAsync(
+        string? source,
+        bool onlyOutdated,
+        CancellationToken cancellationToken = default)
+    {
+        var query = dbContext.Set<Document>()
+            .Where(d => d.Status != DocumentStatus.Deleted);
+
+        if (!string.IsNullOrWhiteSpace(source))
+            query = query.Where(d => d.Source == source);
+
+        if (onlyOutdated)
+            query = query.Where(d => d.IsOutdated || d.Status == DocumentStatus.Unsupported);
+
+        return await query.ToListAsync(cancellationToken);
+    }
+
+    public void Add(Document document) =>
+        dbContext.Set<Document>().Add(document);
+
+    public void Remove(Document document) =>
+        dbContext.Set<Document>().Remove(document);
+}

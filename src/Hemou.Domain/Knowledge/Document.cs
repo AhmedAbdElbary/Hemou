@@ -1,0 +1,333 @@
+using Hemou.SharedKernel;
+
+namespace Hemou.Domain.Knowledge;
+
+public sealed class Document : AggregateRoot<Guid>
+{
+    private static readonly HashSet<string> ForbiddenMetadataKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "allowed_principals",
+        "allowedprincipals",
+        "acl",
+        "principals"
+    };
+
+    private Dictionary<string, string> _metadata = new(StringComparer.OrdinalIgnoreCase);
+    private List<string> _warnings = [];
+
+    private Document() : base(Guid.Empty)
+    {
+        Source = string.Empty;
+        ExternalId = string.Empty;
+        Title = string.Empty;
+        FileName = string.Empty;
+        Extension = string.Empty;
+        DeclaredMimeType = string.Empty;
+        DetectedMimeType = default!;
+        Size = default!;
+        BlobHash = default!;
+        ContentHash = default!;
+        DocumentType = "Generic";
+        Acl = default!;
+    }
+
+    private Document(
+        Guid id,
+        string source,
+        string externalId,
+        string title,
+        string fileName,
+        string extension,
+        string declaredMimeType,
+        MimeType detectedMimeType,
+        ByteSize size,
+        BlobHash blobHash,
+        ContentHash contentHash,
+        AccessControlList acl,
+        DateTimeOffset nowUtc) : base(id)
+    {
+        Source = source;
+        ExternalId = externalId;
+        Title = title;
+        FileName = fileName;
+        Extension = extension;
+        DeclaredMimeType = declaredMimeType;
+        DetectedMimeType = detectedMimeType;
+        Size = size;
+        BlobHash = blobHash;
+        ContentHash = contentHash;
+        Level = ProcessingLevel.L0Stored;
+        Status = DocumentStatus.Pending;
+        DocumentType = "Generic";
+        Acl = acl;
+        CreatedAtUtc = nowUtc;
+        UpdatedAtUtc = nowUtc;
+        Version = 1;
+    }
+
+    public string Source { get; private set; }
+    public string ExternalId { get; private set; }
+    public string Title { get; private set; }
+    public string FileName { get; private set; }
+    public string Extension { get; private set; }
+    public string DeclaredMimeType { get; private set; }
+    public MimeType DetectedMimeType { get; private set; }
+    public ByteSize Size { get; private set; }
+    public BlobHash BlobHash { get; private set; }
+    public ContentHash ContentHash { get; private set; }
+    public ProcessingLevel Level { get; private set; }
+    public DocumentStatus Status { get; private set; }
+    public string DocumentType { get; private set; }
+    public IReadOnlyDictionary<string, string> Metadata => _metadata;
+    public IReadOnlyList<string> Warnings => _warnings;
+    public AccessControlList Acl { get; private set; }
+    public string? ParserName { get; private set; }
+    public string? ParserVersion { get; private set; }
+    public string? ExtractorVersion { get; private set; }
+    public string? EmbeddingModel { get; private set; }
+    public string? IndexProfile { get; private set; }
+    public bool IsOutdated { get; private set; }
+    public string? ErrorMessage { get; private set; }
+    public DateTimeOffset CreatedAtUtc { get; private set; }
+    public DateTimeOffset UpdatedAtUtc { get; private set; }
+    public int Version { get; private set; }
+
+    public static Document StoreAtL0(
+        Guid id,
+        string source,
+        string externalId,
+        string title,
+        string fileName,
+        string extension,
+        string declaredMimeType,
+        MimeType detectedMimeType,
+        ByteSize size,
+        BlobHash blobHash,
+        ContentHash contentHash,
+        AccessControlList acl,
+        IReadOnlyList<string>? warnings = null,
+        DateTimeOffset? nowUtc = null)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException("Document Id cannot be empty.", nameof(id));
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(externalId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        ArgumentNullException.ThrowIfNull(detectedMimeType);
+        ArgumentNullException.ThrowIfNull(size);
+        ArgumentNullException.ThrowIfNull(blobHash);
+        ArgumentNullException.ThrowIfNull(contentHash);
+        ArgumentNullException.ThrowIfNull(acl);
+
+        var timestamp = nowUtc ?? DateTimeOffset.UtcNow;
+        var doc = new Document(
+            id,
+            source.Trim(),
+            externalId.Trim(),
+            title.Trim(),
+            fileName.Trim(),
+            extension.Trim().ToLowerInvariant(),
+            declaredMimeType.Trim().ToLowerInvariant(),
+            detectedMimeType,
+            size,
+            blobHash,
+            contentHash,
+            acl,
+            timestamp);
+
+        if (warnings is { Count: > 0 })
+            doc._warnings = warnings.ToList();
+
+        doc.RaiseDomainEvent(new DocumentStoredAtL0(doc.Id, doc.Source, doc.ExternalId, doc.BlobHash, timestamp));
+        return doc;
+    }
+
+    public void MarkUnsupported(string? warning = null, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+
+        Level = ProcessingLevel.L0Stored;
+        Status = DocumentStatus.Unsupported;
+        EmbeddingModel = null;
+        IndexProfile = null;
+        ErrorMessage = null;
+        IsOutdated = false;
+        if (!string.IsNullOrWhiteSpace(warning) && !_warnings.Contains(warning, StringComparer.Ordinal))
+            _warnings.Add(warning);
+
+        Touch(nowUtc);
+    }
+
+    public void MarkParsed(
+        string parserName,
+        string parserVersion,
+        string? title = null,
+        string? documentType = null,
+        IReadOnlyList<string>? warnings = null,
+        DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentException.ThrowIfNullOrWhiteSpace(parserName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(parserVersion);
+
+        Level = ProcessingLevel.L1Parsed;
+        ParserName = parserName.Trim();
+        ParserVersion = parserVersion.Trim();
+        IsOutdated = false;
+        ErrorMessage = null;
+
+        if (!string.IsNullOrWhiteSpace(title))
+            Title = title.Trim();
+
+        if (!string.IsNullOrWhiteSpace(documentType))
+            DocumentType = documentType.Trim();
+
+        if (warnings is not null)
+            _warnings = warnings.ToList();
+
+        var timestamp = Touch(nowUtc);
+        RaiseDomainEvent(new DocumentParsed(Id, ParserName, ParserVersion, timestamp));
+    }
+
+    public void MarkIndexed(string embeddingModel, string indexProfile, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        if (Status == DocumentStatus.Unsupported)
+            throw new InvalidOperationException("Cannot transition an Unsupported document directly to Indexed.");
+        if (Level < ProcessingLevel.L1Parsed)
+            throw new InvalidOperationException("Document must be parsed (L1Parsed) before it can be marked Indexed.");
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(embeddingModel);
+        ArgumentException.ThrowIfNullOrWhiteSpace(indexProfile);
+
+        Level = ProcessingLevel.L2Indexed;
+        Status = DocumentStatus.Indexed;
+        EmbeddingModel = embeddingModel.Trim();
+        IndexProfile = indexProfile.Trim();
+        ErrorMessage = null;
+        IsOutdated = false;
+        Touch(nowUtc);
+    }
+
+    public void MarkNeedsOcr(IReadOnlyList<string>? warnings = null, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+
+        Level = ProcessingLevel.L0Stored;
+        Status = DocumentStatus.NeedsOcr;
+        EmbeddingModel = null;
+        IndexProfile = null;
+        ErrorMessage = null;
+        if (warnings is not null)
+            _warnings = warnings.ToList();
+
+        Touch(nowUtc);
+    }
+
+    public void MarkFailed(string safeMessage, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentException.ThrowIfNullOrWhiteSpace(safeMessage);
+
+        Status = DocumentStatus.Failed;
+        ErrorMessage = safeMessage.Trim();
+        Touch(nowUtc);
+    }
+
+    public bool UpdateAcl(AccessControlList newAcl, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentNullException.ThrowIfNull(newAcl);
+
+        var currentSet = Acl.AllowedPrincipals.ToHashSet();
+        var nextSet = newAcl.AllowedPrincipals.ToHashSet();
+        if (currentSet.SetEquals(nextSet))
+            return false;
+
+        Acl = newAcl;
+        var timestamp = Touch(nowUtc);
+        RaiseDomainEvent(new DocumentAclUpdated(Id, timestamp));
+        return true;
+    }
+
+    public void UpdateMetadata(IReadOnlyDictionary<string, string> metadata, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentNullException.ThrowIfNull(metadata);
+
+        foreach (var key in metadata.Keys)
+        {
+            if (ForbiddenMetadataKeys.Contains(key))
+                throw new InvalidOperationException($"Metadata key '{key}' is forbidden because metadata cannot mutate ACL.");
+        }
+
+        _metadata = new Dictionary<string, string>(metadata, StringComparer.OrdinalIgnoreCase);
+        Touch(nowUtc);
+    }
+
+    public void ReplaceContent(
+        BlobHash blobHash,
+        ContentHash contentHash,
+        ByteSize size,
+        MimeType detectedMimeType,
+        string fileName,
+        string extension,
+        string declaredMimeType,
+        string title,
+        IReadOnlyList<string>? warnings = null,
+        DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentNullException.ThrowIfNull(blobHash);
+        ArgumentNullException.ThrowIfNull(contentHash);
+        ArgumentNullException.ThrowIfNull(size);
+        ArgumentNullException.ThrowIfNull(detectedMimeType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+
+        BlobHash = blobHash;
+        ContentHash = contentHash;
+        Size = size;
+        DetectedMimeType = detectedMimeType;
+        FileName = fileName.Trim();
+        Extension = extension.Trim().ToLowerInvariant();
+        DeclaredMimeType = declaredMimeType.Trim().ToLowerInvariant();
+        Title = title.Trim();
+        Level = ProcessingLevel.L0Stored;
+        Status = DocumentStatus.Pending;
+        IsOutdated = false;
+        ErrorMessage = null;
+        _warnings = warnings?.ToList() ?? [];
+        Touch(nowUtc);
+    }
+
+    public void MarkOutdated(DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        IsOutdated = true;
+        Touch(nowUtc);
+    }
+
+    public void MarkDeleted(DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        Status = DocumentStatus.Deleted;
+        var timestamp = Touch(nowUtc);
+        RaiseDomainEvent(new DocumentDeleted(Id, BlobHash, timestamp));
+    }
+
+    private void EnsureNotDeleted()
+    {
+        if (Status == DocumentStatus.Deleted)
+            throw new InvalidOperationException("Cannot mutate a deleted document.");
+    }
+
+    private DateTimeOffset Touch(DateTimeOffset? nowUtc)
+    {
+        var timestamp = nowUtc ?? DateTimeOffset.UtcNow;
+        UpdatedAtUtc = timestamp;
+        Version++;
+        return timestamp;
+    }
+}
