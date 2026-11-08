@@ -3,6 +3,7 @@ using Hemou.Application.Knowledge;
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Storage;
@@ -11,12 +12,13 @@ public sealed class BlobGarbageCollector(
     HemouWriteDbContext dbContext,
     IUnitOfWork unitOfWork,
     IBlobStore blobStore,
-    IOptions<BlobStoreOptions> options)
+    IOptions<BlobStoreOptions> options,
+    ILogger<BlobGarbageCollector> logger)
 {
     public async Task<int> CollectAsync(CancellationToken cancellationToken = default)
     {
         var batchSize = options.Value.GcBatchSize;
-        var deletedCount = 0;
+        var deletedHashes = new List<BlobHash>();
 
         await unitOfWork.BeginAsync(cancellationToken);
         try
@@ -39,18 +41,32 @@ public sealed class BlobGarbageCollector(
                     continue;
 
                 dbContext.Set<StoredBlob>().Remove(blob);
-                await dbContext.SaveChangesAsync(cancellationToken);
-                await blobStore.DeleteAsync(blob.Id, cancellationToken);
-                deletedCount++;
+                deletedHashes.Add(blob.Id);
             }
 
+            if (deletedHashes.Count > 0)
+                await dbContext.SaveChangesAsync(cancellationToken);
+
             await unitOfWork.CommitAsync(cancellationToken);
-            return deletedCount;
         }
         catch
         {
             await unitOfWork.RollbackAsync(CancellationToken.None);
             throw;
         }
+
+        foreach (var hash in deletedHashes)
+        {
+            try
+            {
+                await blobStore.DeleteAsync(hash, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to delete blob bytes for {BlobHash} after DB commit.", hash.Value);
+            }
+        }
+
+        return deletedHashes.Count;
     }
 }

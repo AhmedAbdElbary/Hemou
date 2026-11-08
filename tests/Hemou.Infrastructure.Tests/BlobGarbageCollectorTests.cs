@@ -1,10 +1,14 @@
 using System.Text;
+using Hemou.Application.Common;
 using Hemou.Application.Knowledge;
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
+using Hemou.SharedKernel;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Tests;
 
@@ -76,5 +80,45 @@ public sealed class BlobGarbageCollectorTests(PostgresContainerFixture postgres)
             Assert.NotNull(await repo.GetAsync(referencedDesc.Hash));
             Assert.Null(await repo.GetAsync(unreferencedDesc.Hash));
         }
+    }
+
+    [Fact]
+    public async Task CollectAsync_WhenCommitFails_DoesNotDeleteBlobBytes()
+    {
+        var blobStore = _provider.GetRequiredService<IBlobStore>();
+        var unreferencedDesc = await blobStore.PutAsync(new MemoryStream(Encoding.UTF8.GetBytes($"rollback-{Guid.NewGuid()}")));
+
+        using (var scope = _provider.CreateScope())
+        {
+            var repo = scope.ServiceProvider.GetRequiredService<IStoredBlobRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<HemouWriteDbContext>();
+            repo.Add(StoredBlob.Create(unreferencedDesc.Hash, unreferencedDesc.Size, MimeType.Parse("text/plain"), initialReferenceCount: 0));
+            await db.SaveChangesAsync();
+        }
+
+        using (var scope = _provider.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HemouWriteDbContext>();
+            var failingUow = new FailingCommitUnitOfWork(scope.ServiceProvider.GetRequiredService<IUnitOfWork>());
+            var gc = new BlobGarbageCollector(
+                db,
+                failingUow,
+                blobStore,
+                scope.ServiceProvider.GetRequiredService<IOptions<BlobStoreOptions>>(),
+                NullLogger<BlobGarbageCollector>.Instance);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => gc.CollectAsync());
+        }
+
+        Assert.True(await blobStore.ExistsAsync(unreferencedDesc.Hash));
+    }
+
+    private sealed class FailingCommitUnitOfWork(IUnitOfWork inner) : IUnitOfWork
+    {
+        public Task BeginAsync(CancellationToken cancellationToken = default) => inner.BeginAsync(cancellationToken);
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => inner.SaveChangesAsync(cancellationToken);
+        public Task CommitAsync(CancellationToken cancellationToken = default) => throw new InvalidOperationException("Simulated commit failure.");
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => inner.RollbackAsync(cancellationToken);
+        public IReadOnlyCollection<IDomainEvent> CollectAndClearDomainEvents() => inner.CollectAndClearDomainEvents();
     }
 }
