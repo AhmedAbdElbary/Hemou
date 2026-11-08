@@ -31,6 +31,12 @@ public sealed class ReprocessDocumentsHandler(
         var allDocs = await documentRepository.ListForReprocessAsync(command.Source, onlyOutdated: false, cancellationToken);
         foreach (var doc in allDocs)
         {
+            if (!command.OnlyOutdated)
+            {
+                doc.MarkOutdated();
+                continue;
+            }
+
             var decision = formatRegistry.Resolve(doc.Extension, doc.DetectedMimeType.Value, doc.Size.Value);
             var parser = decision.IsSupported && decision.Definition is not null
                 ? parserResolver.Resolve(decision.Definition)
@@ -45,7 +51,9 @@ public sealed class ReprocessDocumentsHandler(
         }
 
         var targetDocs = command.OnlyOutdated
-            ? allDocs.Where(d => d.IsOutdated || d.Status == DocumentStatus.Unsupported).ToList()
+            ? allDocs.Where(d =>
+                d.IsOutdated ||
+                d.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr or DocumentStatus.Failed).ToList()
             : allDocs.ToList();
 
         var targetSources = targetDocs.Select(d => d.Source).Distinct(StringComparer.Ordinal).ToList();

@@ -36,7 +36,13 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
             query = query.Where(d => d.Source == source);
 
         if (onlyOutdated)
-            query = query.Where(d => d.IsOutdated || d.Status == DocumentStatus.Unsupported);
+        {
+            query = query.Where(d =>
+                d.IsOutdated ||
+                d.Status == DocumentStatus.Unsupported ||
+                d.Status == DocumentStatus.NeedsOcr ||
+                d.Status == DocumentStatus.Failed);
+        }
 
         return await query.ToListAsync(cancellationToken);
     }

@@ -178,7 +178,7 @@ public sealed class IngestionWorker(
         using (var listScope = scopeFactory.CreateScope())
         {
             var docRepo = listScope.ServiceProvider.GetRequiredService<IDocumentRepository>();
-            docs = await docRepo.ListForReprocessAsync(source.Name, onlyOutdated: false, cancellationToken);
+            docs = await docRepo.ListForReprocessAsync(source.Name, onlyOutdated: true, cancellationToken);
         }
 
         await UpdateJobAsync(jobId, job => job.RecordDiscovered(docs.Count), cancellationToken);

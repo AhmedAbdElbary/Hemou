@@ -380,6 +380,51 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         }
     }
 
+    [Fact]
+    public async Task ReprocessOnlyOutdated_TwoIndexedDocsOneFlagged_ProcessesOnlyFlaggedDoc()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("reprocess-flagged");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "doc-a.md"), "# Doc A\nAlpha content.");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "doc-b.md"), "# Doc B\nBeta content.");
+
+        var generator = new CountingEmbeddingGenerator(dims: 4);
+        await using var provider = BuildProvider(sourceName, sourceDir, generator: generator);
+
+        await RunFullSyncAsync(provider, sourceName);
+        Assert.Equal(2, generator.CallCount);
+
+        var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                "UPDATE knowledge.documents SET is_outdated = true WHERE source = @sourceName AND external_id = 'doc-a.md';",
+                new { sourceName });
+        }
+
+        generator.ResetCount();
+        Guid reprocessJobId;
+        using (var scope = provider.CreateScope())
+        {
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await mediator.Send(new ReprocessDocumentsCommand(sourceName, OnlyOutdated: true));
+            Assert.True(res.IsSuccess);
+            reprocessJobId = Assert.Single(res.Value);
+        }
+
+        var worker = provider.GetRequiredService<IngestionWorker>();
+        Assert.True(await worker.ProcessOneJobAsync(CancellationToken.None));
+
+        using var checkScope = provider.CreateScope();
+        var job = await checkScope.ServiceProvider.GetRequiredService<IIngestionJobRepository>().GetAsync(reprocessJobId);
+        Assert.NotNull(job);
+        Assert.Equal(IngestionJobStatus.Completed, job.Status);
+        Assert.Equal(1, job.Discovered);
+        Assert.Equal(1, job.Processed);
+        Assert.Equal(1, job.EmbeddingCalls);
+        Assert.Equal(1, generator.CallCount);
+    }
+
     private string CreateTempSubdir(string name)
     {
         var path = Path.Combine(_tempRoot, name);
