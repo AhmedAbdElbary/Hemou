@@ -1,4 +1,6 @@
-namespace Hemou.Core.Knowledge;
+using Hemou.Domain.Knowledge;
+
+namespace Hemou.Application.Knowledge;
 
 public sealed record KnowledgeDocument(
     string ExternalId,

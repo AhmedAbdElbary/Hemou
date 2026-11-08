@@ -1,4 +1,4 @@
-namespace Hemou.Core.Retrieval;
+namespace Hemou.Domain.Retrieval;
 
 public sealed record IndexProfile(
     string Name,

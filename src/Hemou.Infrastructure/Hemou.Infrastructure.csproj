@@ -1,7 +1,9 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\Hemou.Core\Hemou.Core.csproj" />
+    <ProjectReference Include="..\Hemou.Application\Hemou.Application.csproj" />
+    <ProjectReference Include="..\Hemou.Domain\Hemou.Domain.csproj" />
+    <ProjectReference Include="..\Hemou.SharedKernel\Hemou.SharedKernel.csproj" />
   </ItemGroup>
 
   <ItemGroup>

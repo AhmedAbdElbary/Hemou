@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hemou.SharedKernel\Hemou.SharedKernel.csproj" />
+  </ItemGroup>
+
+</Project>

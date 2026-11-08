@@ -1,4 +1,4 @@
-namespace Hemou.Core.Knowledge;
+namespace Hemou.Domain.Knowledge;
 
 /// <summary>
 /// Generalized provenance Value Object stored as JSONB in Postgres.

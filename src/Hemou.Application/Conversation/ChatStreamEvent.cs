@@ -1,4 +1,4 @@
-﻿namespace Hemou.Core.Retrieval;
+namespace Hemou.Application.Conversation;
 
 public sealed record ChatStreamEvent(
     string Type,

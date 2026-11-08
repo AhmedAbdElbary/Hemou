@@ -1,4 +1,4 @@
-namespace Hemou.Core.Knowledge;
+namespace Hemou.Domain.Knowledge;
 
 public enum KnowledgeSourceKind
 {

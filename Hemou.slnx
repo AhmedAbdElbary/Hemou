@@ -1,10 +1,17 @@
 <Solution>
   <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
     <File Path="docker-compose.yml" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Hemou.Api/Hemou.Api.csproj" />
-    <Project Path="src/Hemou.Core/Hemou.Core.csproj" />
+    <Project Path="src/Hemou.Application/Hemou.Application.csproj" />
+    <Project Path="src/Hemou.Domain/Hemou.Domain.csproj" />
     <Project Path="src/Hemou.Infrastructure/Hemou.Infrastructure.csproj" />
+    <Project Path="src/Hemou.SharedKernel/Hemou.SharedKernel.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hemou.Api.Tests/Hemou.Api.Tests.csproj" />
+    <Project Path="tests/Hemou.Architecture.Tests/Hemou.Architecture.Tests.csproj" />
   </Folder>
 </Solution>

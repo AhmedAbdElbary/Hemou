@@ -1,0 +1,19 @@
+using Hemou.Application.Common;
+using Hemou.Application.Common.Behaviors;
+using Mediator;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Hemou.Application;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddHemouApplication(this IServiceCollection services)
+    {
+        services.AddScoped<IDomainEventDispatcher, InProcessDomainEventDispatcher>();
+        services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
+        services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+        services.AddScoped(typeof(IPipelineBehavior<,>), typeof(UnitOfWorkBehavior<,>));
+
+        return services;
+    }
+}

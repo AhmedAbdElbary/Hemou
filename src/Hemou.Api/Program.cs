@@ -1,8 +1,11 @@
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using Hemou.Api.Configuration;
-using Hemou.Core.Retrieval;
+using Hemou.Application;
+using Hemou.Application.Common;
+using Hemou.Application.Conversation;
 using Hemou.Infrastructure.Ai;
+using Mediator;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
@@ -13,6 +16,8 @@ builder.Services.AddProblemDetails();
 
 // Return empty 400s (rendered as ProblemDetails by status-code pages) instead of throwing, so Development never shows exception text.
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
+builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
+builder.Services.AddHemouApplication();
 builder.Services.AddHemouAi(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
@@ -63,53 +68,42 @@ app.MapGet("/api/health/ai", async (
 
 app.MapPost("/api/chat/stream", async (
     ChatRequest request,
-    IChatClient chatClient,
+    IMediator mediator,
     IOptions<AiProviderOptions> aiOptions,
     IOptions<ChatSettings> chatSettings,
     ILogger<Program> logger,
     CancellationToken ct) =>
 {
     var chat = chatSettings.Value;
-    if (string.IsNullOrWhiteSpace(request.Message) || request.Message.Length > chat.MaxMessageLength)
-        return Results.ValidationProblem(new Dictionary<string, string[]>
-        {
-            ["message"] = [$"Message must be between 1 and {chat.MaxMessageLength} characters."]
-        });
-
     var ai = aiOptions.Value;
-    List<ChatMessage> messages =
-    [
-        new(ChatRole.System, chat.SystemPrompt),
-        new(ChatRole.User, request.Message)
-    ];
 
-    var options = new ChatOptions { Temperature = ai.Temperature };
-    var updates = chatClient.GetStreamingResponseAsync(messages, options, ct).GetAsyncEnumerator(ct);
-
-    // Pull until the first token so provider failures can still be reported as a 503 before SSE headers are sent.
-    string? firstToken = null;
+    StreamChatReplyResult result;
     try
     {
-        while (firstToken is null && await updates.MoveNextAsync())
-        {
-            if (!string.IsNullOrEmpty(updates.Current.Text))
-                firstToken = updates.Current.Text;
-        }
+        result = await mediator.Send(
+            new StreamChatReplyCommand(
+                request.ConversationId,
+                request.Message,
+                chat.SystemPrompt,
+                chat.MaxMessageLength,
+                ai.ChatModel,
+                ai.Temperature,
+                ai.Endpoint),
+            ct);
     }
-    catch (Exception) when (ct.IsCancellationRequested)
+    catch (CommandValidationException ex)
     {
-        await updates.DisposeAsync();
-        return Results.Empty;
-    }
-    catch (Exception ex)
-    {
-        await updates.DisposeAsync();
-        logger.LogError(ex, "AI provider failed before the first token was streamed.");
-        return AiProviderUnavailable(ex, ai.Endpoint);
+        return Results.ValidationProblem(ex.Errors);
     }
 
+    if (result.IsCancelled)
+        return Results.Empty;
+
+    if (result.ProviderException is not null)
+        return AiProviderUnavailable(result.ProviderException, result.ProviderEndpoint!);
+
     return TypedResults.ServerSentEvents(
-        StreamTokensAsync(updates, firstToken, ai.ChatModel, logger, ct));
+        StreamTokensAsync(result.Updates!, result.FirstToken, result.ModelId, logger, ct));
 });
 
 app.Run();
@@ -176,3 +170,5 @@ static IResult AiProviderUnavailable(Exception ex, string endpoint) =>
             _ => $"AI provider at {endpoint} failed to respond"
         },
         statusCode: StatusCodes.Status503ServiceUnavailable);
+
+public partial class Program;
