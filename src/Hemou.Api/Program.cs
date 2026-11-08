@@ -5,6 +5,7 @@ using Hemou.Application;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
 using Mediator;
 using Microsoft.AspNetCore.Cors.Infrastructure;
@@ -21,6 +22,7 @@ builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
 builder.Services.AddHemouApplication();
 builder.Services.AddHemouAi(builder.Configuration);
 builder.Services.AddHemouPersistence(builder.Configuration);
+builder.Services.AddHemouKnowledgeStorage(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
     .Bind(builder.Configuration.GetSection(ChatSettings.SectionName))
