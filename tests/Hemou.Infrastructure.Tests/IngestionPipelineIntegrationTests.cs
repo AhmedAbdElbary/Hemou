@@ -17,6 +17,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Tests;
 
@@ -103,7 +104,7 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         var sourceName = $"src-{Guid.NewGuid():N}";
         var sourceDir = CreateTempSubdir("crash-rec");
         await File.WriteAllTextAsync(Path.Combine(sourceDir, "guide.md"), "# Guide\nRecovered content.");
-        await using var provider = BuildProvider(sourceName, sourceDir, staleSeconds: 10);
+        await using var provider = BuildProvider(sourceName, sourceDir, staleSeconds: 10, leaseRenewalSeconds: 2);
 
         Guid jobId;
         using (var scope = provider.CreateScope())
@@ -425,6 +426,223 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         Assert.Equal(1, generator.CallCount);
     }
 
+    [Fact]
+    public async Task LeaseFencing_WhenStaleJobReclaimedByWorkerB_WorkerACancelsAndCannotMutateJob()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("lease-fence");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "doc.md"), "# Lease\nFencing test.");
+
+        var workerAEnteredEmbed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var workerACancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var slowGenerator = new BlockingEmbeddingGenerator(dims: 4, workerAEnteredEmbed, workerACancelled);
+
+        await using var providerA = BuildProvider(
+            sourceName,
+            sourceDir,
+            generator: null,
+            customGenerator: slowGenerator,
+            staleSeconds: 5,
+            leaseRenewalSeconds: 1);
+
+        await using var providerB = BuildProvider(
+            sourceName,
+            sourceDir,
+            staleSeconds: 5,
+            leaseRenewalSeconds: 1);
+
+        Guid jobId;
+        using (var scope = providerA.CreateScope())
+        {
+            jobId = (await scope.ServiceProvider.GetRequiredService<IMediator>()
+                .Send(new StartIngestionJobCommand(sourceName))).Value;
+        }
+
+        var workerA = providerA.GetRequiredService<IngestionWorker>();
+        var workerATask = workerA.ProcessOneJobAsync(CancellationToken.None);
+
+        await workerAEnteredEmbed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Capture Worker A's lease token and force heartbeat stale so Worker B can reclaim
+        Guid tokenA;
+        var connFactory = providerA.GetRequiredService<IDbConnectionFactory>();
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            tokenA = await conn.QuerySingleAsync<Guid>(
+                "SELECT lease_token FROM knowledge.ingestion_jobs WHERE id = @jobId", new { jobId });
+            await conn.ExecuteAsync(
+                "UPDATE knowledge.ingestion_jobs SET heartbeat_at = now() - interval '10 minutes' WHERE id = @jobId;",
+                new { jobId });
+        }
+
+        // Worker B reclaims and completes the job with a new lease token
+        var workerB = providerB.GetRequiredService<IngestionWorker>();
+        Assert.True(await workerB.ProcessOneJobAsync(CancellationToken.None));
+
+        // Worker A's renewal loop detects lease loss and cancels Worker A
+        await workerACancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await workerATask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Worker A's stale token cannot mutate counters, fail, or complete the job
+        using (var scopeA = providerA.CreateScope())
+        {
+            var repoA = scopeA.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
+            Assert.False(await repoA.TryUpdateProgressAsync(jobId, tokenA, 1, 1, 0, 0, 0, 1, DateTimeOffset.UtcNow));
+            Assert.False(await repoA.TryFailAsync(jobId, tokenA, "stale fail", DateTimeOffset.UtcNow));
+            Assert.False(await repoA.TryCompleteAsync(jobId, tokenA, DateTimeOffset.UtcNow));
+        }
+
+        using var checkScope = providerB.CreateScope();
+        var finalJob = await checkScope.ServiceProvider.GetRequiredService<IIngestionJobRepository>().GetAsync(jobId);
+        Assert.NotNull(finalJob);
+        Assert.Equal(IngestionJobStatus.Completed, finalJob.Status);
+        Assert.NotEqual(tokenA, finalJob.LeaseToken);
+        Assert.Equal(1, finalJob.Discovered);
+        Assert.Equal(1, finalJob.Processed);
+    }
+
+    [Fact]
+    public async Task CrashAfterPartialProgress_SyncAndReprocess_ResetCountersPerAttempt()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("partial-crash");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "a.md"), "# A\nAlpha.");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "b.md"), "# B\nBeta.");
+
+        await using var provider = BuildProvider(sourceName, sourceDir, staleSeconds: 10, leaseRenewalSeconds: 2);
+        var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+
+        // 1. FullSync crash after partial progress (a.md already indexed, counters dirty, stale heartbeat)
+        Guid syncJobId;
+        using (var scope = provider.CreateScope())
+        {
+            syncJobId = (await scope.ServiceProvider.GetRequiredService<IMediator>()
+                .Send(new StartIngestionJobCommand(sourceName))).Value;
+        }
+
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                """
+                UPDATE knowledge.ingestion_jobs
+                SET status = 'Running',
+                    claimed_by = 'dead-worker',
+                    lease_token = @tok,
+                    discovered = 2,
+                    processed = 1,
+                    started_at = now() - interval '10 minutes',
+                    heartbeat_at = now() - interval '10 minutes'
+                WHERE id = @syncJobId;
+                """,
+                new { syncJobId, tok = Guid.NewGuid() });
+        }
+
+        var worker = provider.GetRequiredService<IngestionWorker>();
+        Assert.True(await worker.ProcessOneJobAsync(CancellationToken.None));
+
+        using (var checkScope = provider.CreateScope())
+        {
+            var syncJob = await checkScope.ServiceProvider.GetRequiredService<IIngestionJobRepository>().GetAsync(syncJobId);
+            Assert.NotNull(syncJob);
+            Assert.Equal(IngestionJobStatus.Completed, syncJob.Status);
+            Assert.Equal(2, syncJob.Discovered);
+            Assert.Equal(2, syncJob.Processed + syncJob.Skipped + syncJob.Failed);
+        }
+
+        // 2. Reprocess crash after partial progress
+        Guid reprocessJobId;
+        using (var scope = provider.CreateScope())
+        {
+            reprocessJobId = (await scope.ServiceProvider.GetRequiredService<IMediator>()
+                .Send(new ReprocessDocumentsCommand(sourceName, OnlyOutdated: false))).Value.Single();
+        }
+
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                """
+                UPDATE knowledge.ingestion_jobs
+                SET status = 'Running',
+                    claimed_by = 'dead-worker',
+                    lease_token = @tok,
+                    discovered = 2,
+                    processed = 1,
+                    started_at = now() - interval '10 minutes',
+                    heartbeat_at = now() - interval '10 minutes'
+                WHERE id = @reprocessJobId;
+                """,
+                new { reprocessJobId, tok = Guid.NewGuid() });
+        }
+
+        Assert.True(await worker.ProcessOneJobAsync(CancellationToken.None));
+
+        using (var checkScope = provider.CreateScope())
+        {
+            var reprocessJob = await checkScope.ServiceProvider.GetRequiredService<IIngestionJobRepository>().GetAsync(reprocessJobId);
+            Assert.NotNull(reprocessJob);
+            Assert.Equal(IngestionJobStatus.Completed, reprocessJob.Status);
+            Assert.Equal(2, reprocessJob.Discovered);
+            Assert.Equal(2, reprocessJob.Processed + reprocessJob.Skipped + reprocessJob.Failed);
+        }
+    }
+
+    [Fact]
+    public async Task DocumentIndexingCompleted_EmittedOnCommit_NotOnSkipOrRollback()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("doc-indexed-evt");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "doc.md"), "# Doc\nEvent test content.");
+
+        var recorder = new IndexingEventRecorder();
+        await using (var provider = BuildProvider(sourceName, sourceDir, eventRecorder: recorder))
+        {
+            await RunFullSyncAsync(provider, sourceName);
+            var evt = Assert.Single(recorder.Events);
+            Assert.True(evt.ChunkCount > 0);
+            Assert.Equal("docs", evt.IndexProfile);
+
+            // Unchanged rerun -> Skipped -> no event emitted
+            recorder.Events.Clear();
+            await RunFullSyncAsync(provider, sourceName);
+            Assert.Empty(recorder.Events);
+        }
+
+        // Rollback -> no event emitted
+        var sourceNameFail = $"src-{Guid.NewGuid():N}";
+        var sourceDirFail = CreateTempSubdir("doc-indexed-evt-fail");
+        await File.WriteAllTextAsync(Path.Combine(sourceDirFail, "doc.md"), "# Doc\nFail content.");
+        var failRecorder = new IndexingEventRecorder();
+        await using (var failProvider = BuildProvider(
+            sourceNameFail,
+            sourceDirFail,
+            throwOnProjectionWrite: true,
+            eventRecorder: failRecorder))
+        {
+            await RunFullSyncAsync(failProvider, sourceNameFail);
+            Assert.Empty(failRecorder.Events);
+        }
+    }
+
+    [Fact]
+    public void IngestionOptions_LeaseRenewalGreaterOrEqualStaleTimeout_FailsValidation()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:Ingestion:StaleJobTimeoutSeconds"] = "30",
+                ["Hemou:Ingestion:LeaseRenewalIntervalSeconds"] = "30"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddHemouKnowledgeIngestion(config);
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            provider.GetRequiredService<IOptions<IngestionOptions>>().Value);
+    }
+
     private string CreateTempSubdir(string name)
     {
         var path = Path.Combine(_tempRoot, name);
@@ -459,7 +677,10 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         CountingEmbeddingGenerator? generator = null,
         bool textFormatEnabled = true,
         int staleSeconds = 300,
-        bool throwOnProjectionWrite = false)
+        bool throwOnProjectionWrite = false,
+        int leaseRenewalSeconds = 60,
+        IEmbeddingGenerator<string, Embedding<float>>? customGenerator = null,
+        IndexingEventRecorder? eventRecorder = null)
     {
         _createdSources.Add(sourceName);
         var blobDir = Path.Combine(_tempRoot, "blobs");
@@ -512,6 +733,7 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
             ["Hemou:Knowledge:IndexProfiles:docs:Chunking:OverlapTokens"] = "50",
             ["Hemou:Ingestion:EnableWorker"] = "false",
             ["Hemou:Ingestion:StaleJobTimeoutSeconds"] = staleSeconds.ToString(),
+            ["Hemou:Ingestion:LeaseRenewalIntervalSeconds"] = leaseRenewalSeconds.ToString(),
             ["Hemou:Ingestion:EmbeddingBatchSize"] = "16",
             ["Hemou:Ingestion:Sources:0:Name"] = sourceName,
             ["Hemou:Ingestion:Sources:0:Kind"] = "LocalFolder",
@@ -539,7 +761,9 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
 
         services.RemoveAll<IEmbeddingGenerator<string, Embedding<float>>>();
         services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(
-            generator ?? new CountingEmbeddingGenerator(dims: 4));
+            customGenerator ?? generator ?? new CountingEmbeddingGenerator(dims: 4));
+
+        services.AddSingleton(eventRecorder ?? new IndexingEventRecorder());
 
         if (throwOnProjectionWrite)
         {
@@ -602,5 +826,49 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
             Guid documentId,
             CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+    }
+
+    private sealed class BlockingEmbeddingGenerator(
+        int dims,
+        TaskCompletionSource entered,
+        TaskCompletionSource cancelled) : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        public async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values,
+            EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            entered.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled.TrySetResult();
+                throw;
+            }
+
+            var list = values.Select(_ => new Embedding<float>(new float[dims])).ToArray();
+            return new GeneratedEmbeddings<Embedding<float>>(list);
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    public sealed class IndexingEventRecorder
+    {
+        public List<DocumentIndexingCompleted> Events { get; } = [];
+    }
+
+    public sealed class RecordingIndexingEventHandler(IndexingEventRecorder recorder)
+        : INotificationHandler<DocumentIndexingCompleted>
+    {
+        public ValueTask Handle(DocumentIndexingCompleted notification, CancellationToken cancellationToken)
+        {
+            recorder.Events.Add(notification);
+            return ValueTask.CompletedTask;
+        }
     }
 }

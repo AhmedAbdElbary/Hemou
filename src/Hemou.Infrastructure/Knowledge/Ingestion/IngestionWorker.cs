@@ -83,50 +83,118 @@ public sealed class IngestionWorker(
             }
         }
 
-        if (claimedJob is null)
+        if (claimedJob is null || claimedJob.LeaseToken is not { } leaseToken)
             return false;
 
         var source = sourceRegistry.Get(claimedJob.Source);
         if (source is null)
         {
-            await FailJobAsync(claimedJob.Id, $"Configured source '{claimedJob.Source}' was not found.", cancellationToken);
+            await TryFailJobAsync(claimedJob.Id, leaseToken, $"Configured source '{claimedJob.Source}' was not found.", cancellationToken);
             return true;
         }
+
+        using var jobCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var renewalInterval = TimeSpan.FromSeconds(options.Value.LeaseRenewalIntervalSeconds);
+        var renewalTask = RunLeaseRenewalLoopAsync(claimedJob.Id, leaseToken, renewalInterval, jobCts);
 
         try
         {
             if (claimedJob.Kind == IngestionJobKind.FullSync)
-                await ExecuteFullSyncAsync(claimedJob.Id, source, cancellationToken);
+                await ExecuteFullSyncAsync(claimedJob.Id, leaseToken, source, jobCts.Token);
             else
-                await ExecuteReprocessAsync(claimedJob.Id, source, cancellationToken);
+                await ExecuteReprocessAsync(claimedJob.Id, leaseToken, source, jobCts.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
+        catch (OperationCanceledException)
+        {
+            logger.LogWarning("Ingestion job {JobId} lost lease or was cancelled.", claimedJob.Id);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Ingestion job {JobId} failed.", claimedJob.Id);
-            await FailJobAsync(claimedJob.Id, "Ingestion job failed unexpectedly.", CancellationToken.None);
+            await TryFailJobAsync(claimedJob.Id, leaseToken, "Ingestion job failed unexpectedly.", CancellationToken.None);
+        }
+        finally
+        {
+            await jobCts.CancelAsync();
+            try
+            {
+                await renewalTask;
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected on shutdown or job completion.
+            }
         }
 
         return true;
     }
 
+    private async Task RunLeaseRenewalLoopAsync(
+        Guid jobId,
+        Guid leaseToken,
+        TimeSpan interval,
+        CancellationTokenSource jobCts)
+    {
+        while (!jobCts.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(interval, jobCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            try
+            {
+                using var scope = scopeFactory.CreateScope();
+                var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
+                var renewed = await jobRepo.TryRenewLeaseAsync(jobId, leaseToken, DateTimeOffset.UtcNow, jobCts.Token);
+                if (!renewed)
+                {
+                    logger.LogWarning("Lease lost for job {JobId}; cancelling worker execution.", jobId);
+                    await jobCts.CancelAsync();
+                    return;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Lease renewal failed for job {JobId}; cancelling worker execution.", jobId);
+                await jobCts.CancelAsync();
+                return;
+            }
+        }
+    }
+
     private async Task ExecuteFullSyncAsync(
         Guid jobId,
+        Guid leaseToken,
         IngestionSourceDescriptor source,
         CancellationToken cancellationToken)
     {
         var files = folderConnector.EnumerateFiles(source.RootPath);
-        await UpdateJobAsync(jobId, job => job.RecordDiscovered(files.Count), cancellationToken);
+        if (!await TryUpdateProgressAsync(jobId, leaseToken, discovered: files.Count, cancellationToken: cancellationToken))
+            throw new OperationCanceledException("Lease lost before recording discovered count.");
 
         var seenExternalIds = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var file in files)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             seenExternalIds.Add(file.ExternalId);
-            var (outcome, embedCalls) = await ExecuteInDocumentScopeAsync(
+
+            var result = await ExecuteInDocumentScopeAsync(
+                jobId,
+                leaseToken,
                 async sp =>
                 {
                     var service = sp.GetRequiredService<IngestDocumentService>();
@@ -134,24 +202,19 @@ public sealed class IngestionWorker(
                 },
                 cancellationToken);
 
-            await UpdateJobAsync(jobId, job =>
+            var updated = result.Outcome switch
             {
-                job.Heartbeat(_workerId);
-                switch (outcome)
-                {
-                    case FileIngestionOutcome.Processed:
-                        job.RecordProcessed();
-                        if (embedCalls > 0)
-                            job.RecordEmbeddingCalls(embedCalls);
-                        break;
-                    case FileIngestionOutcome.Skipped:
-                        job.RecordSkipped();
-                        break;
-                    case FileIngestionOutcome.Failed:
-                        job.RecordFailed();
-                        break;
-                }
-            }, cancellationToken);
+                FileIngestionOutcome.Processed => await TryUpdateProgressAsync(
+                    jobId, leaseToken, processed: 1, embeddingCalls: result.EmbeddingCalls, cancellationToken: cancellationToken),
+                FileIngestionOutcome.Skipped => await TryUpdateProgressAsync(
+                    jobId, leaseToken, skipped: 1, cancellationToken: cancellationToken),
+                FileIngestionOutcome.Failed => await TryUpdateProgressAsync(
+                    jobId, leaseToken, failed: 1, cancellationToken: cancellationToken),
+                _ => true
+            };
+
+            if (!updated)
+                throw new OperationCanceledException("Lease lost during job progress update.");
         }
 
         IReadOnlyList<Document> existingDocs;
@@ -163,25 +226,24 @@ public sealed class IngestionWorker(
 
         foreach (var doc in existingDocs)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (seenExternalIds.Contains(doc.ExternalId))
                 continue;
 
-            var deleted = await ExecuteDeleteScopeAsync(doc.Id, cancellationToken);
+            var deleted = await ExecuteDeleteScopeAsync(jobId, leaseToken, doc.Id, cancellationToken);
             if (deleted)
             {
-                await UpdateJobAsync(jobId, job =>
-                {
-                    job.Heartbeat(_workerId);
-                    job.RecordDeleted();
-                }, cancellationToken);
+                if (!await TryUpdateProgressAsync(jobId, leaseToken, deleted: 1, cancellationToken: cancellationToken))
+                    throw new OperationCanceledException("Lease lost during deletion progress update.");
             }
         }
 
-        await CompleteJobAsync(jobId, cancellationToken);
+        await TryCompleteJobAsync(jobId, leaseToken, cancellationToken);
     }
 
     private async Task ExecuteReprocessAsync(
         Guid jobId,
+        Guid leaseToken,
         IngestionSourceDescriptor source,
         CancellationToken cancellationToken)
     {
@@ -192,11 +254,16 @@ public sealed class IngestionWorker(
             docs = await docRepo.ListForReprocessAsync(source.Name, onlyOutdated: true, cancellationToken);
         }
 
-        await UpdateJobAsync(jobId, job => job.RecordDiscovered(docs.Count), cancellationToken);
+        if (!await TryUpdateProgressAsync(jobId, leaseToken, discovered: docs.Count, cancellationToken: cancellationToken))
+            throw new OperationCanceledException("Lease lost before recording reprocess discovered count.");
 
         foreach (var docRef in docs)
         {
-            var (outcome, embedCalls) = await ExecuteInDocumentScopeAsync(
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = await ExecuteInDocumentScopeAsync(
+                jobId,
+                leaseToken,
                 async sp =>
                 {
                     var repo = sp.GetRequiredService<IDocumentRepository>();
@@ -209,51 +276,52 @@ public sealed class IngestionWorker(
                 },
                 cancellationToken);
 
-            await UpdateJobAsync(jobId, job =>
+            var updated = result.Outcome switch
             {
-                job.Heartbeat(_workerId);
-                switch (outcome)
-                {
-                    case FileIngestionOutcome.Processed:
-                        job.RecordProcessed();
-                        if (embedCalls > 0)
-                            job.RecordEmbeddingCalls(embedCalls);
-                        break;
-                    case FileIngestionOutcome.Skipped:
-                        job.RecordSkipped();
-                        break;
-                    case FileIngestionOutcome.Failed:
-                        job.RecordFailed();
-                        break;
-                }
-            }, cancellationToken);
+                FileIngestionOutcome.Processed => await TryUpdateProgressAsync(
+                    jobId, leaseToken, processed: 1, embeddingCalls: result.EmbeddingCalls, cancellationToken: cancellationToken),
+                FileIngestionOutcome.Skipped => await TryUpdateProgressAsync(
+                    jobId, leaseToken, skipped: 1, cancellationToken: cancellationToken),
+                FileIngestionOutcome.Failed => await TryUpdateProgressAsync(
+                    jobId, leaseToken, failed: 1, cancellationToken: cancellationToken),
+                _ => true
+            };
+
+            if (!updated)
+                throw new OperationCanceledException("Lease lost during reprocess progress update.");
         }
 
-        await CompleteJobAsync(jobId, cancellationToken);
+        await TryCompleteJobAsync(jobId, leaseToken, cancellationToken);
     }
 
     private async Task<FileIngestionResult> ExecuteInDocumentScopeAsync(
+        Guid jobId,
+        Guid leaseToken,
         Func<IServiceProvider, Task<FileIngestionResult>> action,
         CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
         var dispatcher = scope.ServiceProvider.GetRequiredService<IDomainEventDispatcher>();
 
         await uow.BeginAsync(cancellationToken);
+        FileIngestionResult result;
         try
         {
-            var result = await action(scope.ServiceProvider);
+            result = await action(scope.ServiceProvider);
+
+            // Fence document commit against the active lease inside the same DB transaction.
+            if (!await jobRepo.VerifyLeaseInTransactionAsync(jobId, leaseToken, cancellationToken))
+            {
+                await uow.RollbackAsync(CancellationToken.None);
+                throw new OperationCanceledException("Lease lost before committing document changes.");
+            }
+
             await uow.SaveChangesAsync(cancellationToken);
             await uow.CommitAsync(cancellationToken);
-
-            var events = uow.CollectAndClearDomainEvents();
-            if (events.Count > 0)
-                await dispatcher.DispatchAsync(events, cancellationToken);
-
-            return result;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             await uow.RollbackAsync(CancellationToken.None);
             throw;
@@ -264,17 +332,48 @@ public sealed class IngestionWorker(
             await uow.RollbackAsync(CancellationToken.None);
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
         }
+
+        var events = uow.CollectAndClearDomainEvents();
+        if (events.Count > 0)
+            await dispatcher.DispatchAsync(events, cancellationToken);
+
+        if (result.Outcome == FileIngestionOutcome.Processed &&
+            result.DocumentId is { } docId &&
+            result.ChunkCount > 0 &&
+            !string.IsNullOrEmpty(result.IndexProfile))
+        {
+            var service = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            await service.PublishPostCommitNotificationsAsync(
+                docId,
+                result.ChunkCount,
+                result.IndexProfile,
+                removed: false,
+                cancellationToken);
+        }
+
+        return result;
     }
 
-    private async Task<bool> ExecuteDeleteScopeAsync(Guid documentId, CancellationToken cancellationToken)
+    private async Task<bool> ExecuteDeleteScopeAsync(
+        Guid jobId,
+        Guid leaseToken,
+        Guid documentId,
+        CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
         var dispatcher = scope.ServiceProvider.GetRequiredService<IDomainEventDispatcher>();
 
         await uow.BeginAsync(cancellationToken);
         try
         {
+            if (!await jobRepo.VerifyLeaseInTransactionAsync(jobId, leaseToken, cancellationToken))
+            {
+                await uow.RollbackAsync(CancellationToken.None);
+                throw new OperationCanceledException("Lease lost before deleting missing document.");
+            }
+
             var repo = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
             var doc = await repo.GetAsync(documentId, cancellationToken);
             if (doc is null || doc.Status == DocumentStatus.Deleted)
@@ -295,6 +394,11 @@ public sealed class IngestionWorker(
             await service.PublishPostCommitNotificationsAsync(documentId, 0, string.Empty, removed: true, cancellationToken);
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            await uow.RollbackAsync(CancellationToken.None);
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to reconcile deleted document {DocumentId}.", documentId);
@@ -303,84 +407,62 @@ public sealed class IngestionWorker(
         }
     }
 
-    private async Task UpdateJobAsync(Guid jobId, Action<IngestionJob> update, CancellationToken cancellationToken)
+    private async Task<bool> TryUpdateProgressAsync(
+        Guid jobId,
+        Guid leaseToken,
+        int discovered = 0,
+        int processed = 0,
+        int skipped = 0,
+        int failed = 0,
+        int deleted = 0,
+        int embeddingCalls = 0,
+        CancellationToken cancellationToken = default)
     {
         using var scope = scopeFactory.CreateScope();
-        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
-
-        await uow.BeginAsync(cancellationToken);
-        try
-        {
-            var job = await jobRepo.GetAsync(jobId, cancellationToken);
-            if (job is null)
-            {
-                await uow.RollbackAsync(CancellationToken.None);
-                return;
-            }
-
-            update(job);
-            await uow.SaveChangesAsync(cancellationToken);
-            await uow.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            await uow.RollbackAsync(CancellationToken.None);
-            throw;
-        }
+        return await jobRepo.TryUpdateProgressAsync(
+            jobId,
+            leaseToken,
+            discovered,
+            processed,
+            skipped,
+            failed,
+            deleted,
+            embeddingCalls,
+            DateTimeOffset.UtcNow,
+            cancellationToken);
     }
 
-    private async Task CompleteJobAsync(Guid jobId, CancellationToken cancellationToken)
+    private async Task TryCompleteJobAsync(Guid jobId, Guid leaseToken, CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
-        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
         var dispatcher = scope.ServiceProvider.GetRequiredService<IDomainEventDispatcher>();
 
-        await uow.BeginAsync(cancellationToken);
-        try
+        var completed = await jobRepo.TryCompleteAsync(jobId, leaseToken, DateTimeOffset.UtcNow, cancellationToken);
+        if (completed)
         {
             var job = await jobRepo.GetAsync(jobId, cancellationToken);
-            if (job is not null && job.Status == IngestionJobStatus.Running)
+            if (job is not null)
             {
-                job.Complete();
-                await uow.SaveChangesAsync(cancellationToken);
+                await dispatcher.DispatchAsync(
+                    [new IngestionJobCompleted(job.Id, job.Source, job.Kind, IngestionJobStatus.Completed, DateTimeOffset.UtcNow)],
+                    cancellationToken);
             }
-
-            await uow.CommitAsync(cancellationToken);
-
-            var events = uow.CollectAndClearDomainEvents();
-            if (events.Count > 0)
-                await dispatcher.DispatchAsync(events, cancellationToken);
-        }
-        catch
-        {
-            await uow.RollbackAsync(CancellationToken.None);
-            throw;
         }
     }
 
-    private async Task FailJobAsync(Guid jobId, string safeMessage, CancellationToken cancellationToken)
+    private async Task TryFailJobAsync(Guid jobId, Guid leaseToken, string safeMessage, CancellationToken cancellationToken)
     {
-        using var scope = scopeFactory.CreateScope();
-        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
-
-        await uow.BeginAsync(cancellationToken);
         try
         {
-            var job = await jobRepo.GetAsync(jobId, cancellationToken);
-            if (job is not null && job.Status == IngestionJobStatus.Running)
-            {
-                job.Fail(safeMessage);
-                await uow.SaveChangesAsync(cancellationToken);
-            }
-
-            await uow.CommitAsync(cancellationToken);
+            using var scope = scopeFactory.CreateScope();
+            var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
+            await jobRepo.TryFailAsync(jobId, leaseToken, safeMessage, DateTimeOffset.UtcNow, cancellationToken);
         }
-        catch
+        catch (Exception ex)
         {
-            await uow.RollbackAsync(CancellationToken.None);
+            logger.LogWarning(ex, "Failed to mark job {JobId} as failed.", jobId);
         }
     }
 }

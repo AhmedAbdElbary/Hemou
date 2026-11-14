@@ -291,7 +291,12 @@ public sealed class IngestDocumentService(
             cancellationToken);
 
         doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
-        return new FileIngestionResult(FileIngestionOutcome.Processed, embedResult.CallCount);
+        return new FileIngestionResult(
+            FileIngestionOutcome.Processed,
+            embedResult.CallCount,
+            doc.Id,
+            projectionInputs.Count,
+            profile.Name);
     }
 
     private bool IsParserCurrent(Document existing)

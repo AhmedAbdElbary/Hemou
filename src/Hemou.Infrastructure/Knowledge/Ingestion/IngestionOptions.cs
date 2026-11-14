@@ -21,6 +21,9 @@ public sealed class IngestionOptions
     [Range(5, 86_400)]
     public int StaleJobTimeoutSeconds { get; init; } = 300;
 
+    [Range(1, 3600)]
+    public int LeaseRenewalIntervalSeconds { get; init; } = 60;
+
     [Range(1, 512)]
     public int EmbeddingBatchSize { get; init; } = 16;
 

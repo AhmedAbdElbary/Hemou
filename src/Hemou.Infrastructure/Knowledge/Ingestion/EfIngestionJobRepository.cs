@@ -28,7 +28,7 @@ public sealed class EfIngestionJobRepository(HemouWriteDbContext dbContext) : II
             .FromSqlInterpolated(
                 $"""
                 SELECT id, source, kind, status, discovered, processed, skipped, failed, deleted, embedding_calls,
-                       requested_at, started_at, heartbeat_at, completed_at, claimed_by, error_message, version
+                       requested_at, started_at, heartbeat_at, completed_at, claimed_by, lease_token, error_message, version
                 FROM knowledge.ingestion_jobs
                 WHERE status = 'Queued'
                    OR (status = 'Running' AND heartbeat_at < {staleCutoff})
@@ -44,9 +44,125 @@ public sealed class EfIngestionJobRepository(HemouWriteDbContext dbContext) : II
         if (job.Status == IngestionJobStatus.Running)
             job.Requeue(now);
 
-        job.Claim(workerId, now);
+        job.Claim(workerId, now, Guid.NewGuid());
         await dbContext.SaveChangesAsync(cancellationToken);
         return job;
+    }
+
+    public async Task<bool> TryRenewLeaseAsync(
+        Guid jobId,
+        Guid leaseToken,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE knowledge.ingestion_jobs
+            SET heartbeat_at = {nowUtc},
+                version = version + 1
+            WHERE id = {jobId}
+              AND lease_token = {leaseToken}
+              AND status = 'Running';
+            """,
+            cancellationToken);
+
+        return affected == 1;
+    }
+
+    public async Task<bool> VerifyLeaseInTransactionAsync(
+        Guid jobId,
+        Guid leaseToken,
+        CancellationToken cancellationToken = default)
+    {
+        var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE knowledge.ingestion_jobs
+            SET version = version
+            WHERE id = {jobId}
+              AND lease_token = {leaseToken}
+              AND status = 'Running';
+            """,
+            cancellationToken);
+
+        return affected == 1;
+    }
+
+    public async Task<bool> TryUpdateProgressAsync(
+        Guid jobId,
+        Guid leaseToken,
+        int discoveredDelta,
+        int processedDelta,
+        int skippedDelta,
+        int failedDelta,
+        int deletedDelta,
+        int embeddingCallsDelta,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE knowledge.ingestion_jobs
+            SET discovered = discovered + {discoveredDelta},
+                processed = processed + {processedDelta},
+                skipped = skipped + {skippedDelta},
+                failed = failed + {failedDelta},
+                deleted = deleted + {deletedDelta},
+                embedding_calls = embedding_calls + {embeddingCallsDelta},
+                heartbeat_at = {nowUtc},
+                version = version + 1
+            WHERE id = {jobId}
+              AND lease_token = {leaseToken}
+              AND status = 'Running';
+            """,
+            cancellationToken);
+
+        return affected == 1;
+    }
+
+    public async Task<bool> TryCompleteAsync(
+        Guid jobId,
+        Guid leaseToken,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE knowledge.ingestion_jobs
+            SET status = 'Completed',
+                completed_at = {nowUtc},
+                heartbeat_at = {nowUtc},
+                version = version + 1
+            WHERE id = {jobId}
+              AND lease_token = {leaseToken}
+              AND status = 'Running';
+            """,
+            cancellationToken);
+
+        return affected == 1;
+    }
+
+    public async Task<bool> TryFailAsync(
+        Guid jobId,
+        Guid leaseToken,
+        string safeMessage,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE knowledge.ingestion_jobs
+            SET status = 'Failed',
+                error_message = {safeMessage},
+                completed_at = {nowUtc},
+                heartbeat_at = {nowUtc},
+                version = version + 1
+            WHERE id = {jobId}
+              AND lease_token = {leaseToken}
+              AND status = 'Running';
+            """,
+            cancellationToken);
+
+        return affected == 1;
     }
 
     public void Add(IngestionJob job) =>

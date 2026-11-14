@@ -36,6 +36,7 @@ public sealed class IngestionJob : AggregateRoot<Guid>
     public DateTimeOffset? HeartbeatAtUtc { get; private set; }
     public DateTimeOffset? CompletedAtUtc { get; private set; }
     public string? ClaimedBy { get; private set; }
+    public Guid? LeaseToken { get; private set; }
     public string? ErrorMessage { get; private set; }
     public int Version { get; private set; }
 
@@ -52,7 +53,7 @@ public sealed class IngestionJob : AggregateRoot<Guid>
         return new IngestionJob(id, source.Trim(), kind, nowUtc ?? DateTimeOffset.UtcNow);
     }
 
-    public void Claim(string workerId, DateTimeOffset? nowUtc = null)
+    public void Claim(string workerId, DateTimeOffset? nowUtc = null, Guid? leaseToken = null)
     {
         if (Status != IngestionJobStatus.Queued)
             throw new InvalidOperationException($"Cannot claim job in status {Status}.");
@@ -61,6 +62,7 @@ public sealed class IngestionJob : AggregateRoot<Guid>
         var now = nowUtc ?? DateTimeOffset.UtcNow;
         Status = IngestionJobStatus.Running;
         ClaimedBy = workerId.Trim();
+        LeaseToken = leaseToken ?? Guid.NewGuid();
         StartedAtUtc ??= now;
         HeartbeatAtUtc = now;
         Version++;
@@ -73,7 +75,15 @@ public sealed class IngestionJob : AggregateRoot<Guid>
 
         Status = IngestionJobStatus.Queued;
         ClaimedBy = null;
+        LeaseToken = null;
         HeartbeatAtUtc = null;
+        // Per-attempt counter semantics: reset counters on reclaim so counters reflect the active attempt.
+        Discovered = 0;
+        Processed = 0;
+        Skipped = 0;
+        Failed = 0;
+        Deleted = 0;
+        EmbeddingCalls = 0;
         Version++;
         _ = nowUtc;
     }

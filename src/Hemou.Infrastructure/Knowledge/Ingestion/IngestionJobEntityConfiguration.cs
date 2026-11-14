@@ -36,6 +36,7 @@ public sealed class IngestionJobEntityConfiguration : IEntityTypeConfiguration<I
         builder.Property(x => x.HeartbeatAtUtc).HasColumnName("heartbeat_at");
         builder.Property(x => x.CompletedAtUtc).HasColumnName("completed_at");
         builder.Property(x => x.ClaimedBy).HasColumnName("claimed_by");
+        builder.Property(x => x.LeaseToken).HasColumnName("lease_token");
         builder.Property(x => x.ErrorMessage).HasColumnName("error_message");
         builder.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
 

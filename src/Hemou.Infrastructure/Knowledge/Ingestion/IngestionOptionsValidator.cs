@@ -6,6 +6,12 @@ public sealed class IngestionOptionsValidator : IValidateOptions<IngestionOption
 {
     public ValidateOptionsResult Validate(string? name, IngestionOptions options)
     {
+        if (options.LeaseRenewalIntervalSeconds >= options.StaleJobTimeoutSeconds)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{IngestionOptions.SectionName}:LeaseRenewalIntervalSeconds ({options.LeaseRenewalIntervalSeconds}) must be less than StaleJobTimeoutSeconds ({options.StaleJobTimeoutSeconds}).");
+        }
+
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var source in options.Sources)
