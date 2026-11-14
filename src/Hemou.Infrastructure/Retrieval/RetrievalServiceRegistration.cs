@@ -25,6 +25,7 @@ public static class RetrievalServiceRegistration
         services.AddSingleton<IIndexProfileProvider, ConfiguredIndexProfileProvider>();
         services.AddSingleton<IBatchEmbeddingService, BatchEmbeddingService>();
         services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
+        services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
 
         return services;
     }

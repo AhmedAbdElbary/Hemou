@@ -47,12 +47,27 @@ public sealed class ListDocumentsHandler(
             ? null
             : $"%{EscapeLike(query.Search.Trim())}%";
 
+        var revisionMode = string.IsNullOrWhiteSpace(query.RevisionFilter)
+            ? "current"
+            : query.RevisionFilter.Trim().ToLowerInvariant();
+
+        bool? isCurrentFilter = revisionMode switch
+        {
+            "all" => null,
+            "superseded" => false,
+            _ => true
+        };
+
         var parameters = new
         {
             principals = query.CallerPrincipals.ToArray(),
             source = string.IsNullOrWhiteSpace(query.Source) ? null : query.Source.Trim(),
             status = string.IsNullOrWhiteSpace(query.Status) ? null : query.Status.Trim(),
             level = string.IsNullOrWhiteSpace(query.Level) ? null : query.Level.Trim(),
+            documentType = string.IsNullOrWhiteSpace(query.DocumentType) ? null : query.DocumentType.Trim(),
+            isCurrent = isCurrentFilter,
+            metadataKey = string.IsNullOrWhiteSpace(query.MetadataKey) ? null : query.MetadataKey.Trim(),
+            metadataValue = string.IsNullOrWhiteSpace(query.MetadataValue) ? null : query.MetadataValue.Trim(),
             search = searchPattern,
             limit = pageSize,
             offset = (page - 1) * pageSize
@@ -60,12 +75,14 @@ public sealed class ListDocumentsHandler(
 
         const string whereClause = """
             WHERE status <> 'Deleted'
-              AND is_current_revision = true
+              AND (@isCurrent IS NULL OR is_current_revision = @isCurrent)
               AND allowed_principals && @principals
               AND (@source IS NULL OR source = @source)
               AND (@status IS NULL OR status = @status)
               AND (@level IS NULL OR level = @level)
-              AND (@search IS NULL OR file_name ILIKE @search ESCAPE '\' OR title ILIKE @search ESCAPE '\')
+              AND (@documentType IS NULL OR document_type = @documentType)
+              AND (@metadataKey IS NULL OR metadata ->> @metadataKey = @metadataValue)
+              AND (@search IS NULL OR file_name ILIKE @search ESCAPE '\' OR title ILIKE @search ESCAPE '\' OR metadata::text ILIKE @search ESCAPE '\')
             """;
 
         await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);

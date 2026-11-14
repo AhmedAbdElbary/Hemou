@@ -24,12 +24,10 @@ public sealed class IngestDocumentService(
     IMetadataExtractor metadataExtractor,
     IReviewItemRepository reviewItemRepository,
     IRevisionGroupingService revisionGroupingService,
-    IChunkerRegistry chunkerRegistry,
+    DocumentChunkIndexingService chunkIndexingService,
     IIndexProfileProvider indexProfileProvider,
-    IBatchEmbeddingService batchEmbeddingService,
     IRetrievalProjectionWriter projectionWriter,
-    IPublisher publisher,
-    ILogger<IngestDocumentService> logger)
+    IPublisher publisher)
 {
     public async Task<FileIngestionResult> IngestFileAsync(
         IngestFileItem item,
@@ -264,13 +262,21 @@ public sealed class IngestDocumentService(
                 reviewItemRepository.Add(ReviewItem.CreatePending(Guid.NewGuid(), doc.Id, null, reason));
         }
 
-        var chunker = chunkerRegistry.Resolve(docType);
-        var budget = new ChunkingBudget(profile.TargetTokens, profile.MaxTokens, profile.OverlapTokens);
-        var drafts = chunker.Chunk(parsedDoc, budget, doc.Title, doc.Metadata);
+        var (succeeded, embeddingCallCount, chunkCount) = await chunkIndexingService.ChunkEmbedAndProjectAsync(
+            doc,
+            parsedDoc,
+            profile,
+            aclStrings,
+            cancellationToken);
 
-        if (drafts.Count == 0)
+        if (!succeeded)
         {
-            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            doc.MarkFailed("Embedding generation failed.");
+            return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
+        }
+
+        if (chunkCount == 0)
+        {
             if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
                 needsReview = true;
 
@@ -281,53 +287,6 @@ public sealed class IngestDocumentService(
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
 
-        EmbeddingBatchResult embedResult;
-        try
-        {
-            embedResult = await batchEmbeddingService.EmbedAsync(
-                drafts.Select(d => d.EmbeddingText).ToArray(),
-                profile.Name,
-                cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "Embedding generation failed for document {DocumentId}", doc.Id);
-            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
-            doc.MarkFailed("Embedding generation failed.");
-            return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
-        }
-
-        var projectionInputs = new List<ChunkProjectionInput>(drafts.Count);
-        for (var i = 0; i < drafts.Count; i++)
-        {
-            var draft = drafts[i];
-            projectionInputs.Add(new ChunkProjectionInput(
-                draft.Ordinal,
-                draft.Content,
-                embedResult.Vectors[i],
-                draft.TokenCount,
-                new ChunkLocatorDto(
-                    draft.PageNumber,
-                    draft.StartLine,
-                    draft.EndLine,
-                    draft.SectionPath,
-                    draft.CharOffset,
-                    draft.Length,
-                    draft.BboxLeft,
-                    draft.BboxBottom,
-                    draft.BboxRight,
-                    draft.BboxTop),
-                docType,
-                doc.IsCurrentRevision));
-        }
-
-        await projectionWriter.ReplaceDocumentChunksAsync(
-            doc.Id,
-            projectionInputs,
-            aclStrings,
-            profile.Name,
-            cancellationToken);
-
         if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
             needsReview = true;
 
@@ -335,11 +294,12 @@ public sealed class IngestDocumentService(
             doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
         else
             doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
+
         return new FileIngestionResult(
             FileIngestionOutcome.Processed,
-            embedResult.CallCount,
+            embeddingCallCount,
             doc.Id,
-            projectionInputs.Count,
+            chunkCount,
             profile.Name);
     }
 

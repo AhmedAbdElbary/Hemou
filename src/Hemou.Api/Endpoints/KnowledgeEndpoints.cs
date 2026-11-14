@@ -41,11 +41,28 @@ public static class KnowledgeEndpoints
             string? status = null,
             string? level = null,
             string? search = null,
+            string? documentType = null,
+            string? revision = null,
+            string? metadataKey = null,
+            string? metadataValue = null,
             CancellationToken ct = default) =>
         {
             var principals = ingestionOptions.Value.DevelopmentPrincipals;
             var result = await mediator.Send(
-                new ListDocumentsQuery(page, pageSize, sortBy, sortDirection, source, status, level, search, principals),
+                new ListDocumentsQuery(
+                    page,
+                    pageSize,
+                    sortBy,
+                    sortDirection,
+                    source,
+                    status,
+                    level,
+                    search,
+                    principals,
+                    documentType,
+                    revision,
+                    metadataKey,
+                    metadataValue),
                 ct);
             return Results.Ok(result);
         });
@@ -61,12 +78,24 @@ public static class KnowledgeEndpoints
             return detail is null ? Results.NotFound() : Results.Ok(detail);
         });
 
+        group.MapGet("/{id:guid}/chunks", async (
+            Guid id,
+            IMediator mediator,
+            IOptions<IngestionOptions> ingestionOptions,
+            CancellationToken ct) =>
+        {
+            var principals = ingestionOptions.Value.DevelopmentPrincipals;
+            var chunks = await mediator.Send(new ListDocumentChunksQuery(id, principals), ct);
+            return chunks is null ? Results.NotFound() : Results.Ok(chunks);
+        });
+
         group.MapGet("/{id:guid}/download", async (
             Guid id,
             IMediator mediator,
             IOptions<IngestionOptions> ingestionOptions,
             HttpContext httpContext,
-            CancellationToken ct) =>
+            bool inline = false,
+            CancellationToken ct = default) =>
         {
             var principals = ingestionOptions.Value.DevelopmentPrincipals;
             var download = await mediator.Send(new DownloadDocumentQuery(id, principals), ct);
@@ -74,7 +103,7 @@ public static class KnowledgeEndpoints
                 return Results.NotFound();
 
             httpContext.Response.Headers.XContentTypeOptions = "nosniff";
-            var contentDisposition = new ContentDispositionHeaderValue("attachment");
+            var contentDisposition = new ContentDispositionHeaderValue(inline ? "inline" : "attachment");
             contentDisposition.SetHttpFileName(SanitizeFileName(download.FileName));
             httpContext.Response.Headers.ContentDisposition = contentDisposition.ToString();
 

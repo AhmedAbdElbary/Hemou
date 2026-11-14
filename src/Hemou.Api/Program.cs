@@ -78,6 +78,7 @@ if (ingestionOptions.EnableAdminEndpoints)
 
     app.MapIngestionEndpoints();
     app.MapKnowledgeEndpoints();
+    app.MapReviewEndpoints();
 }
 
 app.MapHealthEndpoints();

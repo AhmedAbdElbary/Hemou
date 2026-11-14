@@ -11,6 +11,7 @@ public static class DependencyInjection
     public static IServiceCollection AddHemouApplication(this IServiceCollection services)
     {
         services.AddScoped<IDomainEventDispatcher, InProcessDomainEventDispatcher>();
+        services.AddScoped<DocumentChunkIndexingService>();
         services.AddScoped<IngestDocumentService>();
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));

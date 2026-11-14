@@ -1,0 +1,133 @@
+using Hemou.Application.Knowledge.Formats;
+using Hemou.Application.Knowledge.Parsing;
+using Hemou.Application.Knowledge.Revisions;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Parsing;
+using Hemou.Domain.Knowledge.Review;
+using Hemou.SharedKernel;
+using Mediator;
+
+namespace Hemou.Application.Knowledge.Review;
+
+public sealed class SubmitReviewDecisionHandler(
+    IReviewItemRepository reviewItemRepository,
+    IDocumentRepository documentRepository,
+    IBlobStore blobStore,
+    IContentSniffer contentSniffer,
+    IFormatRegistry formatRegistry,
+    IDocumentParserResolver parserResolver,
+    IRevisionGroupingService revisionGroupingService,
+    IIndexProfileProvider indexProfileProvider,
+    DocumentChunkIndexingService chunkIndexingService)
+    : ICommandHandler<SubmitReviewDecisionCommand, Result<ReviewItemDto>>
+{
+    public async ValueTask<Result<ReviewItemDto>> Handle(
+        SubmitReviewDecisionCommand command,
+        CancellationToken cancellationToken)
+    {
+        if (command.CallerPrincipals.Count == 0)
+            return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.NotFound", "Review item was not found."));
+
+        var item = await reviewItemRepository.GetAsync(command.ReviewItemId, cancellationToken);
+        if (item is null)
+            return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.NotFound", "Review item was not found."));
+
+        var doc = await documentRepository.GetAsync(item.DocumentId, cancellationToken);
+        if (doc is null || doc.Status == DocumentStatus.Deleted)
+            return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.NotFound", "Review item was not found."));
+
+        var callerSet = command.CallerPrincipals
+            .Select(Principal.Parse)
+            .ToHashSet();
+
+        if (!doc.Acl.AllowedPrincipals.Any(callerSet.Contains))
+            return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.NotFound", "Review item was not found."));
+
+        if (item.Status != ReviewStatus.Pending)
+            return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.AlreadyResolved", $"Review item '{item.Id}' is already resolved."));
+
+        item.Resolve(command.Decision, command.Reviewer, command.CorrectedValue, command.DecisionNote);
+
+        if (command.Decision == ReviewDecision.Correct)
+        {
+            var targetField = !string.IsNullOrWhiteSpace(command.FieldName)
+                ? command.FieldName.Trim()
+                : item.FieldName;
+
+            if (string.IsNullOrWhiteSpace(targetField))
+                return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.FieldRequired", "FieldName is required when applying a correction."));
+
+            doc.ApplyHumanFieldCorrection(targetField, command.CorrectedValue!, command.CorrectedValue!.Trim(), command.Reviewer);
+
+            if (IsRevisionAffectingField(targetField))
+                await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken);
+        }
+
+        // Unconditionally rebuild this single document's chunks and embeddings atomically in the same UoW (Decision X1)
+        var profileName = string.IsNullOrWhiteSpace(doc.IndexProfile) ? "docs" : doc.IndexProfile;
+        var profile = indexProfileProvider.Get(profileName);
+
+        Domain.Knowledge.Formats.SniffResult sniff;
+        await using (var sniffStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
+        {
+            sniff = await contentSniffer.SniffAsync(sniffStream, doc.FileName, cancellationToken);
+        }
+
+        var decision = formatRegistry.Resolve(sniff.DeclaredExtension, sniff.DetectedMimeType, doc.Size.Value);
+        if (decision.IsSupported && decision.Definition is not null)
+        {
+            var parser = parserResolver.Resolve(decision.Definition);
+            if (parser is not null)
+            {
+                ParseOutcome parseOutcome;
+                await using (var parseStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
+                {
+                    parseOutcome = await parser.ParseAsync(parseStream, new ParseRequest(doc.FileName, decision.Definition), cancellationToken);
+                }
+
+                if (parseOutcome.Status == ParseStatus.Parsed && parseOutcome.Document is not null)
+                {
+                    var aclStrings = doc.Acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+                    var (ok, _, _) = await chunkIndexingService.ChunkEmbedAndProjectAsync(
+                        doc,
+                        parseOutcome.Document,
+                        profile,
+                        aclStrings,
+                        cancellationToken);
+
+                    if (!ok)
+                        throw new InvalidOperationException($"Failed to re-embed document '{doc.Id}' during review decision.");
+
+                    if (command.Decision is ReviewDecision.Accept or ReviewDecision.Correct &&
+                        doc.Status == DocumentStatus.NeedsReview)
+                    {
+                        doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
+                    }
+                }
+            }
+        }
+
+        return Result.Success(new ReviewItemDto(
+            item.Id,
+            item.DocumentId,
+            doc.Title,
+            doc.FileName,
+            doc.DocumentType,
+            item.FieldName,
+            item.Reason,
+            item.Status.ToString(),
+            item.Reviewer,
+            item.Decision?.ToString(),
+            item.DecisionNote,
+            item.CorrectedValue,
+            item.CreatedAtUtc,
+            item.ResolvedAtUtc));
+    }
+
+    private static bool IsRevisionAffectingField(string fieldName) =>
+        string.Equals(fieldName, "revision", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(fieldName, "drawing_number", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(fieldName, "spec_number", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(fieldName, "certificate_number", StringComparison.OrdinalIgnoreCase);
+}

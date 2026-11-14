@@ -11,4 +11,8 @@ public sealed record ListDocumentsQuery(
     string? Status,
     string? Level,
     string? Search,
-    IReadOnlyCollection<string> CallerPrincipals) : IQuery<PagedResult<DocumentSummaryDto>>;
+    IReadOnlyCollection<string> CallerPrincipals,
+    string? DocumentType = null,
+    string? RevisionFilter = null,
+    string? MetadataKey = null,
+    string? MetadataValue = null) : IQuery<PagedResult<DocumentSummaryDto>>;
