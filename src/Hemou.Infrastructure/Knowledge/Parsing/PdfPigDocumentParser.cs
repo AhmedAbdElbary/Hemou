@@ -42,7 +42,7 @@ public sealed partial class PdfPigDocumentParser(
                 return ParseOutcome.Failed($"Document exceeds the maximum allowed page count ({formatOptions.Value.MaxPages}).");
 
             var pages = new List<PageLayout>(pageCount);
-            var pageLines = new List<(int PageNumber, double PageHeight, List<LineInfo> Lines)>(pageCount);
+            var pageLines = new List<(int PageNumber, double PageHeight, List<PdfLineInfo> Lines)>(pageCount);
             var totalWordCount = 0;
 
             foreach (var page in document.GetPages())
@@ -169,7 +169,7 @@ public sealed partial class PdfPigDocumentParser(
         }
     }
 
-    private static List<LineInfo> GroupIntoLines(List<WordBoundingBox> words)
+    private static List<PdfLineInfo> GroupIntoLines(List<WordBoundingBox> words)
     {
         if (words.Count == 0)
             return [];
@@ -179,7 +179,7 @@ public sealed partial class PdfPigDocumentParser(
             .ThenBy(w => w.Left)
             .ToList();
 
-        var lines = new List<LineInfo>();
+        var lines = new List<PdfLineInfo>();
         var current = new List<WordBoundingBox> { sorted[0] };
         var currentBottom = sorted[0].Bottom;
 
@@ -202,17 +202,17 @@ public sealed partial class PdfPigDocumentParser(
         return lines;
     }
 
-    private static LineInfo BuildLine(List<WordBoundingBox> words)
+    private static PdfLineInfo BuildLine(List<WordBoundingBox> words)
     {
         var ordered = words.OrderBy(w => w.Left).ToList();
         var text = TextSanitizer.Sanitize(string.Join(' ', ordered.Select(w => w.Text)));
         var bottom = ordered.Min(w => w.Bottom);
         var top = ordered.Max(w => w.Top);
-        return new LineInfo(text, bottom, top);
+        return new PdfLineInfo(text, bottom, top);
     }
 
     private static void DetectRepeatedBands(
-        List<(int PageNumber, double PageHeight, List<LineInfo> Lines)> pageLines,
+        List<(int PageNumber, double PageHeight, List<PdfLineInfo> Lines)> pageLines,
         int pageCount,
         double threshold,
         HashSet<string> repeatedHeaders,
@@ -271,6 +271,4 @@ public sealed partial class PdfPigDocumentParser(
 
     [GeneratedRegex(@"\d+")]
     private static partial Regex DigitsRegex();
-
-    private sealed record LineInfo(string Text, double Bottom, double Top);
 }

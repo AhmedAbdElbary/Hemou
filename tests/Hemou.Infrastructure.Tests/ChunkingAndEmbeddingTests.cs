@@ -119,6 +119,33 @@ public sealed class ChunkingAndEmbeddingTests
     }
 
     [Fact]
+    public void StructureAwareChunker_OversizedSingleWord_NeverExceedsMaxTokensAndPreservesContent()
+    {
+        var tokenCounter = new CharsPerTokenTokenCounter(Options.Create(new TokenCounterOptions
+        {
+            CharsPerToken = 3.5,
+            SafetyMarginRatio = 0.05
+        }));
+
+        var chunker = new StructureAwareChunker(tokenCounter);
+        var budget = new ChunkingBudget(targetTokens: 400, maxTokens: 512, overlapTokens: 50);
+
+        var longWord = new string('x', 2000);
+        var doc = new ParsedDocument(
+            [new ParsedBlock(ParsedBlockKind.Paragraph, longWord, new BlockLocator(StartLine: 1))],
+            new Dictionary<string, string>(),
+            [],
+            [],
+            1);
+
+        var chunks = chunker.Chunk(doc, budget, "LongWord");
+
+        Assert.True(chunks.Count >= 2);
+        Assert.All(chunks, c => Assert.True(c.TokenCount <= budget.MaxTokens, $"TokenCount {c.TokenCount} > {budget.MaxTokens}"));
+        Assert.Equal(longWord, string.Concat(chunks.Select(c => c.Content)));
+    }
+
+    [Fact]
     public async Task BatchEmbeddingService_SplitsIntoBatches_AndRejectsDimensionMismatch()
     {
         var profileProvider = new StaticProfileProvider(new IndexProfileDescriptor(

@@ -224,6 +224,19 @@ public sealed partial class StructureAwareChunker(ITokenCounter tokenCounter) : 
         var current = new StringBuilder();
         foreach (var word in words)
         {
+            if (tokenCounter.CountTokens(word) > maxTokens)
+            {
+                if (current.Length > 0)
+                {
+                    yield return current.ToString();
+                    current.Clear();
+                }
+
+                foreach (var segment in SplitOversizedWord(word, maxTokens))
+                    yield return segment;
+                continue;
+            }
+
             var candidate = current.Length == 0 ? word : $"{current} {word}";
             if (current.Length > 0 && tokenCounter.CountTokens(candidate) > maxTokens)
             {
@@ -241,6 +254,35 @@ public sealed partial class StructureAwareChunker(ITokenCounter tokenCounter) : 
 
         if (current.Length > 0)
             yield return current.ToString();
+    }
+
+    private IEnumerable<string> SplitOversizedWord(string word, int maxTokens)
+    {
+        var start = 0;
+        while (start < word.Length)
+        {
+            var low = 1;
+            var high = word.Length - start;
+            var best = 1;
+
+            while (low <= high)
+            {
+                var mid = low + ((high - low) / 2);
+                var slice = word.Substring(start, mid);
+                if (tokenCounter.CountTokens(slice) <= maxTokens)
+                {
+                    best = mid;
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid - 1;
+                }
+            }
+
+            yield return word.Substring(start, best);
+            start += best;
+        }
     }
 
     private static string BuildEmbeddingText(string title, string? sectionPath, string content) =>
