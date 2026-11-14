@@ -14,6 +14,9 @@
     <File Path="docs/adr/0004-open-file-model-blob-store.md" />
     <File Path="docs/adr/0005-postgres-skip-locked-queue.md" />
   </Folder>
+  <Folder Name="/docs/db/">
+    <File Path="docs/db/erd.md" />
+  </Folder>
   <Folder Name="/docs/milestones/">
     <File Path="docs/milestones/M000-foundation.md" />
     <File Path="docs/milestones/M001-ingestion-core-open-file-model.md" />
