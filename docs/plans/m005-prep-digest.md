@@ -1,6 +1,6 @@
 # M5 Prep Digest — Workflows & Approvals (`v0.6.0`)
 
-**Spec:** `docs/milestones/M5-workflows-approvals.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M005-workflows-approvals.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m5-workflows-approvals` (branched from verified M4 HEAD)
 **Primary PRD IDs (5):** `FR-WF-1`..`FR-WF-5`
 **Extensions:** `FR-CHAT-1` (`approval_required`), `FR-TOOL-1`..`4` (write tools), `QA-2` (write approval & read-surface security tests)

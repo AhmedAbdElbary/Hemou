@@ -1,6 +1,6 @@
 # M9 Prep Digest — API Contracts & Query Router (`v0.10.0`)
 
-**Spec:** `docs/milestones/M9-api-contracts-query-router.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M009-api-contracts-query-router.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m9-api-contracts-router` (branched from verified M8 HEAD)
 **Primary PRD IDs (2):** `FR-DEV-3`, `FR-RET-5`
 **Extensions:** `FT-1`/`FT-5`/`FT-6`, `FR-RET-4` (`api_specs` profile, `simple` FTS), `FR-EVAL-1` (≥15 Track B golden questions)

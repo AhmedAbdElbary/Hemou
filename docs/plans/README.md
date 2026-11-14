@@ -10,13 +10,13 @@ Index of cross-milestone planning documents, assumptions, credit/timing audit, a
 
 ## Milestone Prep Digests (M2–M11)
 
-- [`m2-prep-digest.md`](m2-prep-digest.md) — M2 Document Intelligence prep digest
-- [`m3-prep-digest.md`](m3-prep-digest.md) — M3 Hybrid Search & Cited Answers prep digest
-- [`m4-prep-digest.md`](m4-prep-digest.md) — M4 Identity & Authorized Tools prep digest
-- [`m5-prep-digest.md`](m5-prep-digest.md) — M5 Workflows & Approvals prep digest
-- [`m6-prep-digest.md`](m6-prep-digest.md) — M6 Audit, Observability & Evaluation prep digest
-- [`m7-prep-digest.md`](m7-prep-digest.md) — M7 More Formats & Hardening prep digest
-- [`m8-prep-digest.md`](m8-prep-digest.md) — M8 Code Knowledge (Track B) prep digest
-- [`m9-prep-digest.md`](m9-prep-digest.md) — M9 API Contracts & Query Router prep digest
-- [`m10-prep-digest.md`](m10-prep-digest.md) — M10 Service Graph & GraphRAG prep digest
-- [`m11-prep-digest.md`](m11-prep-digest.md) — M11 Production Readiness prep digest
+- [`m002-prep-digest.md`](m002-prep-digest.md) — M2 Document Intelligence prep digest
+- [`m003-prep-digest.md`](m003-prep-digest.md) — M3 Hybrid Search & Cited Answers prep digest
+- [`m004-prep-digest.md`](m004-prep-digest.md) — M4 Identity & Authorized Tools prep digest
+- [`m005-prep-digest.md`](m005-prep-digest.md) — M5 Workflows & Approvals prep digest
+- [`m006-prep-digest.md`](m006-prep-digest.md) — M6 Audit, Observability & Evaluation prep digest
+- [`m007-prep-digest.md`](m007-prep-digest.md) — M7 More Formats & Hardening prep digest
+- [`m008-prep-digest.md`](m008-prep-digest.md) — M8 Code Knowledge (Track B) prep digest
+- [`m009-prep-digest.md`](m009-prep-digest.md) — M9 API Contracts & Query Router prep digest
+- [`m010-prep-digest.md`](m010-prep-digest.md) — M10 Service Graph & GraphRAG prep digest
+- [`m011-prep-digest.md`](m011-prep-digest.md) — M11 Production Readiness prep digest

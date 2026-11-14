@@ -1,6 +1,6 @@
 # M11 Prep Digest — Production Readiness (`v1.0.0`)
 
-**Spec:** `docs/milestones/M11-production-readiness.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M011-production-readiness.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m11-production-readiness` (branched from verified M10 HEAD)
 **Primary PRD IDs (7 + final portfolio):** `PRD-OPS-1`..`3`, `NFR-AVAIL-1`, `NFR-DR-1`, `COMP-1`, `COMP-2`, final `PG-1`–`PG-8` `v1.0.0` sign-off
 **Audit Depth:** **Deep** (final production release & compliance gate)

@@ -1,6 +1,6 @@
 # M10 Prep Digest — Service Dependency Graph & GraphRAG (`v0.11.0`)
 
-**Spec:** `docs/milestones/M10-service-graph-graphrag.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M010-service-graph-graphrag.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m10-service-graph-graphrag` (branched from verified M9 HEAD)
 **Primary PRD IDs (1):** `FR-DEV-4` (intermediate release `v0.11.0`; final `v1.0.0` sign-off is M11)
 **Extensions:** `FR-RET-5` (impact intent), `FR-EVAL-1`/`FR-EVAL-2` (US-7 `OrderPlaced` blast-radius eval)

@@ -47,13 +47,13 @@ flowchart LR
 | M0 | `v0.1.0` | — | Verified | `master` | — | Done | Verified | `e60c33e` | Baseline |
 | M1 | `v0.2.0` | 13 (23 actual) | **Deep** | `feature/m1-ingestion-core-open-file-model` | [Hemou M1 Lead (Opus 5.5)](ghapp://sessions/8ab95bc7-5969-4e8d-9138-1997fc594785) | ✅ Done (`177` .NET + `25` web) | ✅ Verified ([Deep Audit](ghapp://sessions/a1b6f523-a075-4fe8-9b4f-7c70ffa614d9)) | `a9056bb` | **315 actual** (Opus 300 / Hyd 13 / Audit 2; *pre-opt*) |
 | M2 | `v0.3.0` | 9 | Light | `feature/m2-document-intelligence` | [Hemou M2 Lead (Opus 5.5)](ghapp://sessions/fd558cf4-1a81-4c21-8fca-e31821e28c6e) | 🔄 In Progress (*Plan A: ≤4 Opus turns*) | Pending | — | Est ~70 |
-| M3 | `v0.4.0` | 8 | Light | `feature/m3-hybrid-search-cited-answers` | — | Prep Digest Ready (`m3-prep-digest.md`) | Pending | — | Est ~70 |
-| M4 | `v0.5.0` | 8 | **Deep** | `feature/m4-identity-authorized-tools` | — | Prep Digest Ready (`m4-prep-digest.md`) | Pending | — | Est ~75 |
-| M5 | `v0.6.0` | 7 | **Deep** | `feature/m5-workflows-approvals` | — | Prep Digest Ready (`m5-prep-digest.md`) | Pending | — | Est ~75 |
-| M6 | `v0.7.0` | 7 | Light | `feature/m6-audit-observability-evaluation` | — | Prep Digest Ready (`m6-prep-digest.md`) | Pending | — | Est ~70 |
-| M7 | `v0.8.0` | 7 | **Deep** | `feature/m7-more-formats-hardening` | — | Prep Digest Ready (`m7-prep-digest.md`) | Pending | — | Est ~75 |
-| M8 | `v0.9.0` | 6 | Light | `feature/m8-code-knowledge-track-b` | — | Prep Digest Ready (`m8-prep-digest.md`) | Pending | — | Est ~68 |
-| M9 | `v0.10.0` | 6 | Light | `feature/m9-api-contracts-query-router` | — | Prep Digest Ready (`m9-prep-digest.md`) | Pending | — | Est ~68 |
-| M10 | `v0.11.0` | 5 | Light | `feature/m10-service-graph-graphrag` | — | Prep Digest Ready (`m10-prep-digest.md`) | Pending | — | Est ~68 |
-| M11 | `v1.0.0` | 7 | **Deep** | `feature/m11-production-readiness` | — | Prep Digest Ready (`m11-prep-digest.md`) | Pending | — | Est ~75 |
+| M3 | `v0.4.0` | 8 | Light | `feature/m3-hybrid-search-cited-answers` | — | Prep Digest Ready (`m003-prep-digest.md`) | Pending | — | Est ~70 |
+| M4 | `v0.5.0` | 8 | **Deep** | `feature/m4-identity-authorized-tools` | — | Prep Digest Ready (`m004-prep-digest.md`) | Pending | — | Est ~75 |
+| M5 | `v0.6.0` | 7 | **Deep** | `feature/m5-workflows-approvals` | — | Prep Digest Ready (`m005-prep-digest.md`) | Pending | — | Est ~75 |
+| M6 | `v0.7.0` | 7 | Light | `feature/m6-audit-observability-evaluation` | — | Prep Digest Ready (`m006-prep-digest.md`) | Pending | — | Est ~70 |
+| M7 | `v0.8.0` | 7 | **Deep** | `feature/m7-more-formats-hardening` | — | Prep Digest Ready (`m007-prep-digest.md`) | Pending | — | Est ~75 |
+| M8 | `v0.9.0` | 6 | Light | `feature/m8-code-knowledge-track-b` | — | Prep Digest Ready (`m008-prep-digest.md`) | Pending | — | Est ~68 |
+| M9 | `v0.10.0` | 6 | Light | `feature/m9-api-contracts-query-router` | — | Prep Digest Ready (`m009-prep-digest.md`) | Pending | — | Est ~68 |
+| M10 | `v0.11.0` | 5 | Light | `feature/m10-service-graph-graphrag` | — | Prep Digest Ready (`m010-prep-digest.md`) | Pending | — | Est ~68 |
+| M11 | `v1.0.0` | 7 | **Deep** | `feature/m11-production-readiness` | — | Prep Digest Ready (`m011-prep-digest.md`) | Pending | — | Est ~75 |
 | **Total** | `v0.1–1.0` | **83** | 5 Deep / 6 Light | Sequential `feature/m<n>-*` | 1 Opus/milestone | 1/11 active | 0/11 done | — | **~930** (down from ~2,015) |

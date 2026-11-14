@@ -1,6 +1,6 @@
 # M8 Prep Digest — Code Knowledge (Track B, `v0.9.0`)
 
-**Spec:** `docs/milestones/M8-code-knowledge-track-b.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M008-code-knowledge-track-b.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m8-code-knowledge` (branched from verified M7 HEAD)
 **Primary PRD IDs (2):** `FR-DEV-1`, `FR-DEV-2`
 **Extensions:** `FT-1`/`FT-5`/`FT-6` (code extensions), `FR-ING-2`/`FR-ING-6`, `FR-RET-4` (`code` profile, `simple` FTS, context-neutral source identity), `FR-CHAT-2` (explicit `code` chat mode + `repo/path:Lx-Ly@commit`)

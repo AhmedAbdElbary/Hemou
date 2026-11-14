@@ -1,6 +1,6 @@
 # M3 Prep Digest — Hybrid Search & Cited Answers (`v0.4.0`)
 
-**Spec:** `docs/milestones/M3-hybrid-search-cited-answers.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M003-hybrid-search-cited-answers.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m3-hybrid-search-cited-answers` (branched from verified M2 HEAD)
 **Primary PRD IDs (12):** `FR-RET-1`..`FR-RET-4`, `FR-RET-6`, `FR-CHAT-2`..`FR-CHAT-4`, `FR-CHAT-6`, `FT-9`, `NFR-A11Y-1`, `NFR-I18N-1`
 **Extensions:** `FR-CHAT-1` (`citation` SSE event), `FR-LIB-2` (source preview in detail page), `FR-RET-5` (pass-through `IQueryRouter` seam targeting `docs`)

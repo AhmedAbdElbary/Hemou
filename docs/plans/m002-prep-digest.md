@@ -1,6 +1,6 @@
 # M2 Prep Digest — Document Intelligence (`v0.3.0`)
 
-**Spec:** `docs/milestones/M2-document-intelligence.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M002-document-intelligence.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m2-document-intelligence` (branched from verified M1 HEAD)
 **Primary PRD IDs (12):** `FR-DI-1`..`FR-DI-9`, `FR-LIB-2`, `PG-3`, `QA-3`
 **Extensions:** `FR-ING-5` (`NeedsReview`), `FR-ING-6` (type chunkers + metadata in embedding text), `FR-LIB-1` (type/revision/metadata filters), `FT-4` (preserve human corrections; classifier/extractor version bump)
@@ -42,4 +42,4 @@
 4. **Pre-M4 ACL enforcement:** `EnableAdminEndpoints` controls route mapping (404 when off); `DevelopmentPrincipals` controls document-level access on review queue reads/decisions, chunk reads, and **every revision-history entry** (including hiding a restricted current revision).
 5. **ACL isolation (`FR-DI-9`):** Extracted metadata (even "public"/"admin" text) NEVER mutates document or chunk ACLs.
 6. **Permissive licenses only:** Corpus generator uses PdfPig builder (Apache-2.0); UI preview uses `pdfjs-dist` (Apache-2.0). No commercial/AGPL libraries.
-7. **Target ACs (11):** `AC-M2-1` through `AC-M2-11` (all mapped in `M2-document-intelligence.md` §6).
+7. **Target ACs (11):** `AC-M2-1` through `AC-M2-11` (all mapped in `M002-document-intelligence.md` §6).

@@ -2,7 +2,7 @@
 
 This document records every architectural, operational, and implementation assumption made during **Milestone M1 (Ingestion Core & Open File Model + DDD Refactor, `v0.2.0`)**.
 
-- **Authoritative spec:** [docs/milestones/M1-ingestion-core-open-file-model.md](milestones/M1-ingestion-core-open-file-model.md)
+- **Authoritative spec:** [docs/milestones/M001-ingestion-core-open-file-model.md](milestones/M001-ingestion-core-open-file-model.md)
 - **How to review:** Each row captures the decision, rationale, alternatives considered, and downstream impact. Any assumption marked as a known gap or follow-up should be reviewed prior to tagging `v0.2.0` or starting M2.
 
 ---

@@ -1,6 +1,6 @@
 # M6 Prep Digest — Audit, Observability & Evaluation (`v0.7.0`)
 
-**Spec:** `docs/milestones/M6-audit-observability-evaluation.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M006-audit-observability-evaluation.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m6-audit-observability-eval` (branched from verified M5 HEAD)
 **Primary PRD IDs (9):** `FR-AUD-1`..`FR-AUD-3`, `FR-EVAL-1`..`FR-EVAL-3`, `FR-CHAT-5`, `NFR-PRIV-1`, `NFR-OBS-1`
 **Extensions:** `PG-4`/`QA-4` (deterministic CI eval smoke gate), `FR-DI-2` (redaction of M2 PII-tagged fields)

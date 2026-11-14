@@ -1,6 +1,6 @@
 # M7 Prep Digest — More Formats, OCR & Enterprise Hardening (`v0.8.0`)
 
-**Spec:** `docs/milestones/M7-more-formats-hardening.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M007-more-formats-hardening.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m7-formats-hardening` (branched from verified M6 HEAD)
 **Primary PRD IDs (7):** `FT-7`, `FR-ADM-1`, `NFR-SEC-1`, `NFR-SEC-2`, `NFR-PERF-1`, `NFR-REL-1`, `NFR-PORT-1`
 **Extensions:** `FT-1`, `FT-4`..`FT-6`, `FT-8`, `FT-9` (Office/tabular/structured/email/OCR), `FR-ING-5`, `FR-CHAT-6`

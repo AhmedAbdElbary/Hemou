@@ -1,6 +1,6 @@
 # M4 Prep Digest — Identity & Authorized Tools (`v0.5.0`)
 
-**Spec:** `docs/milestones/M4-identity-authorized-tools.md` | **Domain Model:** `docs/domain-model.md`
+**Spec:** `docs/milestones/M004-identity-authorized-tools.md` | **Domain Model:** `docs/domain-model.md`
 **Branch:** `feature/m4-identity-authorized-tools` (branched from verified M3 HEAD)
 **Primary PRD IDs (11):** `FR-ID-1`..`FR-ID-4`, `FR-TOOL-1`..`FR-TOOL-4`, `FR-LIB-3`, `PG-8`, `QA-2`
 **Extensions:** `FR-CHAT-1` (`tool_call`), `FR-CHAT-4` (user-scoped conversations), `FR-ING-2` (upload), `BS-4` / `FR-RET-2` / `FR-DI-8` (retire dev gate, enforce real JWT/RBAC)
