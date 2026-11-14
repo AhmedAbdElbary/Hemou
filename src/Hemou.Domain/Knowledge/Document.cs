@@ -1,4 +1,5 @@
 using Hemou.Domain.Knowledge.Classification;
+using Hemou.Domain.Knowledge.Extraction;
 using Hemou.SharedKernel;
 
 namespace Hemou.Domain.Knowledge;
@@ -15,6 +16,7 @@ public sealed class Document : AggregateRoot<Guid>
 
     private Dictionary<string, string> _metadata = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _warnings = [];
+    private List<ExtractedField> _extractedFields = [];
 
     private Document() : base(Guid.Empty)
     {
@@ -81,6 +83,7 @@ public sealed class Document : AggregateRoot<Guid>
     public string DocumentType { get; private set; }
     public IReadOnlyDictionary<string, string> Metadata => _metadata;
     public IReadOnlyList<string> Warnings => _warnings;
+    public IReadOnlyList<ExtractedField> ExtractedFields => _extractedFields;
     public AccessControlList Acl { get; private set; }
     public string? ParserName { get; private set; }
     public string? ParserVersion { get; private set; }
@@ -303,6 +306,109 @@ public sealed class Document : AggregateRoot<Guid>
 
         _metadata = new Dictionary<string, string>(metadata, StringComparer.OrdinalIgnoreCase);
         Touch(nowUtc);
+    }
+
+    public void ApplyExtractedFields(
+        IReadOnlyList<ExtractedFieldInput> fields,
+        string extractorVersion,
+        DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentException.ThrowIfNullOrWhiteSpace(extractorVersion);
+
+        var timestamp = nowUtc ?? DateTimeOffset.UtcNow;
+        var incomingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var input in fields)
+        {
+            if (ForbiddenMetadataKeys.Contains(input.FieldName))
+                throw new InvalidOperationException($"Metadata key '{input.FieldName}' is forbidden because metadata cannot mutate ACL.");
+
+            var key = input.FieldName.Trim();
+            incomingNames.Add(key);
+
+            var existing = _extractedFields.FirstOrDefault(f =>
+                string.Equals(f.FieldName, key, StringComparison.OrdinalIgnoreCase));
+
+            if (existing is not null)
+            {
+                if (existing.IsHumanCorrected)
+                    continue;
+
+                existing.UpdateFromExtraction(input, extractorVersion, timestamp);
+            }
+            else
+            {
+                _extractedFields.Add(ExtractedField.Create(
+                    Guid.NewGuid(),
+                    Id,
+                    input,
+                    extractorVersion,
+                    timestamp));
+            }
+        }
+
+        _extractedFields.RemoveAll(f => !f.IsHumanCorrected && !incomingNames.Contains(f.FieldName));
+
+        var updatedMetadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in _extractedFields)
+        {
+            var effectiveValue = string.IsNullOrWhiteSpace(field.NormalizedValue)
+                ? field.Value
+                : field.NormalizedValue;
+            updatedMetadata[field.FieldName] = effectiveValue;
+        }
+
+        _metadata = updatedMetadata;
+        ExtractorVersion = extractorVersion.Trim();
+        Touch(timestamp);
+    }
+
+    public void ApplyHumanFieldCorrection(
+        string fieldName,
+        string correctedValue,
+        string? normalizedValue,
+        string correctedBy,
+        DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentException.ThrowIfNullOrWhiteSpace(fieldName);
+        if (ForbiddenMetadataKeys.Contains(fieldName))
+            throw new InvalidOperationException($"Metadata key '{fieldName}' is forbidden because metadata cannot mutate ACL.");
+
+        var timestamp = nowUtc ?? DateTimeOffset.UtcNow;
+        var existing = _extractedFields.FirstOrDefault(f =>
+            string.Equals(f.FieldName, fieldName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        if (existing is not null)
+        {
+            existing.ApplyHumanCorrection(correctedValue, normalizedValue, correctedBy, timestamp);
+        }
+        else
+        {
+            var created = ExtractedField.Create(
+                Guid.NewGuid(),
+                Id,
+                new ExtractedFieldInput(
+                    fieldName.Trim(),
+                    correctedValue.Trim(),
+                    normalizedValue?.Trim(),
+                    1.0,
+                    ExtractionMethod.LabelPosition,
+                    1,
+                    BoundingBox.Create(0, 0, 1, 1, 1, 1),
+                    false),
+                ExtractorVersion ?? "1.0.0",
+                timestamp);
+            created.ApplyHumanCorrection(correctedValue, normalizedValue, correctedBy, timestamp);
+            _extractedFields.Add(created);
+        }
+
+        _metadata[fieldName.Trim()] = string.IsNullOrWhiteSpace(normalizedValue)
+            ? correctedValue.Trim()
+            : normalizedValue.Trim();
+        Touch(timestamp);
     }
 
     public void ReplaceContent(

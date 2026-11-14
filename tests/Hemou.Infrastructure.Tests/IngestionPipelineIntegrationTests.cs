@@ -6,8 +6,11 @@ using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Knowledge.Chunking;
+using Hemou.Infrastructure.Knowledge.Classification;
+using Hemou.Infrastructure.Knowledge.Extraction;
 using Hemou.Infrastructure.Knowledge.Formats;
 using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Knowledge.Intelligence;
 using Hemou.Infrastructure.Knowledge.Parsing;
 using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
@@ -696,6 +699,9 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
             ["Hemou:Ai:EmbeddingModel"] = "qwen3-embedding:0.6b",
             ["Hemou:Ai:EmbeddingDimensions"] = "4",
             ["Hemou:Ai:Temperature"] = "0.2",
+            ["Hemou:DocumentIntelligence:Types:0:Name"] = "Generic",
+            ["Hemou:DocumentIntelligence:Types:0:ClassifierRules:0:Kind"] = "FilenameRegex",
+            ["Hemou:DocumentIntelligence:Types:0:ClassifierRules:0:Pattern"] = @"\.(md|markdown|txt)$",
             ["Hemou:BlobStore:Provider"] = "LocalFileSystem",
             ["Hemou:BlobStore:LocalRootPath"] = blobDir,
             ["Hemou:BlobStore:GcBatchSize"] = "100",
@@ -755,6 +761,9 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         services.AddHemouKnowledgeStorage(config);
         services.AddHemouKnowledgeFormats(config);
         services.AddHemouKnowledgeParsing(config);
+        services.AddHemouKnowledgeIntelligence(config);
+        services.AddHemouKnowledgeClassification(config);
+        services.AddHemouKnowledgeExtraction(config);
         services.AddHemouKnowledgeChunking(config);
         services.AddHemouKnowledgeIngestion(config);
         services.AddHemouRetrieval(config);

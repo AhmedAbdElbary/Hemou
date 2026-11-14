@@ -8,6 +8,7 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
 {
     public async Task<Document?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
         await dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
             .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
 
     public async Task<Document?> GetBySourceAndExternalIdAsync(
@@ -15,6 +16,7 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
         string externalId,
         CancellationToken cancellationToken = default) =>
         await dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
             .FirstOrDefaultAsync(d => d.Source == source && d.ExternalId == externalId, cancellationToken);
 
     public async Task<IReadOnlyList<Document>> ListBySourceAsync(
@@ -30,6 +32,7 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
         CancellationToken cancellationToken = default)
     {
         var query = dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
             .Where(d => d.Status != DocumentStatus.Deleted);
 
         if (!string.IsNullOrWhiteSpace(source))

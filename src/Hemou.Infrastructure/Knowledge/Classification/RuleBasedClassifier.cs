@@ -20,7 +20,8 @@ public sealed class RuleBasedClassifier(
         string? bestType = null;
         var bestScore = 0.0;
 
-        foreach (var typeDef in registry.GetAllTypes())
+        foreach (var typeDef in registry.GetAllTypes()
+                     .OrderBy(t => string.Equals(t.Name, "Generic", StringComparison.OrdinalIgnoreCase) ? 1 : 0))
         {
             if (typeDef.ClassifierRules.Count == 0)
                 continue;

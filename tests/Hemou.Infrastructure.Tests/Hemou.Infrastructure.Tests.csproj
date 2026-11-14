@@ -30,6 +30,7 @@
     <ProjectReference Include="..\..\src\Hemou.Application\Hemou.Application.csproj" />
     <ProjectReference Include="..\..\src\Hemou.Domain\Hemou.Domain.csproj" />
     <ProjectReference Include="..\..\src\Hemou.SharedKernel\Hemou.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\tools\Hemou.CorpusGenerator\Hemou.CorpusGenerator.csproj" />
   </ItemGroup>
 
 </Project>

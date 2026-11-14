@@ -1,9 +1,11 @@
+using Hemou.Application.Knowledge.Extraction;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
 using Hemou.Domain.Knowledge.Chunking;
 using Hemou.Domain.Knowledge.Parsing;
+using Hemou.Domain.Knowledge.Review;
 using Hemou.SharedKernel;
 using Mediator;
 using Microsoft.Extensions.Logging;
@@ -18,6 +20,8 @@ public sealed class IngestDocumentService(
     IFormatRegistry formatRegistry,
     IDocumentParserResolver parserResolver,
     IDocumentClassifier classifier,
+    IMetadataExtractor metadataExtractor,
+    IReviewItemRepository reviewItemRepository,
     IChunkerRegistry chunkerRegistry,
     IIndexProfileProvider indexProfileProvider,
     IBatchEmbeddingService batchEmbeddingService,
@@ -239,6 +243,23 @@ public sealed class IngestDocumentService(
         doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
         doc.ApplyClassification(classification);
 
+        var extraction = await metadataExtractor.ExtractAsync(parsedDoc, docType, doc.FileName, cancellationToken);
+        doc.ApplyExtractedFields(extraction.Fields, extraction.ExtractorVersion);
+
+        var needsReview = classification.NeedsReview || extraction.NeedsReview;
+        if (classification.NeedsReview)
+        {
+            const string clsReason = "Classification confidence below threshold.";
+            if (!await reviewItemRepository.ExistsPendingAsync(doc.Id, null, clsReason, cancellationToken))
+                reviewItemRepository.Add(ReviewItem.CreatePending(Guid.NewGuid(), doc.Id, null, clsReason));
+        }
+
+        foreach (var reason in extraction.ReviewReasons.Distinct(StringComparer.Ordinal))
+        {
+            if (!await reviewItemRepository.ExistsPendingAsync(doc.Id, null, reason, cancellationToken))
+                reviewItemRepository.Add(ReviewItem.CreatePending(Guid.NewGuid(), doc.Id, null, reason));
+        }
+
         var chunker = chunkerRegistry.Resolve(docType);
         var budget = new ChunkingBudget(profile.TargetTokens, profile.MaxTokens, profile.OverlapTokens);
         var drafts = chunker.Chunk(parsedDoc, budget, doc.Title);
@@ -246,7 +267,7 @@ public sealed class IngestDocumentService(
         if (drafts.Count == 0)
         {
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
-            if (classification.NeedsReview)
+            if (needsReview)
                 doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
             else
                 doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
@@ -295,7 +316,7 @@ public sealed class IngestDocumentService(
             profile.Name,
             cancellationToken);
 
-        if (classification.NeedsReview)
+        if (needsReview)
             doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
         else
             doc.MarkIndexed(profile.EmbeddingModel, profile.Name);

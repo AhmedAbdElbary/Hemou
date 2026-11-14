@@ -116,6 +116,12 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
         builder.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at").IsRequired();
         builder.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
 
+        builder.HasMany(x => x.ExtractedFields)
+            .WithOne()
+            .HasForeignKey(x => x.DocumentId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Navigation(x => x.ExtractedFields).UsePropertyAccessMode(PropertyAccessMode.Field);
+
         builder.Ignore(x => x.DomainEvents);
     }
 }
