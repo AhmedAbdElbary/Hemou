@@ -124,6 +124,17 @@ public sealed class MetadataExtractionTests(ITestOutputHelper output) : IDisposa
         var (exactField, _) = await exactExtractor.TryExtractAsync(regionText, dwgSchema, 1, 1190, 842);
         Assert.NotNull(exactField);
         Assert.Equal("1234-ME-DWG-001", exactField.Value);
+
+        // Exact token "INVALID!@#" matches whole-token boundary in region text, but MUST be rejected by drawing_number validator (H6/G3)
+        var invalidTokenRegion = "GENERAL ARRANGEMENT INVALID!@# PUMP SKID";
+        var invalidTokenClient = new StaticChatClient("{\"value\":\"INVALID!@#\"}");
+        var invalidTokenExtractor = new LlmRegionFallbackExtractor(
+            new ExtractionOptions { EnableLlmFallback = true, LlmMaxInputChars = 1500, LlmTimeoutSeconds = 5 },
+            new FieldValidatorRegistry(),
+            NullLogger<LlmRegionFallbackExtractor>.Instance,
+            invalidTokenClient);
+        var (invalidTokenField, _) = await invalidTokenExtractor.TryExtractAsync(invalidTokenRegion, dwgSchema, 1, 1190, 842);
+        Assert.Null(invalidTokenField);
     }
 
     [Fact]

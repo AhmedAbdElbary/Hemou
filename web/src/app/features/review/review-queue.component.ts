@@ -34,7 +34,6 @@ export class ReviewQueueComponent implements OnInit {
   protected readonly selectedDetail = signal<DocumentDetail | null>(null);
   protected readonly selectedField = signal<ExtractedFieldDto | null>(null);
 
-  protected readonly reviewerInput = signal('controller@hemou.local');
   protected readonly targetFieldName = signal('');
   protected readonly correctedValue = signal('');
   protected readonly decisionNote = signal('');
@@ -138,7 +137,6 @@ export class ReviewQueueComponent implements OnInit {
     this.reviewQueue
       .submitDecision(item.id, {
         decision,
-        reviewer: this.reviewerInput(),
         correctedValue: decision === 'Correct' ? this.correctedValue().trim() : null,
         decisionNote: this.decisionNote().trim() || null,
         fieldName: this.targetFieldName().trim() || item.fieldName,

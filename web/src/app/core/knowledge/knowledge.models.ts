@@ -169,7 +169,6 @@ export type ReviewDecisionAction = 'Accept' | 'Correct' | 'Reject';
 
 export interface SubmitReviewDecisionRequest {
   decision: ReviewDecisionAction;
-  reviewer: string;
   correctedValue?: string | null;
   decisionNote?: string | null;
   fieldName?: string | null;

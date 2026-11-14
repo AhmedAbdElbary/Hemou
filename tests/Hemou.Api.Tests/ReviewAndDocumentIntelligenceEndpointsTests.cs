@@ -7,6 +7,7 @@ using Hemou.Application.Common;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Knowledge.Queries;
 using Hemou.Application.Knowledge.Review;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.CorpusGenerator;
 using Hemou.Domain.Knowledge;
 using Hemou.Domain.Knowledge.Review;
@@ -16,6 +17,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Hemou.Api.Tests;
 
@@ -66,11 +68,11 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
             new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "A", ["drawing_title"] = "Accessible Rev A" },
             ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["A | 2026-01-01 | Init | J.S."]));
 
-        // Restricted current revision (Rev B) with unrecognized rev so it also creates a ReviewItem
+        // Restricted current revision (Rev B > Rev A) missing drawing_title so it also creates a ReviewItem (H6)
         await File.WriteAllBytesAsync(revBPath, dwgGen.Generate(
             template,
-            new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "BAD-REV", ["drawing_title"] = "Restricted Rev B" },
-            ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["BAD-REV | 2026-01-02 | Restricted | J.S."]));
+            new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "B" },
+            ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["B | 2026-01-02 | Restricted | J.S."]));
 
         var publicSource = $"pub-{Guid.NewGuid():N}";
         var secretSource = $"sec-{Guid.NewGuid():N}";
@@ -114,6 +116,10 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
             $"/api/review/items/{secretReviewId}/decision",
             new { decision = ReviewDecision.Accept, reviewer = "user:eng" });
         Assert.Equal(HttpStatusCode.NotFound, decisionResp.StatusCode);
+
+        // Direct GET of restricted current revision returns 404 (H6)
+        using var secDocResp = await client.GetAsync($"/api/knowledge/documents/{docBId}");
+        Assert.Equal(HttpStatusCode.NotFound, secDocResp.StatusCode);
 
         // Chunks on restricted doc return 404; chunks on accessible doc succeed
         using var secChunksResp = await client.GetAsync($"/api/knowledge/documents/{docBId}/chunks");
@@ -185,13 +191,43 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
                 new { id = docId });
         }
 
-        // Submit Correct decision: revision = "B"
+        // Submit Correct decision with spoofed reviewer in body -> server must ignore it and use caller principal (H1)
         using var resp = await client.PostAsJsonAsync(
             $"/api/review/items/{reviewId}/decision",
-            new { decision = ReviewDecision.Correct, reviewer = "user:controller", correctedValue = "B", decisionNote = "Verified title block" });
+            new { decision = ReviewDecision.Correct, reviewer = "spoofed@evil.com", correctedValue = "B", decisionNote = "Verified title block" });
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 
-        // Verify document is Indexed, Current, metadata=B, chunks rebuilt with Rev B
+        var decidedItem = await resp.Content.ReadFromJsonAsync<ReviewItemDto>();
+        Assert.NotNull(decidedItem);
+        Assert.Equal("group:engineering", decidedItem.Reviewer);
+
+        // Verify other pending review item keeps document NeedsReview until all pending items are resolved (H8)
+        var detailBeforeAll = await client.GetFromJsonAsync<DocumentDetailDto>($"/api/knowledge/documents/{docId}");
+        Assert.NotNull(detailBeforeAll);
+        Assert.Equal("NeedsReview", detailBeforeAll.Status);
+
+        while (true)
+        {
+            Guid? remainingReviewId;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+                await using var conn = await connFactory.OpenConnectionAsync();
+                remainingReviewId = await conn.ExecuteScalarAsync<Guid?>(
+                    "SELECT id FROM knowledge.review_items WHERE document_id = @id AND status = 'Pending' LIMIT 1;",
+                    new { id = docId });
+            }
+
+            if (!remainingReviewId.HasValue)
+                break;
+
+            using var resp2 = await client.PostAsJsonAsync(
+                $"/api/review/items/{remainingReviewId.Value}/decision",
+                new { decision = ReviewDecision.Accept, decisionNote = "Confirmed" });
+            Assert.Equal(HttpStatusCode.OK, resp2.StatusCode);
+        }
+
+        // Verify document is now Indexed, Current, metadata=B, chunks rebuilt with Rev B
         var detail = await client.GetFromJsonAsync<DocumentDetailDto>($"/api/knowledge/documents/{docId}");
         Assert.NotNull(detail);
         Assert.Equal("Indexed", detail.Status);
@@ -199,7 +235,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         Assert.Equal("B", detail.Metadata["revision"]);
         var revField = detail.ExtractedFields.Single(f => f.FieldName == "revision");
         Assert.True(revField.IsHumanCorrected);
-        Assert.Equal("user:controller", revField.CorrectedBy);
+        Assert.Equal("group:engineering", revField.CorrectedBy);
         Assert.True(revField.Version >= 2);
 
         // Reprocess from blob store and verify human correction survives
@@ -256,9 +292,192 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         Assert.Equal(3, result.TotalCount);
     }
 
+    [Fact]
+    public async Task ForbiddenAclField_InReviewDecision_Returns400AndLeavesItemPending()
+    {
+        var corpusDir = Path.Combine(_tempRoot, "forbidden-field");
+        Directory.CreateDirectory(corpusDir);
+
+        var dwgGen = new DrawingPdfGenerator();
+        var dwgPath = Path.Combine(corpusDir, "dwg.pdf");
+        await File.WriteAllBytesAsync(dwgPath, dwgGen.Generate(
+            TitleBlockTemplateSpec.IsoA3Standard,
+            new Dictionary<string, string> { ["drawing_number"] = $"4444-ME-DWG-{Random.Shared.Next(100, 999)}", ["revision"] = "BAD-REV", ["drawing_title"] = "Forbidden Field Test" },
+            ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["BAD-REV | 2026-01-01 | Init | J.S."]));
+
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
+        using var client = factory.CreateClient();
+
+        Guid reviewId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            await uow.BeginAsync();
+            var res = await svc.IngestFileAsync(
+                new IngestFileItem("dwg.pdf", "dwg.pdf", () => File.OpenRead(dwgPath)),
+                new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]));
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            reviewId = await conn.ExecuteScalarAsync<Guid>("SELECT id FROM knowledge.review_items WHERE document_id = @id;", new { id = res.DocumentId!.Value });
+        }
+
+        using var resp = await client.PostAsJsonAsync(
+            $"/api/review/items/{reviewId}/decision",
+            new { decision = ReviewDecision.Correct, correctedValue = "[\"public\"]", fieldName = "allowed_principals" });
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            var status = await conn.ExecuteScalarAsync<string>("SELECT status FROM knowledge.review_items WHERE id = @id;", new { id = reviewId });
+            Assert.Equal("Pending", status);
+        }
+    }
+
+    [Fact]
+    public async Task IdentityFieldCorrection_MovesDocToNewGroup_AndRecomputesOldGroup()
+    {
+        var corpusDir = Path.Combine(_tempRoot, "move-group");
+        Directory.CreateDirectory(corpusDir);
+
+        var dwgGen = new DrawingPdfGenerator();
+        var oldKey = $"1111-ME-DWG-{Random.Shared.Next(100, 999)}";
+        var newKey = $"2222-ME-DWG-{Random.Shared.Next(100, 999)}";
+        var pathA = Path.Combine(corpusDir, "rev-A.pdf");
+        var pathB = Path.Combine(corpusDir, "rev-B.pdf");
+
+        await File.WriteAllBytesAsync(pathA, dwgGen.Generate(
+            TitleBlockTemplateSpec.IsoA3Standard,
+            new Dictionary<string, string> { ["drawing_number"] = oldKey, ["revision"] = "A", ["drawing_title"] = "Doc A" },
+            ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["A | 2026-01-01 | Init | J.S."]));
+
+        // Rev B is current in oldKey, but missing drawing_title so it has a Pending review item
+        await File.WriteAllBytesAsync(pathB, dwgGen.Generate(
+            TitleBlockTemplateSpec.IsoA3Standard,
+            new Dictionary<string, string> { ["drawing_number"] = oldKey, ["revision"] = "B" },
+            ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["B | 2026-01-02 | Rev B | J.S."]));
+
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
+        using var client = factory.CreateClient();
+
+        Guid docAId;
+        Guid docBId;
+        Guid reviewId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            var desc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]);
+            await uow.BeginAsync();
+            docAId = (await svc.IngestFileAsync(new IngestFileItem("a.pdf", "rev-A.pdf", () => File.OpenRead(pathA)), desc)).DocumentId!.Value;
+            docBId = (await svc.IngestFileAsync(new IngestFileItem("b.pdf", "rev-B.pdf", () => File.OpenRead(pathB)), desc)).DocumentId!.Value;
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            reviewId = await conn.ExecuteScalarAsync<Guid>("SELECT id FROM knowledge.review_items WHERE document_id = @id;", new { id = docBId });
+        }
+
+        // Correct drawing_number on docB from oldKey -> newKey
+        using var resp = await client.PostAsJsonAsync(
+            $"/api/review/items/{reviewId}/decision",
+            new { decision = ReviewDecision.Correct, correctedValue = newKey, fieldName = "drawing_number" });
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+
+            var oldGroupCurrent = await conn.ExecuteScalarAsync<Guid?>(
+                "SELECT current_document_id FROM knowledge.revision_groups WHERE identity_key = @k;",
+                new { k = $"DRAWING:{oldKey}" });
+            var newGroupCurrent = await conn.ExecuteScalarAsync<Guid?>(
+                "SELECT current_document_id FROM knowledge.revision_groups WHERE identity_key = @k;",
+                new { k = $"DRAWING:{newKey}" });
+
+            Assert.Equal(docAId, oldGroupCurrent);
+            Assert.Equal(docBId, newGroupCurrent);
+
+            var docACurrent = await conn.ExecuteScalarAsync<bool>("SELECT is_current_revision FROM knowledge.documents WHERE id = @id;", new { id = docAId });
+            var chunkACurrent = await conn.ExecuteScalarAsync<bool>("SELECT bool_and(is_current_revision) FROM retrieval.chunks WHERE document_id = @id;", new { id = docAId });
+            Assert.True(docACurrent);
+            Assert.True(chunkACurrent);
+        }
+    }
+
+    [Fact]
+    public async Task SubmitReviewDecision_WhenProjectionWriterThrows_RollsBackReviewItemFieldAndChunks()
+    {
+        var corpusDir = Path.Combine(_tempRoot, "rollback-decision");
+        Directory.CreateDirectory(corpusDir);
+
+        var dwgGen = new DrawingPdfGenerator();
+        var dwgPath = Path.Combine(corpusDir, "dwg.pdf");
+        await File.WriteAllBytesAsync(dwgPath, dwgGen.Generate(
+            TitleBlockTemplateSpec.IsoA3Standard,
+            new Dictionary<string, string> { ["drawing_number"] = $"3333-ME-DWG-{Random.Shared.Next(100, 999)}", ["revision"] = "BAD-REV", ["drawing_title"] = "Rollback Decision Test" },
+            ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["BAD-REV | 2026-01-01 | Init | J.S."]));
+
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        Guid docId;
+        Guid reviewId;
+        string? originalChunkContent;
+
+        using (var seedFactory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>()))
+        {
+            using var scope = seedFactory.Services.CreateScope();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            await uow.BeginAsync();
+            docId = (await svc.IngestFileAsync(
+                new IngestFileItem("dwg.pdf", "dwg.pdf", () => File.OpenRead(dwgPath)),
+                new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]))).DocumentId!.Value;
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            reviewId = await conn.ExecuteScalarAsync<Guid>("SELECT id FROM knowledge.review_items WHERE document_id = @id AND field_name = 'revision';", new { id = docId });
+            originalChunkContent = await conn.ExecuteScalarAsync<string>("SELECT content FROM retrieval.chunks WHERE document_id = @id ORDER BY ordinal LIMIT 1;", new { id = docId });
+        }
+
+        // Now send decision against a factory whose IRetrievalProjectionWriter throws
+        using var throwingFactory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>(), throwOnProjectionWrite: true);
+        using var client = throwingFactory.CreateClient();
+
+        using var resp = await client.PostAsJsonAsync(
+            $"/api/review/items/{reviewId}/decision",
+            new { decision = ReviewDecision.Correct, correctedValue = "B", fieldName = "revision" });
+        Assert.Equal(HttpStatusCode.InternalServerError, resp.StatusCode);
+
+        using (var scope = throwingFactory.Services.CreateScope())
+        {
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+
+            var status = await conn.ExecuteScalarAsync<string>("SELECT status FROM knowledge.review_items WHERE id = @id;", new { id = reviewId });
+            var revVal = await conn.ExecuteScalarAsync<string>("SELECT value FROM knowledge.extracted_fields WHERE document_id = @id AND field_name = 'revision';", new { id = docId });
+            var chunkContent = await conn.ExecuteScalarAsync<string>("SELECT content FROM retrieval.chunks WHERE document_id = @id ORDER BY ordinal LIMIT 1;", new { id = docId });
+
+            Assert.Equal("Pending", status);
+            Assert.Equal("BAD-REV", revVal);
+            Assert.Equal(originalChunkContent, chunkContent);
+        }
+    }
+
     private WebApplicationFactory<Program> CreateConfiguredFactory(
         string[] principals,
-        Dictionary<string, string?> extraConfig)
+        Dictionary<string, string?> extraConfig,
+        bool throwOnProjectionWrite = false)
     {
         var blobDir = Path.Combine(_tempRoot, "blobs");
         Directory.CreateDirectory(blobDir);
@@ -284,6 +503,34 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         {
             b.UseEnvironment("Development");
             b.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(settings));
+            if (throwOnProjectionWrite)
+            {
+                b.ConfigureServices(services =>
+                {
+                    services.RemoveAll<IRetrievalProjectionWriter>();
+                    services.AddScoped<IRetrievalProjectionWriter, ThrowingProjectionWriter>();
+                });
+            }
         });
+    }
+
+    private sealed class ThrowingProjectionWriter : IRetrievalProjectionWriter
+    {
+        public Task ReplaceDocumentChunksAsync(
+            Guid documentId,
+            IReadOnlyList<ChunkProjectionInput> chunks,
+            IReadOnlyCollection<string> allowedPrincipals,
+            string profileName,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Simulated projection failure during review decision.");
+
+        public Task UpdateDocumentAclAsync(Guid documentId, IReadOnlyCollection<string> allowedPrincipals, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task UpdateRevisionStatusAsync(IReadOnlyCollection<Guid> documentIds, bool isCurrentRevision, string? documentType = null, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task DeleteDocumentChunksAsync(Guid documentId, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }

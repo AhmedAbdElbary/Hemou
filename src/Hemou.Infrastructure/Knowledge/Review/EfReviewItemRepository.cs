@@ -24,6 +24,16 @@ public sealed class EfReviewItemRepository(HemouWriteDbContext dbContext) : IRev
             cancellationToken);
     }
 
+    public async Task<bool> HasOtherPendingAsync(
+        Guid documentId,
+        Guid excludeReviewItemId,
+        CancellationToken cancellationToken = default) =>
+        await dbContext.Set<ReviewItem>().AnyAsync(
+            r => r.DocumentId == documentId &&
+                 r.Status == ReviewStatus.Pending &&
+                 r.Id != excludeReviewItemId,
+            cancellationToken);
+
     public void Add(ReviewItem item) =>
         dbContext.Set<ReviewItem>().Add(item);
 }

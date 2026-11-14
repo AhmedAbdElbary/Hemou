@@ -34,6 +34,7 @@ public static class ReviewEndpoints
             CancellationToken ct) =>
         {
             var principals = ingestionOptions.Value.DevelopmentPrincipals;
+            var reviewer = ResolveReviewerPrincipal(principals);
 
             try
             {
@@ -41,7 +42,7 @@ public static class ReviewEndpoints
                     new SubmitReviewDecisionCommand(
                         id,
                         request.Decision,
-                        request.Reviewer,
+                        reviewer,
                         request.CorrectedValue,
                         request.DecisionNote,
                         request.FieldName,
@@ -66,4 +67,7 @@ public static class ReviewEndpoints
             }
         });
     }
+
+    private static string ResolveReviewerPrincipal(IReadOnlyCollection<string> principals) =>
+        principals.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p))?.Trim() ?? string.Empty;
 }

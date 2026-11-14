@@ -34,7 +34,6 @@ export class ReviewQueueService {
       `${this.baseUrl}/${encodeURIComponent(id)}/decision`,
       {
         decision: decisionCode,
-        reviewer: request.reviewer,
         correctedValue: request.correctedValue ?? null,
         decisionNote: request.decisionNote ?? null,
         fieldName: request.fieldName ?? null,

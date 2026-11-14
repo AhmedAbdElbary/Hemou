@@ -22,6 +22,14 @@ public sealed class SubmitReviewDecisionHandler(
     DocumentChunkIndexingService chunkIndexingService)
     : ICommandHandler<SubmitReviewDecisionCommand, Result<ReviewItemDto>>
 {
+    private static readonly HashSet<string> ForbiddenMetadataKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "allowed_principals",
+        "allowedprincipals",
+        "acl",
+        "principals"
+    };
+
     public async ValueTask<Result<ReviewItemDto>> Handle(
         SubmitReviewDecisionCommand command,
         CancellationToken cancellationToken)
@@ -47,24 +55,32 @@ public sealed class SubmitReviewDecisionHandler(
         if (item.Status != ReviewStatus.Pending)
             return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.AlreadyResolved", $"Review item '{item.Id}' is already resolved."));
 
-        item.Resolve(command.Decision, command.Reviewer, command.CorrectedValue, command.DecisionNote);
-
+        // Validate field name and forbidden ACL keys BEFORE mutating ReviewItem or Document (H2)
+        string? targetField = null;
         if (command.Decision == ReviewDecision.Correct)
         {
-            var targetField = !string.IsNullOrWhiteSpace(command.FieldName)
+            targetField = !string.IsNullOrWhiteSpace(command.FieldName)
                 ? command.FieldName.Trim()
                 : item.FieldName;
 
             if (string.IsNullOrWhiteSpace(targetField))
                 return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.FieldRequired", "FieldName is required when applying a correction."));
 
-            doc.ApplyHumanFieldCorrection(targetField, command.CorrectedValue!, command.CorrectedValue!.Trim(), command.Reviewer);
+            if (ForbiddenMetadataKeys.Contains(targetField))
+                return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.ForbiddenField", $"FieldName '{targetField}' is forbidden because metadata cannot mutate ACL."));
+        }
 
-            if (IsRevisionAffectingField(targetField))
+        item.Resolve(command.Decision, command.Reviewer, command.CorrectedValue, command.DecisionNote);
+
+        if (command.Decision == ReviewDecision.Correct)
+        {
+            doc.ApplyHumanFieldCorrection(targetField!, command.CorrectedValue!, command.CorrectedValue!.Trim(), command.Reviewer);
+
+            if (IsRevisionAffectingField(targetField!))
                 await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken);
         }
 
-        // Unconditionally rebuild this single document's chunks and embeddings atomically in the same UoW (Decision X1)
+        // Unconditionally rebuild this single document's chunks and embeddings atomically in the same UoW (Decision X1, H3)
         var profileName = string.IsNullOrWhiteSpace(doc.IndexProfile) ? "docs" : doc.IndexProfile;
         var profile = indexProfileProvider.Get(profileName);
 
@@ -75,37 +91,37 @@ public sealed class SubmitReviewDecisionHandler(
         }
 
         var decision = formatRegistry.Resolve(sniff.DeclaredExtension, sniff.DetectedMimeType, doc.Size.Value);
-        if (decision.IsSupported && decision.Definition is not null)
+        if (!decision.IsSupported || decision.Definition is null)
+            throw new InvalidOperationException($"Cannot rebuild document '{doc.Id}': format is unsupported.");
+
+        var parser = parserResolver.Resolve(decision.Definition)
+            ?? throw new InvalidOperationException($"Cannot rebuild document '{doc.Id}': no parser registered for '{decision.Definition.Name}'.");
+
+        ParseOutcome parseOutcome;
+        await using (var parseStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
         {
-            var parser = parserResolver.Resolve(decision.Definition);
-            if (parser is not null)
-            {
-                ParseOutcome parseOutcome;
-                await using (var parseStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
-                {
-                    parseOutcome = await parser.ParseAsync(parseStream, new ParseRequest(doc.FileName, decision.Definition), cancellationToken);
-                }
+            parseOutcome = await parser.ParseAsync(parseStream, new ParseRequest(doc.FileName, decision.Definition), cancellationToken);
+        }
 
-                if (parseOutcome.Status == ParseStatus.Parsed && parseOutcome.Document is not null)
-                {
-                    var aclStrings = doc.Acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
-                    var (ok, _, _) = await chunkIndexingService.ChunkEmbedAndProjectAsync(
-                        doc,
-                        parseOutcome.Document,
-                        profile,
-                        aclStrings,
-                        cancellationToken);
+        if (parseOutcome.Status != ParseStatus.Parsed || parseOutcome.Document is null)
+            throw new InvalidOperationException($"Cannot rebuild document '{doc.Id}': parse status was '{parseOutcome.Status}'.");
 
-                    if (!ok)
-                        throw new InvalidOperationException($"Failed to re-embed document '{doc.Id}' during review decision.");
+        var aclStrings = doc.Acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+        var (ok, _, _) = await chunkIndexingService.ChunkEmbedAndProjectAsync(
+            doc,
+            parseOutcome.Document,
+            profile,
+            aclStrings,
+            cancellationToken);
 
-                    if (command.Decision is ReviewDecision.Accept or ReviewDecision.Correct &&
-                        doc.Status == DocumentStatus.NeedsReview)
-                    {
-                        doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
-                    }
-                }
-            }
+        if (!ok)
+            throw new InvalidOperationException($"Failed to re-embed document '{doc.Id}' during review decision.");
+
+        if (command.Decision is ReviewDecision.Accept or ReviewDecision.Correct &&
+            doc.Status == DocumentStatus.NeedsReview &&
+            !await reviewItemRepository.HasOtherPendingAsync(doc.Id, item.Id, cancellationToken))
+        {
+            doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
         }
 
         return Result.Success(new ReviewItemDto(

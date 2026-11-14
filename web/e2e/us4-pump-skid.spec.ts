@@ -2,19 +2,73 @@ import { test, expect } from '@playwright/test';
 
 // US-4 smoke test: "Show all drawings for pump skid P-101"
 test('US-4: filters document library by Drawing type and pump skid P-101', async ({ page }) => {
-  await page.goto('http://localhost:4200/library');
+  const allDocs = [
+    {
+      id: 'doc-p101-1',
+      source: 'docs-dev',
+      externalId: '1234-ME-DWG-001-rev-C.pdf',
+      title: 'Pump Skid P-101 General Arrangement',
+      fileName: '1234-ME-DWG-001-rev-C.pdf',
+      extension: '.pdf',
+      detectedMimeType: 'application/pdf',
+      sizeBytes: 12345,
+      level: 'L2Indexed',
+      status: 'Indexed',
+      documentType: 'Drawing',
+      isOutdated: false,
+      createdAtUtc: '2026-12-01T00:00:00Z',
+      updatedAtUtc: '2026-12-01T01:00:00Z',
+    },
+    {
+      id: 'doc-spec-1',
+      source: 'docs-dev',
+      externalId: 'sp-200.pdf',
+      title: 'Process Piping Specification SP-200',
+      fileName: 'sp-200.pdf',
+      extension: '.pdf',
+      detectedMimeType: 'application/pdf',
+      sizeBytes: 23456,
+      level: 'L2Indexed',
+      status: 'Indexed',
+      documentType: 'TechnicalSpecification',
+      isOutdated: false,
+      createdAtUtc: '2026-12-01T00:00:00Z',
+      updatedAtUtc: '2026-12-01T01:00:00Z',
+    },
+  ];
+
+  await page.route('**/api/knowledge/documents**', async (route) => {
+    const url = new URL(route.request().url());
+    const docType = url.searchParams.get('documentType');
+    const metaKey = url.searchParams.get('metadataKey');
+    const metaVal = url.searchParams.get('metadataValue');
+
+    const items =
+      docType === 'Drawing' && metaKey === 'equipment_tag' && metaVal === 'P-101'
+        ? allDocs.filter((d) => d.documentType === 'Drawing')
+        : allDocs;
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items,
+        totalCount: items.length,
+        page: 1,
+        pageSize: 20,
+      }),
+    });
+  });
+
+  await page.goto('/library');
+  await expect(page.locator('table tbody tr')).toHaveCount(2);
 
   await page.getByLabel('Filter by document type').selectOption('Drawing');
   await page.getByLabel('Filter by metadata key').fill('equipment_tag');
   await page.getByLabel('Filter by metadata value').fill('P-101');
   await page.getByLabel('Filter by metadata value').press('Enter');
 
-  await expect(page.locator('table tbody tr').first()).toBeVisible();
-  const rows = page.locator('table tbody tr');
-  const count = await rows.count();
-  expect(count).toBeGreaterThan(0);
-
-  for (let i = 0; i < count; i++) {
-    await expect(rows.nth(i)).toContainText('Drawing');
-  }
+  await expect(page.locator('table tbody tr')).toHaveCount(1);
+  await expect(page.locator('table tbody tr').first()).toContainText('Pump Skid P-101 General Arrangement');
+  await expect(page.locator('table tbody tr').first()).toContainText('Drawing');
 });

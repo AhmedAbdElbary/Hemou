@@ -32,8 +32,28 @@ public sealed class RevisionGroupingService(
 
         var identityKey = $"{document.DocumentType.Trim().ToUpperInvariant()}:{rawDocIdentifier.Trim().ToUpperInvariant()}";
 
-        // Transaction-scoped advisory lock serializes concurrent revisions of the same identity key (AC-M2-10)
-        await revisionGroupRepository.AcquireIdentityLockAsync(identityKey, cancellationToken);
+        RevisionGroup? oldGroup = null;
+        if (document.RevisionGroupId.HasValue)
+        {
+            var existingGroup = await revisionGroupRepository.GetAsync(document.RevisionGroupId.Value, cancellationToken);
+            if (existingGroup is not null && !string.Equals(existingGroup.IdentityKey.Value, identityKey, StringComparison.OrdinalIgnoreCase))
+                oldGroup = existingGroup;
+        }
+
+        // Acquire advisory locks in deterministic sorted order to prevent deadlocks when moving between groups (H4)
+        if (oldGroup is not null)
+        {
+            var keys = new[] { oldGroup.IdentityKey.Value, identityKey }
+                .OrderBy(k => k, StringComparer.Ordinal)
+                .ToArray();
+            await revisionGroupRepository.AcquireIdentityLockAsync(keys[0], cancellationToken);
+            await revisionGroupRepository.AcquireIdentityLockAsync(keys[1], cancellationToken);
+            await RecomputeOldGroupAsync(oldGroup, document.Id, opts.Schemes, cancellationToken);
+        }
+        else
+        {
+            await revisionGroupRepository.AcquireIdentityLockAsync(identityKey, cancellationToken);
+        }
 
         var group = await revisionGroupRepository.GetByIdentityKeyAsync(identityKey, cancellationToken);
         if (group is null)
@@ -112,6 +132,67 @@ public sealed class RevisionGroupingService(
         }
 
         return false;
+    }
+
+    private async Task RecomputeOldGroupAsync(
+        RevisionGroup oldGroup,
+        Guid movedDocumentId,
+        string[][] schemes,
+        CancellationToken cancellationToken)
+    {
+        var comparator = new RevisionComparator(schemes);
+        var remaining = (await documentRepository.ListByRevisionGroupAsync(oldGroup.Id, cancellationToken))
+            .Where(m => m.Id != movedDocumentId)
+            .ToList();
+
+        Document? oldWinner = null;
+        foreach (var member in remaining)
+        {
+            var memberRev = ResolveMemberRevisionLabel(member, Guid.Empty, null);
+            if (!comparator.Parse(memberRev).IsRecognized)
+                continue;
+
+            if (oldWinner is null)
+            {
+                oldWinner = member;
+                continue;
+            }
+
+            var winnerRev = ResolveMemberRevisionLabel(oldWinner, Guid.Empty, null);
+            var cmp = comparator.Compare(memberRev, winnerRev);
+            if (cmp > 0 || (cmp == 0 && member.CreatedAtUtc > oldWinner.CreatedAtUtc))
+                oldWinner = member;
+        }
+
+        oldGroup.AssignCurrent(oldWinner?.Id);
+
+        var oldSuperseded = new List<Guid>();
+        foreach (var member in remaining)
+        {
+            var memberRev = ResolveMemberRevisionLabel(member, Guid.Empty, null);
+            var isCurrent = oldWinner is not null && member.Id == oldWinner.Id;
+            member.SetRevisionStatus(oldGroup.Id, memberRev, isCurrent);
+            if (!isCurrent)
+                oldSuperseded.Add(member.Id);
+        }
+
+        if (oldSuperseded.Count > 0)
+        {
+            await projectionWriter.UpdateRevisionStatusAsync(
+                oldSuperseded,
+                isCurrentRevision: false,
+                documentType: null,
+                cancellationToken);
+        }
+
+        if (oldWinner is not null)
+        {
+            await projectionWriter.UpdateRevisionStatusAsync(
+                [oldWinner.Id],
+                isCurrentRevision: true,
+                oldWinner.DocumentType,
+                cancellationToken);
+        }
     }
 
     private static string? ResolveMemberRevisionLabel(Document member, Guid currentDocId, string? currentRawRev) =>

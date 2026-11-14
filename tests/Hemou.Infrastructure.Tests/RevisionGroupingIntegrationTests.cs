@@ -117,7 +117,6 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
 
         await using var provider = BuildProvider(sourceName, corpusDir, throwOnRevisionSync: true);
         var sourceDesc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]);
-        Guid? attemptedDocId = null;
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
@@ -127,10 +126,9 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
             await uow.BeginAsync();
             try
             {
-                var res = await svc.IngestFileAsync(
+                await svc.IngestFileAsync(
                     new IngestFileItem("rollback-A.pdf", "1234-ME-DWG-001-rev-A.pdf", () => File.OpenRead(revAPath)),
                     sourceDesc);
-                attemptedDocId = res.DocumentId;
                 await uow.SaveChangesAsync();
                 await uow.CommitAsync();
             }
@@ -141,18 +139,22 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
             }
         });
 
+        var capturedDocId = ThrowingOnRevisionSyncWriter.LastCapturedDocumentId;
+        Assert.NotNull(capturedDocId);
+        Assert.NotEqual(Guid.Empty, capturedDocId.Value);
+
         var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
         await using var conn = await connFactory.OpenConnectionAsync();
 
         var docCount = await conn.ExecuteScalarAsync<int>(
-            "SELECT COUNT(*) FROM knowledge.documents WHERE source = @sourceName;",
-            new { sourceName });
+            "SELECT COUNT(*) FROM knowledge.documents WHERE id = @docId;",
+            new { docId = capturedDocId.Value });
         var groupCount = await conn.ExecuteScalarAsync<int>(
             "SELECT COUNT(*) FROM knowledge.revision_groups WHERE identity_key = 'DRAWING:1234-ME-DWG-001' AND current_document_id = @docId;",
-            new { docId = attemptedDocId ?? Guid.Empty });
+            new { docId = capturedDocId.Value });
         var chunkCount = await conn.ExecuteScalarAsync<int>(
             "SELECT COUNT(*) FROM retrieval.chunks WHERE document_id = @docId;",
-            new { docId = attemptedDocId ?? Guid.Empty });
+            new { docId = capturedDocId.Value });
 
         Assert.Equal(0, docCount);
         Assert.Equal(0, groupCount);
@@ -480,13 +482,18 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
 
     private sealed class ThrowingOnRevisionSyncWriter(IRetrievalProjectionWriter inner) : IRetrievalProjectionWriter
     {
+        public static Guid? LastCapturedDocumentId { get; private set; }
+
         public Task ReplaceDocumentChunksAsync(
             Guid documentId,
             IReadOnlyList<ChunkProjectionInput> chunks,
             IReadOnlyCollection<string> allowedPrincipals,
             string profileName,
-            CancellationToken cancellationToken = default) =>
-            inner.ReplaceDocumentChunksAsync(documentId, chunks, allowedPrincipals, profileName, cancellationToken);
+            CancellationToken cancellationToken = default)
+        {
+            LastCapturedDocumentId = documentId;
+            return inner.ReplaceDocumentChunksAsync(documentId, chunks, allowedPrincipals, profileName, cancellationToken);
+        }
 
         public Task UpdateDocumentAclAsync(
             Guid documentId,

@@ -199,6 +199,10 @@ stateDiagram-v2
 | `M2-L4` | LLM region fallback grounding requires contiguous whole-token sequence match AND field validator pass | Raw substring match allowed `"A"` to match `"ARRANGEMENT"` and `"1234"` to match `"1234-ME-DWG-001"` | Eliminates partial-token hallucinations | Lead |
 | `M2-C1` | `ExtractionMethod.HumanCorrection` uses nullable `bbox` / page dimensions when a human adds a missing field | Avoids storing fabricated coordinates for fields that were never extracted from a PDF region | Accurate UI overlay behavior | Lead / Hydrogen |
 | `M2-C2` | `pdfjs-dist` worker (`pdf.worker.min.mjs`) is bundled locally into `/assets` via `angular.json` | Offline-first requirement (`NFR-PORT-1`): zero CDN or external URLs in `web/src` | Works in air-gapped deployments | Lead / Hydrogen |
+| `M2-C3` | Pre-M4 reviewer identity is derived server-side from `DevelopmentPrincipals[0]` (`ReviewEndpoints.ResolveReviewerPrincipal`), ignoring any client-supplied reviewer | Prevents caller spoofing of `ReviewItem.Reviewer` / `ExtractedField.CorrectedBy`; swapped for OIDC principal in M4 | Tamper-resistant audit attribution pre-M4 | Lead / Hydrogen |
+| `M2-C4` | `SubmitReviewDecisionHandler` unconditionally rebuilds chunks/embeddings for `Accept`, `Correct`, and `Reject`, and throws on unsupported/unparsed documents | Keeps Knowledge metadata and Retrieval chunks strictly in sync in one UoW (Decision X1); throws roll back failed rebuilds | Zero metadata-to-chunk divergence | Lead / Hydrogen |
+| `M2-C5` | Identity-field corrections lock both old and new revision identity keys in sorted ordinal order and recompute the old group's `current_document_id` | Prevents deadlocks and ensures the old group hands current status to its best remaining sibling (or `null`) | Consistent `revision_groups`, `documents`, and `chunks` across group moves | Lead / Hydrogen |
+| `M2-C6` | `SubmitReviewDecisionHandler` keeps `Document.Status == NeedsReview` until `HasOtherPendingAsync` is false | Prevents a document with multiple pending review items from flipping to `Indexed` after resolving only one item | Accurate `NeedsReview` queue status | Lead / Hydrogen |
 
 ### Context & Flow Diagrams
 
@@ -272,5 +276,5 @@ sequenceDiagram
 2. **Benchmark sample sizes:** Synthetic `MetadataAccuracyBenchmark` runs against 8 drawings across 2 templates (`100%` per-field accuracy), 1 specification (`n=1`), and 2 certificates (`n=2`); broader template variety will be added in M6 (`FR-EVAL-2`).
 3. **Pre-M4 authorization:** Review queue and admin chunk endpoints are dev-gated (`EnableAdminEndpoints`) and enforce document-level ACLs using `DevelopmentPrincipals` until Keycloak/OIDC authentication lands in M4.
 4. **Deferred M6 compliance features:** Hash-chained tamper-evident audit logging (`NFR-SEC-4`) and automated PII redaction (`NFR-PRIV-1`, using M2's `IsPersonalData` flags) are deferred to M6.
-5. **Playwright browser binary:** The US-4 Playwright smoke test (`web/e2e/us4-pump-skid.spec.ts`) is committed, while live browser execution requires `@playwright/test` + Chromium binary installation in the target CI/local environment.
+5. **Playwright smoke test:** The US-4 Playwright smoke test (`web/e2e/us4-pump-skid.spec.ts`) executes against a mocked API (`page.route`) in headless Chromium; full-stack live-API e2e runs in Docker Compose.
 
