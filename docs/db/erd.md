@@ -1,35 +1,35 @@
 # Hemou Database Entity Relationship Diagram (ERD)
 
-> **Source of Truth:** DbUp embedded SQL migrations in [`src/Hemou.Infrastructure/Persistence/Migrations/`](../../src/Hemou.Infrastructure/Persistence/Migrations/) (`0001`–`0006`), [`DbMigrationRunner.cs`](../../src/Hemou.Infrastructure/Persistence/DbMigrationRunner.cs), and EF Core entity configurations in `HemouWriteDbContext` (`src/Hemou.Infrastructure/Knowledge/**/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Conversation/Persistence/*EntityConfiguration.cs`).
+> **Source of Truth:** DbUp embedded SQL migrations in [`src/Hemou.Infrastructure/Persistence/Migrations/`](../../src/Hemou.Infrastructure/Persistence/Migrations/) (`0001`–`0008`), [`DbMigrationRunner.cs`](../../src/Hemou.Infrastructure/Persistence/DbMigrationRunner.cs), and EF Core entity configurations in `HemouWriteDbContext` (`src/Hemou.Infrastructure/Knowledge/**/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Conversation/Persistence/*EntityConfiguration.cs`).
 >
-> **Current Sync State:** Milestones **M1 + M2 + M3** (`0001_initial_schema.sql` through `0006_hybrid_retrieval_and_conversations.sql`) | Verified at commit `6983520`
+> **Current Sync State:** Milestones **M1 + M2 + M3 + M4** (`0001_initial_schema.sql` through `0008_document_acl_overrides.sql`) | Verified at commit `7ebc5ac`
 > **Database Engine:** PostgreSQL + `pgvector` (`vector`) + `btree_gist`
-> **Architecture References:** [Domain Model](../domain-model.md) · [Architecture](../architecture.md) · [ADR-0003 (CQRS / DbUp)](../adr/0003-cqrs-efcore-write-dapper-read-dbup.md) · [ADR-0005 (SKIP LOCKED Queue)](../adr/0005-postgres-skip-locked-queue.md) · [ADR-0006 (Document Intelligence & Revision Sync)](../adr/0006-layered-document-intelligence.md) · [ADR-0007 (Hybrid Retrieval & Cited Answers)](../adr/0007-hybrid-retrieval-and-cited-answers.md)
+> **Architecture References:** [Domain Model](../domain-model.md) · [Architecture](../architecture.md) · [ADR-0003 (CQRS / DbUp)](../adr/0003-cqrs-efcore-write-dapper-read-dbup.md) · [ADR-0005 (SKIP LOCKED Queue)](../adr/0005-postgres-skip-locked-queue.md) · [ADR-0006 (Document Intelligence & Revision Sync)](../adr/0006-layered-document-intelligence.md) · [ADR-0007 (Hybrid Retrieval & Cited Answers)](../adr/0007-hybrid-retrieval-and-cited-answers.md) · [ADR-0008 (OIDC/PKCE, RBAC & Tool Forwarding)](../adr/0008-oidc-jwt-passthrough-and-rbac.md)
 
 ---
 
-## Inventory Summary (Migrations `0001`–`0006`)
+## Inventory Summary (Migrations `0001`–`0008`)
 
 | Category | Count | Details |
 | :--- | :---: | :--- |
 | **PostgreSQL Extensions** | 2 | `vector` (`0001`), `btree_gist` (`0005`) |
 | **Schemas** | 4 | `knowledge` (6 tables), `retrieval` (2 tables), `conversation` (3 tables), `hemou_meta` (1 DbUp journal table) |
-| **Tables** | 12 | 11 application/domain tables + 1 DbUp metadata table (139 total columns) |
+| **Tables** | 12 | 11 application/domain tables + 1 DbUp metadata table (144 total columns) |
 | **Enforced SQL Foreign Keys** | 7 | 5 intra-`knowledge` + 2 intra-`conversation` (0 cross-schema FKs) |
-| **Logical Cross-Context References (NO SQL FK)** | 4 | **2 Decision X1 same-UoW projections:** `retrieval.chunks.document_id` → `knowledge.documents.id`, `retrieval.document_metadata.document_id` → `knowledge.documents.id`<br>**2 Citation evidence refs:** `conversation.message_citations.chunk_id` → `retrieval.chunks.id`, `conversation.message_citations.document_id` → `knowledge.documents.id` |
+| **Logical References (NO SQL FK)** | 5 | **4 Cross-Context:** 2 Decision X1 same-UoW projections (`retrieval.chunks.document_id`, `retrieval.document_metadata.document_id` → `knowledge.documents.id`) + 2 citation evidence refs (`conversation.message_citations.chunk_id` → `retrieval.chunks.id`, `document_id` → `knowledge.documents.id`)<br>**1 Intra-`knowledge`:** `knowledge.ingestion_jobs.target_document_id` → `knowledge.documents.id` (`0007`, nullable for `SingleDocument` upload/reprocess jobs) |
 | **Primary Keys** | 12 | One per table |
 | **Table-Level `UNIQUE` Constraints** | 4 | `(source, external_id)`, `(document_id, ordinal)`, `(identity_key)`, `(document_id, field_name)` |
 | **Exclusion (`EXCLUDE`) Constraints** | 1 | `ex_documents_single_current` (`GiST`, `DEFERRABLE INITIALLY DEFERRED`, `0005`) |
 | **Column `CHECK` Constraints** | 21 | Across `blobs` (3), `documents` (3), `chunks` (2), `document_metadata` (1), `ingestion_jobs` (6), `extracted_fields` (4), `review_items` (2) |
 | **Stored Generated Columns** | 1 | `retrieval.chunks.tsv` (`tsvector GENERATED ALWAYS AS (to_tsvector(fts_config, content)) STORED`) |
-| **Active Explicit Indexes (`CREATE [UNIQUE] INDEX`)** | 21 | 5 `GIN`, 13 `btree`, 2 partial unique `btree`, 1 partial expression `HNSW` (1 partial unique index from `0004` dropped in `0005`) |
+| **Active Explicit Indexes (`CREATE [UNIQUE] INDEX`)** | 21 | 5 `GIN`, 13 `btree`, 2 partial unique `btree` (`ux_knowledge_ingestion_jobs_active_source` redefined in `0007` to exclude `SingleDocument`), 1 partial expression `HNSW` (`ux_knowledge_documents_current_revision` from `0004` dropped in `0005`) |
 | **ANN Vector Indexes (`HNSW` / `IVFFlat`)** | 1 | `ix_retrieval_chunks_docs_hnsw` on `retrieval.chunks` (`docs` profile `vector(1024)` cast, `0006`; verified by `OnlyDocsPartialHnswIndex_ExistsInDatabase`). `code` (M8) and `api_specs` (M9) HNSW indexes remain deferred. |
 
 ---
 
 ## 1. Cross-Schema Overview Diagram
 
-Solid lines (`--`) denote **enforced PostgreSQL Foreign Keys** (strictly within a single bounded-context schema). Dashed lines (`..`) denote **Logical Cross-Context References** with **no** cross-schema SQL FK — either Decision X1 projections synchronized atomically inside the same `EfCoreUnitOfWork` + `IDbSession` PostgreSQL transaction (`retrieval.*` → `knowledge.documents`) or citation evidence pointers re-verified against ACLs on every read (`conversation.message_citations` → `retrieval.chunks` / `knowledge.documents`).
+Solid lines (`--`) denote **enforced PostgreSQL Foreign Keys** (strictly within a single bounded-context schema). Dashed lines (`..`) denote **Logical References** with **no** SQL FK — Decision X1 cross-context projections synchronized atomically inside the same `EfCoreUnitOfWork` + `IDbSession` PostgreSQL transaction (`retrieval.*` → `knowledge.documents`), citation evidence pointers re-verified against ACLs on every read (`conversation.message_citations` → `retrieval.chunks` / `knowledge.documents`), and the nullable `knowledge.ingestion_jobs.target_document_id` pointer for `SingleDocument` jobs (`0007`).
 
 ```mermaid
 erDiagram
@@ -49,6 +49,7 @@ erDiagram
         text document_type "DEFAULT 'Generic'"
         bool is_current_revision "DEFAULT true"
         text_array allowed_principals "text[], non-empty"
+        bool acl_overridden "DEFAULT false (0008)"
         int version "concurrency token"
     }
 
@@ -81,10 +82,12 @@ erDiagram
 
     knowledge_ingestion_jobs {
         uuid id PK
-        text source "partial unique while Queued|Running"
-        text kind "NOT NULL"
+        text source "partial unique while Queued|Running & kind <> SingleDocument (0007)"
+        text kind "NOT NULL (Full|Incremental|Reindex|SingleDocument)"
         text status "NOT NULL"
         uuid lease_token "NULL, fencing token (0002)"
+        text created_by "NULL, uploader/requester subject (0007)"
+        uuid target_document_id "NULL, logical ref -> knowledge.documents.id (NO SQL FK, 0007)"
         int version "concurrency token"
     }
 
@@ -152,14 +155,15 @@ erDiagram
     conversation_conversations ||--o{ conversation_messages : "SQL FK: conversation_id (CASCADE)"
     conversation_messages ||--o{ conversation_message_citations : "SQL FK: message_id (CASCADE)"
 
-    %% Logical Cross-Context References (NO SQL FK)
+    %% Logical References (NO SQL FK)
+    knowledge_documents |o..o{ knowledge_ingestion_jobs : "Logical Target Ref: target_document_id (SingleDocument, NO FK)"
     knowledge_documents ||..o{ retrieval_chunks : "Decision X1 Logical Ref: document_id (same UoW, NO FK)"
     knowledge_documents ||..o| retrieval_document_metadata : "Decision X1 Logical Ref: document_id (same UoW, NO FK)"
     retrieval_chunks |o..o{ conversation_message_citations : "Logical Citation Ref: chunk_id (ACL-verified, NO FK)"
     knowledge_documents |o..o{ conversation_message_citations : "Logical Citation Ref: document_id (NO FK)"
 ```
 
-> **Note:** `knowledge.ingestion_jobs` and `hemou_meta.schemaversions` are standalone operational/metadata tables with no incoming or outgoing SQL foreign keys.
+> **Note:** `hemou_meta.schemaversions` is a standalone DbUp metadata table with no incoming or outgoing references; `knowledge.ingestion_jobs` has no SQL foreign keys and holds only an optional logical `target_document_id` pointer (`0007`) for `SingleDocument` upload/reprocess jobs.
 
 ---
 
@@ -209,6 +213,9 @@ erDiagram
         bool is_current_revision "NOT NULL, DEFAULT true, EXCLUDE GiST (0003/0005)"
         jsonb warnings "NOT NULL, DEFAULT '[]'"
         text_array allowed_principals "text[] NOT NULL, CHECK cardinality > 0"
+        bool acl_overridden "NOT NULL, DEFAULT false (0008)"
+        text acl_overridden_by "NULL (0008)"
+        timestamptz acl_overridden_at "NULL (0008)"
         text embedding_model "NULL"
         text index_profile "NULL"
         bool is_outdated "NOT NULL, DEFAULT false (0001/0003)"
@@ -267,8 +274,8 @@ erDiagram
 
     ingestion_jobs {
         uuid id PK "NOT NULL"
-        text source "NOT NULL, partial unique while Queued|Running"
-        text kind "NOT NULL (IngestionJobKind)"
+        text source "NOT NULL, partial unique while Queued|Running & kind <> SingleDocument (0007)"
+        text kind "NOT NULL (IngestionJobKind: Full|Incremental|Reindex|SingleDocument)"
         text status "NOT NULL (IngestionJobStatus)"
         int discovered "NOT NULL, DEFAULT 0, CHECK >= 0"
         int processed "NOT NULL, DEFAULT 0, CHECK >= 0"
@@ -283,6 +290,8 @@ erDiagram
         text claimed_by "NULL"
         uuid lease_token "NULL (0002 fencing token)"
         text error_message "NULL"
+        text created_by "NULL (0007 uploader/requester subject)"
+        uuid target_document_id "NULL, logical ref -> documents(id) (NO SQL FK, 0007)"
         int version "NOT NULL, DEFAULT 1 (concurrency token)"
     }
 
@@ -291,6 +300,7 @@ erDiagram
     documents |o--o| revision_groups : "current_document_id -> id (ON DELETE SET NULL, DEFERRABLE)"
     documents ||--o{ extracted_fields : "document_id -> id (ON DELETE CASCADE)"
     documents ||--o{ review_items : "document_id -> id (ON DELETE CASCADE)"
+    documents |o..o{ ingestion_jobs : "target_document_id -> id (SingleDocument logical ref, NO FK)"
 ```
 
 ### 2.2 `retrieval` Schema (`Retrieval` Bounded Context)
@@ -390,11 +400,11 @@ erDiagram
 | Schema.Table | Bounded Context | Aggregate / Projection Owner | Primary Key | Foreign Keys & Logical Refs | Unique / Check / Exclusion Constraints | Active Indexes (excl. PK & `UNIQUE` backing) | Migrations |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`knowledge.blobs`** | Knowledge | `StoredBlob` (Aggregate Root) | `hash` (`char(64)`) | *(referenced by `knowledge.documents.blob_hash`)* | `CHECK (hash ~ '^[0-9a-f]{64}$')`<br>`CHECK (size_bytes >= 0)`<br>`CHECK (reference_count >= 0)` | *(PK only)* | `0001` |
-| **`knowledge.documents`** | Knowledge | `Document` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `blob_hash` → `knowledge.blobs(hash)` (`NO ACTION`)<br>**SQL FK:** `revision_group_id` → `knowledge.revision_groups(id)` (`ON DELETE SET NULL`) | `UNIQUE (source, external_id)`<br>`CHECK (size_bytes >= 0)`<br>`CHECK (cardinality(allowed_principals) > 0)`<br>`CHECK (classification_confidence IS NULL OR (classification_confidence >= 0.0 AND classification_confidence <= 1.0))`<br>**`EXCLUDE` (`0005`):** `ex_documents_single_current` `EXCLUDE USING gist (revision_group_id WITH =) WHERE (is_current_revision AND revision_group_id IS NOT NULL) DEFERRABLE INITIALLY DEFERRED` | `ix_knowledge_documents_metadata_gin` (`GIN (metadata)`, `0001`)<br>`ix_knowledge_documents_revision_group_id` (`btree (revision_group_id)`, `0003`)<br>`ix_knowledge_documents_type_current` (`btree (document_type, is_current_revision)`, `0003`)<br>*(GiST index backs `ex_documents_single_current`; `ux_knowledge_documents_current_revision` from `0004` was dropped in `0005`)* | `0001`, `0003`, `0004`, `0005` |
+| **`knowledge.documents`** | Knowledge | `Document` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `blob_hash` → `knowledge.blobs(hash)` (`NO ACTION`)<br>**SQL FK:** `revision_group_id` → `knowledge.revision_groups(id)` (`ON DELETE SET NULL`) | `UNIQUE (source, external_id)`<br>`CHECK (size_bytes >= 0)`<br>`CHECK (cardinality(allowed_principals) > 0)`<br>`CHECK (classification_confidence IS NULL OR (classification_confidence >= 0.0 AND classification_confidence <= 1.0))`<br>**`EXCLUDE` (`0005`):** `ex_documents_single_current` `EXCLUDE USING gist (revision_group_id WITH =) WHERE (is_current_revision AND revision_group_id IS NOT NULL) DEFERRABLE INITIALLY DEFERRED` | `ix_knowledge_documents_metadata_gin` (`GIN (metadata)`, `0001`)<br>`ix_knowledge_documents_revision_group_id` (`btree (revision_group_id)`, `0003`)<br>`ix_knowledge_documents_type_current` (`btree (document_type, is_current_revision)`, `0003`)<br>*(GiST index backs `ex_documents_single_current`; `ux_knowledge_documents_current_revision` from `0004` was dropped in `0005`)* | `0001`, `0003`, `0004`, `0005`, `0008` |
 | **`knowledge.revision_groups`** | Knowledge | `RevisionGroup` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `current_document_id` → `knowledge.documents(id)` (`ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED`) | `UNIQUE (identity_key)` | *(PK + `UNIQUE (identity_key)`)* | `0003` |
 | **`knowledge.extracted_fields`** | Knowledge | `ExtractedField` (Child Entity of `Document`) | `id` (`uuid`) | **SQL FK:** `document_id` → `knowledge.documents(id)` (`ON DELETE CASCADE`) | `UNIQUE (document_id, field_name)`<br>`CHECK (confidence >= 0.0 AND confidence <= 1.0)`<br>`CHECK (page >= 1)`<br>`CHECK (page_width_pdf_units > 0)` *(nullable since `0005`)*<br>`CHECK (page_height_pdf_units > 0)` *(nullable since `0005`)* | `ix_knowledge_extracted_fields_document_id` (`btree (document_id)`, `0003`) | `0003`, `0005` |
 | **`knowledge.review_items`** | Knowledge | `ReviewItem` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `document_id` → `knowledge.documents(id)` (`ON DELETE CASCADE`) | `CHECK (status IN ('Pending', 'Accepted', 'Corrected', 'Rejected'))`<br>`CHECK (decision IS NULL OR decision IN ('Accept', 'Correct', 'Reject'))` | `ix_knowledge_review_items_status_created_at` (`btree (status, created_at)`, `0003`)<br>`ix_knowledge_review_items_document_id` (`btree (document_id)`, `0003`)<br>`ux_knowledge_review_items_pending_dedup` (partial unique `btree (document_id, COALESCE(field_name, ''), reason) WHERE status = 'Pending'`, `0004`) | `0003`, `0004` |
-| **`knowledge.ingestion_jobs`** | Knowledge | `IngestionJob` (Aggregate Root) | `id` (`uuid`) | *(none)* | `CHECK (discovered >= 0)`<br>`CHECK (processed >= 0)`<br>`CHECK (skipped >= 0)`<br>`CHECK (failed >= 0)`<br>`CHECK (deleted >= 0)`<br>`CHECK (embedding_calls >= 0)` | `ux_knowledge_ingestion_jobs_active_source` (partial unique `btree (source) WHERE status IN ('Queued', 'Running')`, `0001`)<br>`ix_knowledge_ingestion_jobs_status_requested_at` (`btree (status, requested_at)`, `0001`) | `0001`, `0002` |
+| **`knowledge.ingestion_jobs`** | Knowledge | `IngestionJob` (Aggregate Root) | `id` (`uuid`) | **Logical Ref (NO SQL FK):** `target_document_id` → `knowledge.documents(id)` (`0007`, nullable for `SingleDocument` jobs) | `CHECK (discovered >= 0)`<br>`CHECK (processed >= 0)`<br>`CHECK (skipped >= 0)`<br>`CHECK (failed >= 0)`<br>`CHECK (deleted >= 0)`<br>`CHECK (embedding_calls >= 0)` | `ux_knowledge_ingestion_jobs_active_source` (partial unique `btree (source) WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'`, `0001` redefined in `0007`)<br>`ix_knowledge_ingestion_jobs_status_requested_at` (`btree (status, requested_at)`, `0001`) | `0001`, `0002`, `0007` |
 | **`retrieval.chunks`** | Retrieval | `ChunkProjection` (Read/Search Projection) | `id` (`uuid`) | **Decision X1 Logical Ref (NO SQL FK):** `document_id` → `knowledge.documents(id)` | `UNIQUE (document_id, ordinal)`<br>`CHECK (cardinality(allowed_principals) > 0)`<br>`CHECK (token_count >= 0)`<br>**Generated Column:** `tsv tsvector GENERATED ALWAYS AS (to_tsvector(fts_config, content)) STORED` | `ix_retrieval_chunks_document_id` (`btree (document_id)`, `0001`)<br>`ix_retrieval_chunks_tsv_gin` (`GIN (tsv)`, `0001`)<br>`ix_retrieval_chunks_allowed_principals_gin` (`GIN (allowed_principals)`, `0001`)<br>`ix_retrieval_chunks_document_type_current` (`btree (document_type, is_current_revision)`, `0003`)<br>`ix_retrieval_chunks_docs_hnsw` (partial expression `HNSW ((embedding::vector(1024)) vector_cosine_ops) WHERE index_profile = 'docs' AND vector_dims(embedding) = 1024`, `0006`) | `0001`, `0003`, `0006` |
 | **`retrieval.document_metadata`** | Retrieval | `DocumentMetadataProjection` (Read/Search Projection) | `document_id` (`uuid`) | **Decision X1 Logical Ref (NO SQL FK):** `document_id` → `knowledge.documents(id)` | `CHECK (cardinality(allowed_principals) > 0)` | `ix_retrieval_document_metadata_gin` (`GIN (metadata)`, `0006`)<br>`ix_retrieval_document_metadata_allowed_principals_gin` (`GIN (allowed_principals)`, `0006`)<br>`ix_retrieval_document_metadata_type_current` (`btree (document_type, is_current_revision)`, `0006`)<br>`ix_retrieval_document_metadata_source` (`btree (source)`, `0006`) | `0006` |
 | **`conversation.conversations`** | Conversation | `Conversation` (Aggregate Root) | `id` (`uuid`) | *(none)* | *(PK only)* | `ix_conversation_conversations_owner_updated` (`btree (owner_principal, updated_at DESC)`, `0006`) | `0006` |
@@ -413,6 +423,7 @@ erDiagram
 | `knowledge.review_items.document_id` | `knowledge.documents.id` | Enforced SQL FK | `ON DELETE CASCADE` | `0003` |
 | `conversation.messages.conversation_id` | `conversation.conversations.id` | Enforced SQL FK | `ON DELETE CASCADE` | `0006` |
 | `conversation.message_citations.message_id` | `conversation.messages.id` | Enforced SQL FK | `ON DELETE CASCADE` | `0006` |
+| `knowledge.ingestion_jobs.target_document_id` | `knowledge.documents.id` | **Logical Target Ref (NO SQL FK)** | Nullable pointer for `SingleDocument` upload/reprocess jobs; no FK so job history survives document deletion | `0007` |
 | `retrieval.chunks.document_id` | `knowledge.documents.id` | **Decision X1 Logical Ref (NO SQL FK)** | Explicit `DELETE FROM retrieval.chunks WHERE document_id = @document_id` inside same UoW (`PostgresRetrievalProjectionWriter`) | `0001` |
 | `retrieval.document_metadata.document_id` | `knowledge.documents.id` | **Decision X1 Logical Ref (NO SQL FK)** | Explicit `INSERT ... ON CONFLICT (document_id) DO UPDATE` / `DELETE` inside same UoW (`PostgresRetrievalProjectionWriter`); one-time idempotent backfill in `0006` | `0006` |
 | `conversation.message_citations.chunk_id` | `retrieval.chunks.id` | **Logical Citation Ref (NO SQL FK)** | Verified via `IChunkAclVerifier` on every history read and prompt assembly; no FK so re-indexing/deletion never breaks historical transcripts | `0006` |
@@ -436,7 +447,8 @@ erDiagram
   ```
   Keys (old and candidate identity keys) are acquired in **sorted ordinal order** before any `knowledge.documents` or `retrieval.*` write, and held until UoW commit/rollback ([ADR-0006](../adr/0006-layered-document-intelligence.md)).
 - **Deferrable Exclusion Constraint (`0005`):** Migration `0004` initially enforced at-most-one current revision per group via a non-deferrable partial unique index (`ux_knowledge_documents_current_revision`), which could fail mid-transaction when EF Core issued `UPDATE` statements in an order that temporarily marked two siblings `is_current_revision = true` before demoting the old revision. Migration `0005` enables `btree_gist`, drops `ux_knowledge_documents_current_revision`, and replaces it with `ex_documents_single_current` (`EXCLUDE USING gist (revision_group_id WITH =) WHERE (is_current_revision AND revision_group_id IS NOT NULL) DEFERRABLE INITIALLY DEFERRED`), verified at `COMMIT`. Likewise, `knowledge.revision_groups.current_document_id` uses `DEFERRABLE INITIALLY DEFERRED` to break the circular FK cycle with `knowledge.documents.revision_group_id`.
-- **Durable Queue Claiming & `lease_token` Fencing (`EfIngestionJobRepository`):** Workers claim queued jobs (or reclaim stale `Running` jobs whose `heartbeat_at < @staleCutoff`) using `SELECT ... FROM knowledge.ingestion_jobs ... ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1` ([ADR-0005](../adr/0005-postgres-skip-locked-queue.md)). Claiming stamps a fresh `lease_token` (`uuid`, added in `0002`). Every subsequent lease renewal, transaction verification, progress counter increment, completion, and failure `UPDATE` fences on `WHERE id = @jobId AND lease_token = @leaseToken AND status = 'Running'` to prevent split-brain writes from stale workers. Partial unique index `ux_knowledge_ingestion_jobs_active_source` guarantees at most one `Queued` or `Running` job per `source`.
+- **Durable Queue Claiming & `lease_token` Fencing (`EfIngestionJobRepository`):** Workers claim queued jobs (or reclaim stale `Running` jobs whose `heartbeat_at < @staleCutoff`) using `SELECT ... FROM knowledge.ingestion_jobs ... ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1` ([ADR-0005](../adr/0005-postgres-skip-locked-queue.md)). Claiming stamps a fresh `lease_token` (`uuid`, added in `0002`). Every subsequent lease renewal, transaction verification, progress counter increment, completion, and failure `UPDATE` fences on `WHERE id = @jobId AND lease_token = @leaseToken AND status = 'Running'` to prevent split-brain writes from stale workers. Partial unique index `ux_knowledge_ingestion_jobs_active_source` (redefined in `0007` with `WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'`) guarantees at most one active bulk sync job per `source` while allowing concurrent `SingleDocument` upload and reprocess jobs.
+- **Explicit Document ACL Override Audit Metadata (`0008`):** Under [ADR-0008](../adr/0008-oidc-jwt-passthrough-and-rbac.md), `Admin` does not bypass document ACLs on content reads (`404 Not Found`); explicit ACL updates record `acl_overridden`, `acl_overridden_by`, and `acl_overridden_at` on `knowledge.documents` and atomically mirror `allowed_principals` into `retrieval.chunks` and `retrieval.document_metadata` under Decision X1.
 - **Blob Garbage Collection Locking (`BlobGarbageCollector`):** Orphans are swept in batches using `SELECT ... FROM knowledge.blobs WHERE reference_count = 0 ORDER BY updated_at LIMIT @batchSize FOR UPDATE SKIP LOCKED` before deleting rows and removing bytes from object/file storage post-commit.
 - **Optimistic Concurrency Tokens:** All 6 mutable aggregate/entity tables (`knowledge.documents`, `knowledge.revision_groups`, `knowledge.extracted_fields`, `knowledge.review_items`, `knowledge.ingestion_jobs`, and `conversation.conversations`) carry `version int NOT NULL DEFAULT 1` mapped as `.IsConcurrencyToken()` in EF Core (`knowledge.blobs` relies on `FOR UPDATE SKIP LOCKED`, and `conversation.messages` / `message_citations` are append-only child records under `Conversation`).
 
@@ -455,12 +467,13 @@ erDiagram
 
 ## 5. Migration vs. EF Core Configuration Alignment Notes
 
-Verified by comparing `0001`–`0006` against `HemouWriteDbContext.cs` and all 8 `*EntityConfiguration.cs` files (6 `Knowledge` + 2 `Conversation`; enforced at runtime by `PersistenceFoundationTests.EfCoreModel_AlignsWithDbUpSchemaInInformationSchema`):
+Verified by comparing `0001`–`0008` against `HemouWriteDbContext.cs` and all 8 `*EntityConfiguration.cs` files (6 `Knowledge` + 2 `Conversation`; enforced at runtime by `PersistenceFoundationTests.EfCoreModel_AlignsWithDbUpSchemaInInformationSchema`):
 
-1. **All 8 EF-mapped tables (6 `knowledge` + 2 `conversation`) have 100% column-name alignment** between DbUp migrations and EF Core configurations (`StoredBlobEntityConfiguration`, `DocumentEntityConfiguration`, `IngestionJobEntityConfiguration`, `RevisionGroupEntityConfiguration`, `ExtractedFieldEntityConfiguration`, `ReviewItemEntityConfiguration`, `ConversationEntityConfiguration`, `MessageEntityConfiguration`).
+1. **All 8 EF-mapped tables (6 `knowledge` + 2 `conversation`) have 100% column-name alignment** between DbUp migrations and EF Core configurations (`StoredBlobEntityConfiguration`, `DocumentEntityConfiguration` incl. `0008` `acl_overridden*`, `IngestionJobEntityConfiguration` incl. `0007` `created_by` & `target_document_id`, `RevisionGroupEntityConfiguration`, `ExtractedFieldEntityConfiguration`, `ReviewItemEntityConfiguration`, `ConversationEntityConfiguration`, `MessageEntityConfiguration`).
 2. **Intentional EF Core FK omissions (ADR-0003 — DbUp owns DDL):**
    - `DocumentEntityConfiguration` does not declare `.HasOne<StoredBlob>()` for `blob_hash` → `knowledge.blobs(hash)` (enforced in SQL by `0001`).
    - `RevisionGroupEntityConfiguration` does not declare `.HasOne<Document>()` for `current_document_id` → `knowledge.documents(id)` (enforced in SQL by `0003` as `DEFERRABLE INITIALLY DEFERRED`; omitting it in EF Core avoids circular save-ordering graphs).
+   - `IngestionJobEntityConfiguration` maps `target_document_id` without a FK (matching SQL `0007`, which intentionally omits a FK so historical `SingleDocument` job records survive document deletion).
    - Unique constraints, `CHECK` constraints, `EXCLUDE` constraints, default SQL expressions, and indexes are owned exclusively by DbUp SQL scripts, not EF Core fluent API.
 3. **Intentional EF Core non-mapping of `retrieval.*` and `conversation.message_citations`:**
    - `retrieval.chunks` and `retrieval.document_metadata` are excluded from `HemouWriteDbContext` by design (Decision X1 / ADR-0003) and accessed via `PostgresRetrievalProjectionWriter` and the retrieval read stores.
@@ -488,14 +501,14 @@ Cross-links follow Directive A-15 3-digit naming (`docs/milestones/M001-*.md`..`
 | **M1 — Ingestion Core & Open File Model** | [M001 Spec](../milestones/M001-ingestion-core-open-file-model.md) | `0001_initial_schema.sql`<br>`0002_job_lease_token.sql` | Enabled `vector` extension; created `knowledge`, `retrieval`, and `hemou_meta` (DbUp) schemas; added `knowledge.blobs`, `knowledge.documents`, `knowledge.ingestion_jobs`, and `retrieval.chunks` (unfixed `vector`, stored generated `tsv`, GIN indexes on `metadata`, `tsv`, `allowed_principals`, partial unique active-source job index, M2 seam columns); added `knowledge.ingestion_jobs.lease_token` fencing column (`0002`). |
 | **M2 — Document Intelligence** | [M002 Spec](../milestones/M002-document-intelligence.md) · [M002 Prep Digest](../plans/m002-prep-digest.md) | `0003_document_intelligence_schema.sql`<br>`0004_revision_and_review_unique_indexes.sql`<br>`0005_deferrable_current_revision_constraint.sql` | Added `knowledge.revision_groups`, `knowledge.extracted_fields`, and `knowledge.review_items`; extended `knowledge.documents` with classification & revision columns (`classification_confidence`, `classification_method`, `classifier_version`, `revision_group_id`, `revision_label`, `is_current_revision`) and btree indexes on `documents` & `retrieval.chunks` (`0003`); added partial unique pending review dedup index (`ux_knowledge_review_items_pending_dedup`) and temporary current-revision unique index (`0004`); enabled `btree_gist`, replaced non-deferrable current-revision unique index with deferrable GiST exclusion constraint `ex_documents_single_current`, and dropped `NOT NULL` on `extracted_fields` geometry columns (`0005`). |
 | **M3 — Hybrid Search & Cited Answers** | [M003 Spec](../milestones/M003-hybrid-search-cited-answers.md) · [M003 Prep Digest](../plans/m003-prep-digest.md) | `0006_hybrid_retrieval_and_conversations.sql` | Added partial expression HNSW index `ix_retrieval_chunks_docs_hnsw` on `retrieval.chunks` (`docs` profile `vector(1024)` cosine ops); added `retrieval.document_metadata` projection table (4 indexes: 2 GIN on `metadata` & `allowed_principals`, 2 btree on `(document_type, is_current_revision)` & `source`) with idempotent backfill from `knowledge.documents`; created `conversation` schema with `conversations`, `messages` (FK CASCADE), and `message_citations` (FK CASCADE, logical refs to `chunk_id`/`document_id`) plus 3 btree indexes. |
+| **M4 — Identity & Authorized Tools** | [M004 Spec](../milestones/M004-identity-authorized-tools.md) · [M004 Prep Digest](../plans/m004-prep-digest.md) | `0007_upload_jobs_and_creator.sql`<br>`0008_document_acl_overrides.sql` | Extended `knowledge.ingestion_jobs` with `created_by` and `target_document_id` (logical ref for `SingleDocument` upload/reprocess jobs) and recreated `ux_knowledge_ingestion_jobs_active_source` with `WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'` (`0007`); extended `knowledge.documents` with `acl_overridden`, `acl_overridden_by`, and `acl_overridden_at` to record explicit ACL overrides (`0008`). No new tables or schemas (Keycloak OIDC JWT auth and read-only user-delegated tool forwarding are stateless). |
 
-### Planned Milestone Sync Tracker (M4–M11)
+### Planned Milestone Sync Tracker (M5–M11)
 
 > This document is maintained in place after each milestone's migrations land. Entries below will be promoted to **Completed Milestones** and reflected in Sections 1–5 upon each milestone sync.
 
 | Milestone | Spec / Plan | Migrations | Status | Expected Schema Areas |
 | :--- | :--- | :--- | :---: | :--- |
-| **M4 — Identity & Authorized Tools** | [M004 Spec](../milestones/M004-identity-authorized-tools.md) · [M004 Prep Digest](../plans/m004-prep-digest.md) | *(pending)* | Pending | Identity/principal mapping & tool execution/authorization records (if persisted). |
 | **M5 — Workflows & Approvals** | [M005 Spec](../milestones/M005-workflows-approvals.md) · [M005 Prep Digest](../plans/m005-prep-digest.md) | *(pending)* | Pending | `workflow` / approval execution, pending action approvals, and state transitions. |
 | **M6 — Audit, Observability & Evaluation** | [M006 Spec](../milestones/M006-audit-observability-evaluation.md) · [M006 Prep Digest](../plans/m006-prep-digest.md) | *(pending)* | Pending | Append-only hash-chained `audit` tables (entries & redactable payloads) and evaluation run tracking. |
 | **M7 — More Formats, OCR & Enterprise Hardening** | [M007 Spec](../milestones/M007-more-formats-hardening.md) · [M007 Prep Digest](../plans/m007-prep-digest.md) | *(pending)* | Pending | OCR status/reprocessing support, connector/source administration tables. |
