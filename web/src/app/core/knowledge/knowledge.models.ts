@@ -24,6 +24,55 @@ export interface DocumentSummary {
   updatedAtUtc: string;
 }
 
+export interface BoundingBoxDto {
+  left: number;
+  bottom: number;
+  right: number;
+  top: number;
+  pageWidthPdfUnits: number;
+  pageHeightPdfUnits: number;
+}
+
+export interface ExtractedFieldDto {
+  id: string;
+  fieldName: string;
+  value: string;
+  normalizedValue: string | null;
+  confidence: number;
+  method: string;
+  page: number;
+  pageWidthPdfUnits: number | null;
+  pageHeightPdfUnits: number | null;
+  bbox: BoundingBoxDto | null;
+  isPersonalData: boolean;
+  isHumanCorrected: boolean;
+  correctedBy: string | null;
+  correctedAtUtc: string | null;
+  version: number;
+  extractorVersion: string;
+}
+
+export interface RevisionHistoryEntryDto {
+  documentId: string;
+  title: string;
+  fileName: string;
+  revisionLabel: string | null;
+  status: string;
+  isCurrentRevision: boolean;
+  createdAtUtc: string;
+}
+
+export interface DocumentChunkDto {
+  id: string;
+  ordinal: number;
+  content: string;
+  locatorJson: string;
+  documentType: string;
+  isCurrentRevision: boolean;
+  tokenCount: number;
+  createdAtUtc: string;
+}
+
 export interface DocumentDetail {
   id: string;
   source: string;
@@ -42,7 +91,13 @@ export interface DocumentDetail {
   warnings: string[];
   parserName: string | null;
   parserVersion: string | null;
+  classificationConfidence: number | null;
+  classificationMethod: string | null;
+  classifierVersion: string | null;
   extractorVersion: string | null;
+  revisionGroupId: string | null;
+  revisionLabel: string | null;
+  isCurrentRevision: boolean;
   embeddingModel: string | null;
   indexProfile: string | null;
   isOutdated: boolean;
@@ -50,6 +105,8 @@ export interface DocumentDetail {
   createdAtUtc: string;
   updatedAtUtc: string;
   version: number;
+  extractedFields: ExtractedFieldDto[];
+  revisionHistory: RevisionHistoryEntryDto[];
 }
 
 export interface IngestionJobSummary {
@@ -79,6 +136,43 @@ export interface ListDocumentsParams {
   status?: string;
   level?: string;
   search?: string;
+  documentType?: string;
+  revision?: 'current' | 'superseded' | 'all';
+  metadataKey?: string;
+  metadataValue?: string;
+}
+
+export interface ReviewItemDto {
+  id: string;
+  documentId: string;
+  documentTitle: string;
+  fileName: string;
+  documentType: string;
+  fieldName: string | null;
+  reason: string;
+  status: string;
+  reviewer: string | null;
+  decision: string | null;
+  decisionNote: string | null;
+  correctedValue: string | null;
+  createdAtUtc: string;
+  resolvedAtUtc: string | null;
+}
+
+export interface ListReviewItemsParams {
+  page: number;
+  pageSize: number;
+  status?: string;
+}
+
+export type ReviewDecisionAction = 'Accept' | 'Correct' | 'Reject';
+
+export interface SubmitReviewDecisionRequest {
+  decision: ReviewDecisionAction;
+  reviewer: string;
+  correctedValue?: string | null;
+  decisionNote?: string | null;
+  fieldName?: string | null;
 }
 
 export interface StartIngestionJobRequest {

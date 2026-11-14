@@ -1,0 +1,135 @@
+.review-page {
+  padding: 1rem 1.5rem;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.split-layout {
+  display: grid;
+  grid-template-columns: minmax(340px, 460px) 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.queue-list,
+.field-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.queue-card,
+.field-btn {
+  width: 100%;
+  text-align: left;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+  background: #fff;
+  cursor: pointer;
+}
+
+.queue-card.selected,
+.field-btn.active {
+  border-color: #0969da;
+  background: #ddf4ff;
+}
+
+.card-top,
+.field-btn {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.card-meta,
+.card-date,
+.muted {
+  font-size: 0.82rem;
+  color: #57606a;
+}
+
+.card-reason {
+  font-size: 0.88rem;
+  margin: 0.25rem 0;
+}
+
+.decision-panel {
+  margin-top: 1rem;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  padding: 0.85rem;
+  background: #f6f8fa;
+}
+
+.form-grid {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.form-grid label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.decision-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.btn-accept {
+  background: #1a7f37;
+  color: #fff;
+  border: none;
+  padding: 0.45rem 0.85rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.btn-correct {
+  background: #0969da;
+  color: #fff;
+  border: none;
+  padding: 0.45rem 0.85rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.btn-reject {
+  background: #cf222e;
+  color: #fff;
+  border: none;
+  padding: 0.45rem 0.85rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.alert {
+  padding: 0.6rem 0.85rem;
+  border-radius: 6px;
+  margin-bottom: 0.75rem;
+}
+
+.alert.error {
+  background: #ffebe9;
+  color: #cf222e;
+}
+
+.alert.success {
+  background: #dafbe1;
+  color: #116329;
+}

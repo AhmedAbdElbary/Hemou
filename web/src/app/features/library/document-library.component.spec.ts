@@ -36,11 +36,19 @@ describe('DocumentLibraryComponent', () => {
     warnings: ['Minor warning'],
     parserName: 'Markdig',
     parserVersion: '1.0.0',
+    classificationConfidence: 0.95,
+    classificationMethod: 'ConfigRule',
+    classifierVersion: '1.0.0',
     extractorVersion: null,
+    revisionGroupId: null,
+    revisionLabel: null,
+    isCurrentRevision: true,
     embeddingModel: 'qwen3-embedding:0.6b',
     indexProfile: 'docs',
     errorMessage: null,
     version: 1,
+    extractedFields: [],
+    revisionHistory: [],
   };
 
   beforeEach(async () => {

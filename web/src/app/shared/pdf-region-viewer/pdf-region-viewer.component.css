@@ -1,0 +1,40 @@
+.pdf-viewer-frame {
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  padding: 0.75rem;
+  background: #f6f8fa;
+  overflow: auto;
+}
+
+.canvas-container {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+.canvas-container canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+}
+
+.bbox-overlay {
+  position: absolute;
+  border: 2px solid #d1242f;
+  background: rgba(209, 36, 47, 0.14);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.viewer-placeholder,
+.viewer-status,
+.viewer-error {
+  margin: 0.25rem 0;
+  font-size: 0.9rem;
+  color: #57606a;
+}
+
+.viewer-error {
+  color: #cf222e;
+}

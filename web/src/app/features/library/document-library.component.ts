@@ -7,10 +7,11 @@ import {
   DocumentSummary,
   mapKnowledgeHttpError,
 } from '../../core/knowledge/knowledge.models';
+import { DocumentDetailComponent } from './document-detail.component';
 
 @Component({
   selector: 'app-document-library',
-  imports: [DatePipe],
+  imports: [DatePipe, DocumentDetailComponent],
   templateUrl: './document-library.component.html',
   styleUrl: './document-library.component.css',
 })
@@ -29,6 +30,10 @@ export class DocumentLibraryComponent implements OnInit {
   protected readonly statusFilter = signal('');
   protected readonly levelFilter = signal('');
   protected readonly searchFilter = signal('');
+  protected readonly documentTypeFilter = signal('');
+  protected readonly revisionFilter = signal<'current' | 'superseded' | 'all'>('current');
+  protected readonly metadataKeyFilter = signal('');
+  protected readonly metadataValueFilter = signal('');
 
   protected readonly isLoading = signal(false);
   protected readonly errorMessage = signal<string | null>(null);
@@ -36,8 +41,9 @@ export class DocumentLibraryComponent implements OnInit {
   protected readonly detailLoading = signal(false);
   protected readonly totalPages = computed(() => Math.max(1, Math.ceil(this.totalCount() / this.pageSize())));
 
-  protected readonly statuses = ['Pending', 'Indexed', 'Unsupported', 'NeedsOcr', 'Failed'];
+  protected readonly statuses = ['Pending', 'Indexed', 'NeedsReview', 'Unsupported', 'NeedsOcr', 'Failed'];
   protected readonly levels = ['L0Stored', 'L1Parsed', 'L2Indexed'];
+  protected readonly documentTypes = ['Drawing', 'TechnicalSpecification', 'Certificate', 'Generic'];
 
   constructor() {
     this.destroyRef.onDestroy(() => {
@@ -65,6 +71,10 @@ export class DocumentLibraryComponent implements OnInit {
         status: this.statusFilter() || undefined,
         level: this.levelFilter() || undefined,
         search: this.searchFilter().trim() || undefined,
+        documentType: this.documentTypeFilter() || undefined,
+        revision: this.revisionFilter(),
+        metadataKey: this.metadataKeyFilter().trim() || undefined,
+        metadataValue: this.metadataValueFilter().trim() || undefined,
       })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
@@ -96,6 +106,47 @@ export class DocumentLibraryComponent implements OnInit {
     this.levelFilter.set((event.target as HTMLSelectElement).value);
     this.page.set(1);
     this.loadDocuments();
+  }
+
+  protected onDocumentTypeChange(event: Event): void {
+    this.documentTypeFilter.set((event.target as HTMLSelectElement).value);
+    this.page.set(1);
+    this.loadDocuments();
+  }
+
+  protected onRevisionFilterChange(event: Event): void {
+    this.revisionFilter.set((event.target as HTMLSelectElement).value as 'current' | 'superseded' | 'all');
+    this.page.set(1);
+    this.loadDocuments();
+  }
+
+  protected onMetadataKeyChange(event: Event): void {
+    this.metadataKeyFilter.set((event.target as HTMLInputElement).value);
+    this.page.set(1);
+    this.loadDocuments();
+  }
+
+  protected onMetadataValueChange(event: Event): void {
+    this.metadataValueFilter.set((event.target as HTMLInputElement).value);
+    this.page.set(1);
+    this.loadDocuments();
+  }
+
+  protected selectDocumentById(id: string): void {
+    this.detailLoading.set(true);
+    this.library
+      .getDetail(id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (detail) => {
+          this.selectedDetail.set(detail);
+          this.detailLoading.set(false);
+        },
+        error: (err) => {
+          this.errorMessage.set(mapKnowledgeHttpError(err));
+          this.detailLoading.set(false);
+        },
+      });
   }
 
   protected onSearchInput(event: Event): void {
