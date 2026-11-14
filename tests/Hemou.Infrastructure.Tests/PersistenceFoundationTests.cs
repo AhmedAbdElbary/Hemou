@@ -375,4 +375,88 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
         Assert.Equal(1, committedBlobExists);
         Assert.Equal(1, committedChunkExists);
     }
+
+    [Fact]
+    public async Task M2Migration_CreatesIntelligenceTablesColumnsConstraintsAndIndexes()
+    {
+        var connectionFactory = _provider.GetRequiredService<IDbConnectionFactory>();
+        await using var conn = await connectionFactory.OpenConnectionAsync();
+
+        var tables = (await conn.QueryAsync<string>(
+            """
+            SELECT table_name
+            FROM information_schema.tables
+            WHERE table_schema = 'knowledge'
+            """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Contains("extracted_fields", tables);
+        Assert.Contains("revision_groups", tables);
+        Assert.Contains("review_items", tables);
+
+        var docColumns = (await conn.QueryAsync<string>(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'knowledge' AND table_name = 'documents'
+            """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Contains("classification_confidence", docColumns);
+        Assert.Contains("classification_method", docColumns);
+        Assert.Contains("classifier_version", docColumns);
+        Assert.Contains("extractor_version", docColumns);
+        Assert.Contains("revision_group_id", docColumns);
+        Assert.Contains("revision_label", docColumns);
+        Assert.Contains("is_current_revision", docColumns);
+        Assert.Contains("is_outdated", docColumns);
+
+        var indexes = (await conn.QueryAsync<(string SchemaName, string TableName, string IndexName)>(
+            """
+            SELECT schemaname, tablename, indexname
+            FROM pg_indexes
+            WHERE schemaname IN ('knowledge', 'retrieval')
+            """)).ToList();
+
+        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "review_items" && i.IndexName == "ix_knowledge_review_items_status_created_at");
+        Assert.Contains(indexes, i => i.SchemaName == "retrieval" && i.TableName == "chunks" && i.IndexName == "ix_retrieval_chunks_document_type_current");
+
+        // Verify CHECK constraints on extracted_fields confidence and review_items status
+        var blobHash = new string('e', 64);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.blobs (hash, size_bytes, mime_type, reference_count)
+            VALUES (@blobHash, 10, 'application/pdf', 1)
+            ON CONFLICT (hash) DO NOTHING;
+            """,
+            new { blobHash });
+
+        var docId = Guid.NewGuid();
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.documents
+                (id, source, external_id, title, file_name, extension, declared_mime_type, detected_mime_type,
+                 size_bytes, blob_hash, content_hash, level, status, allowed_principals)
+            VALUES
+                (@docId, @source, 'ext-m2', 'M2 Doc', 'doc.pdf', '.pdf', 'application/pdf', 'application/pdf',
+                 10, @blobHash, @blobHash, 'L1Parsed', 'Pending', ARRAY['group:engineering']);
+            """,
+            new { docId, source = $"src-{Guid.NewGuid():N}", blobHash });
+
+        var badConfidenceEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.extracted_fields
+                (id, document_id, field_name, value, confidence, method, page, page_width_pdf_units, page_height_pdf_units, bbox, extractor_version)
+            VALUES
+                (@id, @docId, 'drawing_number', '1234', 1.5, 'ZoneTemplate', 1, 1190, 842, '{}'::jsonb, '1.0.0');
+            """,
+            new { id = Guid.NewGuid(), docId }));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, badConfidenceEx.SqlState);
+
+        var badStatusEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.review_items (id, document_id, reason, status)
+            VALUES (@id, @docId, 'Low confidence', 'InvalidStatus');
+            """,
+            new { id = Guid.NewGuid(), docId }));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, badStatusEx.SqlState);
+    }
 }
