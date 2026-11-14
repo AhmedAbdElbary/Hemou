@@ -1,6 +1,7 @@
 using Hemou.Domain.Knowledge.Chunking;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Hemou.Infrastructure.Knowledge.Chunking;
 
@@ -16,7 +17,7 @@ public static class KnowledgeChunkingServiceRegistration
             .ValidateOnStart();
 
         services.AddSingleton<ITokenCounter, CharsPerTokenTokenCounter>();
-        services.AddSingleton<IDocumentClassifier, GenericDocumentClassifier>();
+        services.TryAddSingleton<IDocumentClassifier, GenericDocumentClassifier>();
         services.AddSingleton<IDocumentChunker, StructureAwareChunker>();
         services.AddSingleton<IChunkerRegistry, ChunkerRegistry>();
 

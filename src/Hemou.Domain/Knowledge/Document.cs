@@ -1,3 +1,4 @@
+using Hemou.Domain.Knowledge.Classification;
 using Hemou.SharedKernel;
 
 namespace Hemou.Domain.Knowledge;
@@ -83,6 +84,9 @@ public sealed class Document : AggregateRoot<Guid>
     public AccessControlList Acl { get; private set; }
     public string? ParserName { get; private set; }
     public string? ParserVersion { get; private set; }
+    public double? ClassificationConfidence { get; private set; }
+    public ClassificationMethod? ClassificationMethod { get; private set; }
+    public string? ClassifierVersion { get; private set; }
     public string? ExtractorVersion { get; private set; }
     public string? EmbeddingModel { get; private set; }
     public string? IndexProfile { get; private set; }
@@ -204,6 +208,40 @@ public sealed class Document : AggregateRoot<Guid>
 
         Level = ProcessingLevel.L2Indexed;
         Status = DocumentStatus.Indexed;
+        EmbeddingModel = embeddingModel.Trim();
+        IndexProfile = indexProfile.Trim();
+        ErrorMessage = null;
+        IsOutdated = false;
+        Touch(nowUtc);
+    }
+
+    public void ApplyClassification(ClassificationResult classification, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentNullException.ThrowIfNull(classification);
+        ArgumentException.ThrowIfNullOrWhiteSpace(classification.DocumentType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(classification.ClassifierVersion);
+
+        DocumentType = classification.DocumentType.Trim();
+        ClassificationConfidence = Math.Clamp(classification.Confidence, 0.0, 1.0);
+        ClassificationMethod = classification.Method;
+        ClassifierVersion = classification.ClassifierVersion.Trim();
+        Touch(nowUtc);
+    }
+
+    public void MarkNeedsReview(string embeddingModel, string indexProfile, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        if (Status == DocumentStatus.Unsupported)
+            throw new InvalidOperationException("Cannot transition an Unsupported document to NeedsReview.");
+        if (Level < ProcessingLevel.L1Parsed)
+            throw new InvalidOperationException("Document must be parsed (L1Parsed) before it can be marked NeedsReview.");
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(embeddingModel);
+        ArgumentException.ThrowIfNullOrWhiteSpace(indexProfile);
+
+        Level = ProcessingLevel.L2Indexed;
+        Status = DocumentStatus.NeedsReview;
         EmbeddingModel = embeddingModel.Trim();
         IndexProfile = indexProfile.Trim();
         ErrorMessage = null;

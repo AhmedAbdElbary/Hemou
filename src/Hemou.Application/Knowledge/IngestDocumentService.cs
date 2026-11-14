@@ -229,13 +229,15 @@ public sealed class IngestDocumentService(
         }
 
         var parsedDoc = parseOutcome.Document;
-        var docType = classifier.Classify(parsedDoc, doc.FileName);
+        var classification = await classifier.ClassifyAsync(parsedDoc, doc.FileName, cancellationToken);
+        var docType = classification.DocumentType;
         var title = parsedDoc.Attributes.TryGetValue("title", out var parsedTitle) && !string.IsNullOrWhiteSpace(parsedTitle)
             ? parsedTitle
             : doc.Title;
         var combinedWarnings = initialWarnings.Concat(parsedDoc.Warnings).ToArray();
 
         doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
+        doc.ApplyClassification(classification);
 
         var chunker = chunkerRegistry.Resolve(docType);
         var budget = new ChunkingBudget(profile.TargetTokens, profile.MaxTokens, profile.OverlapTokens);
@@ -244,7 +246,10 @@ public sealed class IngestDocumentService(
         if (drafts.Count == 0)
         {
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
-            doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
+            if (classification.NeedsReview)
+                doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
+            else
+                doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
 
@@ -290,7 +295,10 @@ public sealed class IngestDocumentService(
             profile.Name,
             cancellationToken);
 
-        doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
+        if (classification.NeedsReview)
+            doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
+        else
+            doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
         return new FileIngestionResult(
             FileIngestionOutcome.Processed,
             embedResult.CallCount,

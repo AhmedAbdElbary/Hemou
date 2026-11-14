@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Classification;
 using Hemou.SharedKernel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -99,6 +100,13 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
 
         builder.Property(x => x.ParserName).HasColumnName("parser_name");
         builder.Property(x => x.ParserVersion).HasColumnName("parser_version");
+        builder.Property(x => x.ClassificationConfidence).HasColumnName("classification_confidence");
+        builder.Property(x => x.ClassificationMethod)
+            .HasColumnName("classification_method")
+            .HasConversion(
+                m => m.HasValue ? m.Value.ToString() : null,
+                v => string.IsNullOrWhiteSpace(v) ? null : Enum.Parse<ClassificationMethod>(v));
+        builder.Property(x => x.ClassifierVersion).HasColumnName("classifier_version");
         builder.Property(x => x.ExtractorVersion).HasColumnName("extractor_version");
         builder.Property(x => x.EmbeddingModel).HasColumnName("embedding_model");
         builder.Property(x => x.IndexProfile).HasColumnName("index_profile");
