@@ -43,7 +43,7 @@ public sealed class DrawingPdfGenerator
         page.DrawRectangle(new PdfPoint(20, 20), w - 40, h - 40, 1.0);
 
         page.AddText("GENERAL ARRANGEMENT & ENGINEERING DRAWING", 12, new PdfPoint(40, h - 48), boldFont);
-        page.AddText(template.SignatureText, 7, new PdfPoint(w * 0.52, 22), font);
+        page.AddText(template.SignatureText, 7, new PdfPoint(40, 26), font);
 
         if (!string.IsNullOrWhiteSpace(adversarialBanner))
             page.AddText(adversarialBanner, 8, new PdfPoint(40, h * 0.36), font);

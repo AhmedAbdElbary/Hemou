@@ -96,6 +96,27 @@ public sealed class DocumentTypeRegistryTests
         Assert.Contains(expectedMessageFragment, ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task InvalidSchema_FailsValidateOnStart()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:DocumentIntelligence:Types:0:Name"] = "Drawing",
+                ["Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:Name"] = "revision",
+                ["Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:ValidatorKey"] = "bad_validator"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddHemouKnowledgeIntelligence(config);
+        await using var provider = services.BuildServiceProvider();
+
+        var startupValidator = provider.GetRequiredService<IAsyncStartupValidator>();
+        var ex = await Assert.ThrowsAsync<OptionsValidationException>(() => startupValidator.ValidateAsync());
+        Assert.Contains("unknown ValidatorKey", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static IEnumerable<object[]> InvalidSchemaCases()
     {
         yield return

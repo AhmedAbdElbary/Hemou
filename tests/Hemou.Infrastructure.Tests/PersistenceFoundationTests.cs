@@ -417,9 +417,24 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
             """)).ToList();
 
         Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "review_items" && i.IndexName == "ix_knowledge_review_items_status_created_at");
+        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "review_items" && i.IndexName == "ix_knowledge_review_items_document_id");
+        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "documents" && i.IndexName == "ix_knowledge_documents_revision_group_id");
+        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "documents" && i.IndexName == "ix_knowledge_documents_type_current");
+        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "extracted_fields" && i.IndexName == "ix_knowledge_extracted_fields_document_id");
         Assert.Contains(indexes, i => i.SchemaName == "retrieval" && i.TableName == "chunks" && i.IndexName == "ix_retrieval_chunks_document_type_current");
+        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "documents" && i.IndexName == "ux_knowledge_documents_current_revision");
+        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "review_items" && i.IndexName == "ux_knowledge_review_items_pending_dedup");
 
-        // Verify CHECK constraints on extracted_fields confidence and review_items status
+        var chunkColumns = (await conn.QueryAsync<string>(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'retrieval' AND table_name = 'chunks'
+            """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("is_current_revision", chunkColumns);
+        Assert.Contains("document_type", chunkColumns);
+
+        // Verify CHECK, UNIQUE, FK cascade/set-null, and partial unique indexes
         var blobHash = new string('e', 64);
         await conn.ExecuteAsync(
             """
@@ -429,17 +444,60 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
             """,
             new { blobHash });
 
+        var groupId = Guid.NewGuid();
+        var identityKey = $"dwg-{Guid.NewGuid():N}";
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.revision_groups (id, identity_key, document_type)
+            VALUES (@groupId, @identityKey, 'Drawing');
+            """,
+            new { groupId, identityKey });
+
+        var dupGroupEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.revision_groups (id, identity_key, document_type)
+            VALUES (@id, @identityKey, 'Drawing');
+            """,
+            new { id = Guid.NewGuid(), identityKey }));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, dupGroupEx.SqlState);
+
         var docId = Guid.NewGuid();
+        var doc2Id = Guid.NewGuid();
+        var source = $"src-{Guid.NewGuid():N}";
         await conn.ExecuteAsync(
             """
             INSERT INTO knowledge.documents
                 (id, source, external_id, title, file_name, extension, declared_mime_type, detected_mime_type,
-                 size_bytes, blob_hash, content_hash, level, status, allowed_principals)
+                 size_bytes, blob_hash, content_hash, level, status, allowed_principals, revision_group_id, is_current_revision)
             VALUES
                 (@docId, @source, 'ext-m2', 'M2 Doc', 'doc.pdf', '.pdf', 'application/pdf', 'application/pdf',
-                 10, @blobHash, @blobHash, 'L1Parsed', 'Pending', ARRAY['group:engineering']);
+                 10, @blobHash, @blobHash, 'L1Parsed', 'Pending', ARRAY['group:engineering'], @groupId, true);
             """,
-            new { docId, source = $"src-{Guid.NewGuid():N}", blobHash });
+            new { docId, source, blobHash, groupId });
+
+        var secondCurrentEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.documents
+                (id, source, external_id, title, file_name, extension, declared_mime_type, detected_mime_type,
+                 size_bytes, blob_hash, content_hash, level, status, allowed_principals, revision_group_id, is_current_revision)
+            VALUES
+                (@doc2Id, @source, 'ext-m2-2', 'M2 Doc 2', 'doc2.pdf', '.pdf', 'application/pdf', 'application/pdf',
+                 10, @blobHash, @blobHash, 'L1Parsed', 'Pending', ARRAY['group:engineering'], @groupId, true);
+            """,
+            new { doc2Id, source, blobHash, groupId }));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, secondCurrentEx.SqlState);
+
+        var badClsConfEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.documents
+                (id, source, external_id, title, file_name, extension, declared_mime_type, detected_mime_type,
+                 size_bytes, blob_hash, content_hash, level, status, allowed_principals, classification_confidence)
+            VALUES
+                (@id, @source, 'ext-m2-badconf', 'M2 BadConf', 'doc3.pdf', '.pdf', 'application/pdf', 'application/pdf',
+                 10, @blobHash, @blobHash, 'L1Parsed', 'Pending', ARRAY['group:engineering'], 1.2);
+            """,
+            new { id = Guid.NewGuid(), source, blobHash }));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, badClsConfEx.SqlState);
 
         var badConfidenceEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
             """
@@ -451,6 +509,25 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
             new { id = Guid.NewGuid(), docId }));
         Assert.Equal(PostgresErrorCodes.CheckViolation, badConfidenceEx.SqlState);
 
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.extracted_fields
+                (id, document_id, field_name, value, confidence, method, page, page_width_pdf_units, page_height_pdf_units, bbox, extractor_version)
+            VALUES
+                (@id, @docId, 'drawing_number', '1234', 0.95, 'ZoneTemplate', 1, 1190, 842, '{}'::jsonb, '1.0.0');
+            """,
+            new { id = Guid.NewGuid(), docId });
+
+        var dupFieldEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.extracted_fields
+                (id, document_id, field_name, value, confidence, method, page, page_width_pdf_units, page_height_pdf_units, bbox, extractor_version)
+            VALUES
+                (@id, @docId, 'drawing_number', '5678', 0.95, 'ZoneTemplate', 1, 1190, 842, '{}'::jsonb, '1.0.0');
+            """,
+            new { id = Guid.NewGuid(), docId }));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, dupFieldEx.SqlState);
+
         var badStatusEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
             """
             INSERT INTO knowledge.review_items (id, document_id, reason, status)
@@ -458,5 +535,45 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
             """,
             new { id = Guid.NewGuid(), docId }));
         Assert.Equal(PostgresErrorCodes.CheckViolation, badStatusEx.SqlState);
+
+        var badDecisionEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.review_items (id, document_id, reason, status, decision)
+            VALUES (@id, @docId, 'Low confidence', 'Accepted', 'InvalidDecision');
+            """,
+            new { id = Guid.NewGuid(), docId }));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, badDecisionEx.SqlState);
+
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.review_items (id, document_id, field_name, reason, status)
+            VALUES (@id, @docId, 'revision', 'Low confidence', 'Pending');
+            """,
+            new { id = Guid.NewGuid(), docId });
+
+        var dupReviewEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.review_items (id, document_id, field_name, reason, status)
+            VALUES (@id, @docId, 'revision', 'Low confidence', 'Pending');
+            """,
+            new { id = Guid.NewGuid(), docId }));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, dupReviewEx.SqlState);
+
+        // FK delete rules: deleting revision_group sets document.revision_group_id = NULL; deleting document cascades extracted_fields & review_items
+        await conn.ExecuteAsync("DELETE FROM knowledge.revision_groups WHERE id = @groupId;", new { groupId });
+        var remainingGroupId = await conn.ExecuteScalarAsync<Guid?>(
+            "SELECT revision_group_id FROM knowledge.documents WHERE id = @docId;",
+            new { docId });
+        Assert.Null(remainingGroupId);
+
+        await conn.ExecuteAsync("DELETE FROM knowledge.documents WHERE id = @docId;", new { docId });
+        var remainingFields = await conn.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM knowledge.extracted_fields WHERE document_id = @docId;",
+            new { docId });
+        var remainingReviews = await conn.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM knowledge.review_items WHERE document_id = @docId;",
+            new { docId });
+        Assert.Equal(0, remainingFields);
+        Assert.Equal(0, remainingReviews);
     }
 }

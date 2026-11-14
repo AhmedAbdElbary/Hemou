@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -277,7 +278,7 @@ public sealed class CorpusGeneratorRunner
             []));
 
         // Material Certificates (EN 10204 3.1) - one valid, one expiring within 30 days of ReferenceDate
-        var validExpiry = refDate.AddDays(220).ToString("yyyy-MM-dd");
+        var validExpiry = refDate.AddDays(220).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         const string validCertRelPath = "certificates/cert-en10204-31-valid.pdf";
         WriteFile(
             outputRoot,
@@ -310,7 +311,7 @@ public sealed class CorpusGeneratorRunner
             },
             []));
 
-        var soonExpiry = refDate.AddDays(19).ToString("yyyy-MM-dd");
+        var soonExpiry = refDate.AddDays(19).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         const string expiringCertRelPath = "certificates/cert-en10204-31-expiring-soon.pdf";
         WriteFile(
             outputRoot,

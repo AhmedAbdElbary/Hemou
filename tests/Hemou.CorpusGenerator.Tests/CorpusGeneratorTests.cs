@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Hemou.CorpusGenerator;
@@ -113,10 +114,44 @@ public sealed class CorpusGeneratorTests : IDisposable
         var certs = manifest.Files.Where(f => f.ExpectedDocumentType == "Certificate").ToArray();
         Assert.Contains(certs, c =>
         {
-            var expiry = DateOnly.Parse(c.Metadata["expiry_date"]);
+            var expiry = DateOnly.Parse(c.Metadata["expiry_date"], CultureInfo.InvariantCulture);
             var days = expiry.DayNumber - options.ReferenceDate.DayNumber;
             return days is >= 0 and <= 30;
         });
+    }
+
+    [Fact]
+    public void DrawingPdfs_NonFieldTextDoesNotIntersectAnyTemplateZone()
+    {
+        var dir = CreateTempDir();
+        var manifest = new CorpusGeneratorRunner().Generate(new CorpusGeneratorOptions { OutputPath = dir, Seed = 42 });
+
+        foreach (var entry in manifest.Files.Where(f => f.ExpectedDocumentType == "Drawing"))
+        {
+            var fullPath = Path.Combine(dir, entry.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            using var pdf = PdfDocument.Open(fullPath);
+            var page = pdf.GetPage(1);
+            var w = page.Width;
+            var h = page.Height;
+
+            foreach (var word in page.GetWords())
+            {
+                if (!word.Text.StartsWith("TEMPLATE:", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var wl = word.BoundingBox.Left / w;
+                var wb = word.BoundingBox.Bottom / h;
+                var wr = word.BoundingBox.Right / w;
+                var wt = word.BoundingBox.Top / h;
+
+                foreach (var zone in entry.FieldZones)
+                {
+                    var intersects = wl < zone.NormalizedRight && wr > zone.NormalizedLeft &&
+                                     wb < zone.NormalizedTop && wt > zone.NormalizedBottom;
+                    Assert.False(intersects, $"Signature '{word.Text}' in '{entry.RelativePath}' intersects zone '{zone.FieldName}'.");
+                }
+            }
+        }
     }
 
     public void Dispose()
