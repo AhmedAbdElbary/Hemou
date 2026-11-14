@@ -1,7 +1,9 @@
 using Hemou.Application.Common;
+using Hemou.Application.Knowledge.Extraction;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Chunking;
 using Hemou.SharedKernel;
 using Mediator;
 
@@ -13,6 +15,8 @@ public sealed class ReprocessDocumentsHandler(
     IIngestionSourceRegistry sourceRegistry,
     IFormatRegistry formatRegistry,
     IDocumentParserResolver parserResolver,
+    IDocumentClassifier classifier,
+    IMetadataExtractor metadataExtractor,
     IUnitOfWork unitOfWork,
     IIngestionWakeupSignal wakeupSignal)
     : ICommandHandler<ReprocessDocumentsCommand, Result<IReadOnlyList<Guid>>>
@@ -45,6 +49,14 @@ public sealed class ReprocessDocumentsHandler(
             if (parser is not null &&
                 (!string.Equals(doc.ParserName, parser.Name, StringComparison.Ordinal) ||
                  !string.Equals(doc.ParserVersion, parser.Version, StringComparison.Ordinal)))
+            {
+                doc.MarkOutdated();
+                continue;
+            }
+
+            if (doc.Status is not (DocumentStatus.Unsupported or DocumentStatus.NeedsOcr) &&
+                (!string.Equals(doc.ClassifierVersion, classifier.ClassifierVersion, StringComparison.Ordinal) ||
+                 !string.Equals(doc.ExtractorVersion, metadataExtractor.ExtractorVersion, StringComparison.Ordinal)))
             {
                 doc.MarkOutdated();
             }

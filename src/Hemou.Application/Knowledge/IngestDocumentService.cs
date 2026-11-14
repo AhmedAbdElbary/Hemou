@@ -63,6 +63,9 @@ public sealed class IngestDocumentService(
         {
             if (existing.UpdateAcl(acl))
             {
+                if (existing.RevisionGroupId.HasValue)
+                    await revisionGroupingService.AcquireRevisionLocksAsync(existing, null, cancellationToken);
+
                 await projectionWriter.UpdateDocumentAclAsync(existing.Id, aclStrings, cancellationToken);
                 return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
             }
@@ -165,9 +168,16 @@ public sealed class IngestDocumentService(
         Document doc,
         CancellationToken cancellationToken = default)
     {
+        var groupId = doc.RevisionGroupId;
+        if (groupId.HasValue)
+            await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
+
         doc.MarkDeleted();
         documentRepository.Remove(doc);
         await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+
+        if (groupId.HasValue)
+            await revisionGroupingService.RecomputeGroupAfterDeletionAsync(groupId.Value, doc.Id, cancellationToken);
 
         var blob = await storedBlobRepository.GetAsync(doc.BlobHash, cancellationToken);
         blob?.RemoveReference();
@@ -197,6 +207,9 @@ public sealed class IngestDocumentService(
     {
         if (!decision.IsSupported || decision.Definition is null)
         {
+            if (doc.RevisionGroupId.HasValue)
+                await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
+
             doc.MarkUnsupported(initialWarnings.FirstOrDefault());
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
@@ -205,6 +218,9 @@ public sealed class IngestDocumentService(
         var parser = parserResolver.Resolve(decision.Definition);
         if (parser is null)
         {
+            if (doc.RevisionGroupId.HasValue)
+                await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
+
             doc.MarkUnsupported($"No parser registered for format '{decision.Definition.Name}'.");
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
@@ -221,6 +237,9 @@ public sealed class IngestDocumentService(
 
         if (parseOutcome.Status == ParseStatus.NeedsOcr)
         {
+            if (doc.RevisionGroupId.HasValue)
+                await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
+
             var ocrWarnings = initialWarnings.Concat(parseOutcome.Document?.Warnings ?? []).ToArray();
             doc.MarkNeedsOcr(ocrWarnings);
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
@@ -229,11 +248,15 @@ public sealed class IngestDocumentService(
 
         if (parseOutcome.Status == ParseStatus.Failed || parseOutcome.Document is null)
         {
+            if (doc.RevisionGroupId.HasValue)
+                await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
+
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             doc.MarkFailed(parseOutcome.ErrorMessage ?? "Document parsing failed.");
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
         }
 
+        // Parse, classify, extract, and embed IN MEMORY before acquiring advisory locks or writing DB rows (A1)
         var parsedDoc = parseOutcome.Document;
         var classification = await classifier.ClassifyAsync(parsedDoc, doc.FileName, cancellationToken);
         var docType = classification.DocumentType;
@@ -242,10 +265,26 @@ public sealed class IngestDocumentService(
             : doc.Title;
         var combinedWarnings = initialWarnings.Concat(parsedDoc.Warnings).ToArray();
 
+        var extraction = await metadataExtractor.ExtractAsync(parsedDoc, docType, doc.FileName, cancellationToken);
+        var effectiveMeta = BuildEffectiveMetadata(doc, extraction.Fields);
+        var candidateIdentityKey = revisionGroupingService.ComputeIdentityKey(docType, effectiveMeta);
+
+        var (succeeded, embeddingCallCount, projectionInputs) = await chunkIndexingService.PrepareChunkProjectionsAsync(
+            doc.Id,
+            docType,
+            doc.IsCurrentRevision,
+            title,
+            effectiveMeta,
+            parsedDoc,
+            profile,
+            cancellationToken);
+
+        // Lock hierarchy: advisory locks FIRST, reload fresh DB state, then mutate & write rows (A1)
+        await revisionGroupingService.AcquireRevisionLocksAsync(doc, candidateIdentityKey, cancellationToken);
+        await documentRepository.ReloadIfPersistedAsync(doc, cancellationToken);
+
         doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
         doc.ApplyClassification(classification);
-
-        var extraction = await metadataExtractor.ExtractAsync(parsedDoc, docType, doc.FileName, cancellationToken);
         doc.ApplyExtractedFields(extraction.Fields, extraction.ExtractorVersion);
 
         var needsReview = classification.NeedsReview || extraction.NeedsReview;
@@ -262,21 +301,16 @@ public sealed class IngestDocumentService(
                 reviewItemRepository.Add(ReviewItem.CreatePending(Guid.NewGuid(), doc.Id, null, reason));
         }
 
-        var (succeeded, embeddingCallCount, chunkCount) = await chunkIndexingService.ChunkEmbedAndProjectAsync(
-            doc,
-            parsedDoc,
-            profile,
-            aclStrings,
-            cancellationToken);
-
         if (!succeeded)
         {
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             doc.MarkFailed("Embedding generation failed.");
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
         }
 
-        if (chunkCount == 0)
+        if (projectionInputs.Count == 0)
         {
+            await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
                 needsReview = true;
 
@@ -286,6 +320,13 @@ public sealed class IngestDocumentService(
                 doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
+
+        await projectionWriter.ReplaceDocumentChunksAsync(
+            doc.Id,
+            projectionInputs,
+            aclStrings,
+            profile.Name,
+            cancellationToken);
 
         if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
             needsReview = true;
@@ -299,7 +340,7 @@ public sealed class IngestDocumentService(
             FileIngestionOutcome.Processed,
             embeddingCallCount,
             doc.Id,
-            chunkCount,
+            projectionInputs.Count,
             profile.Name);
     }
 
@@ -322,6 +363,31 @@ public sealed class IngestDocumentService(
     private bool IsClassifierCurrent(Document existing) =>
         existing.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr ||
         string.Equals(existing.ClassifierVersion, classifier.ClassifierVersion, StringComparison.Ordinal);
+
+    private static Dictionary<string, string> BuildEffectiveMetadata(
+        Document doc,
+        IReadOnlyList<Domain.Knowledge.Extraction.ExtractedFieldInput> extracted)
+    {
+        var meta = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in extracted)
+        {
+            meta[field.FieldName.Trim()] = string.IsNullOrWhiteSpace(field.NormalizedValue)
+                ? field.Value
+                : field.NormalizedValue;
+        }
+
+        foreach (var existing in doc.ExtractedFields)
+        {
+            if (!existing.IsHumanCorrected)
+                continue;
+
+            meta[existing.FieldName] = string.IsNullOrWhiteSpace(existing.NormalizedValue)
+                ? existing.Value
+                : existing.NormalizedValue;
+        }
+
+        return meta;
+    }
 
     private async Task EnsureBlobReferenceAsync(
         BlobDescriptor blobDesc,

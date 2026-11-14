@@ -6,7 +6,7 @@ namespace Hemou.Domain.Knowledge;
 
 public sealed class Document : AggregateRoot<Guid>
 {
-    private static readonly HashSet<string> ForbiddenMetadataKeys = new(StringComparer.OrdinalIgnoreCase)
+    public static readonly IReadOnlySet<string> ForbiddenMetadataKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "allowed_principals",
         "allowedprincipals",

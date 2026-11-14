@@ -8,5 +8,7 @@ public interface IRevisionGroupRepository
 
     Task<RevisionGroup?> GetAsync(Guid id, CancellationToken cancellationToken = default);
 
+    Task<string?> GetIdentityKeyByIdAsync(Guid id, CancellationToken cancellationToken = default);
+
     void Add(RevisionGroup group);
 }

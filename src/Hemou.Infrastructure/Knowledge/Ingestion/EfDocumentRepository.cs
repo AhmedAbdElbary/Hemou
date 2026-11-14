@@ -70,6 +70,16 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
         return await query.ToListAsync(cancellationToken);
     }
 
+    public async Task ReloadIfPersistedAsync(Document document, CancellationToken cancellationToken = default)
+    {
+        var entry = dbContext.Entry(document);
+        if (entry.State == EntityState.Detached || entry.State == EntityState.Added)
+            return;
+
+        await entry.ReloadAsync(cancellationToken);
+        await entry.Collection(d => d.ExtractedFields).LoadAsync(cancellationToken);
+    }
+
     public void Add(Document document) =>
         dbContext.Set<Document>().Add(document);
 

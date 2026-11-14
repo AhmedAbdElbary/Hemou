@@ -203,6 +203,8 @@ stateDiagram-v2
 | `M2-C4` | `SubmitReviewDecisionHandler` unconditionally rebuilds chunks/embeddings for `Accept`, `Correct`, and `Reject`, and throws on unsupported/unparsed documents | Keeps Knowledge metadata and Retrieval chunks strictly in sync in one UoW (Decision X1); throws roll back failed rebuilds | Zero metadata-to-chunk divergence | Lead / Hydrogen |
 | `M2-C5` | Identity-field corrections lock both old and new revision identity keys in sorted ordinal order and recompute the old group's `current_document_id` | Prevents deadlocks and ensures the old group hands current status to its best remaining sibling (or `null`) | Consistent `revision_groups`, `documents`, and `chunks` across group moves | Lead / Hydrogen |
 | `M2-C6` | `SubmitReviewDecisionHandler` keeps `Document.Status == NeedsReview` until `HasOtherPendingAsync` is false | Prevents a document with multiple pending review items from flipping to `Indexed` after resolving only one item | Accurate `NeedsReview` queue status | Lead / Hydrogen |
+| `M2-A9` | Lock hierarchy: "advisory locks first, DB row writes second" via `AcquireRevisionLocksAsync` held until UoW commit | Concurrent sibling revisions writing `retrieval.chunks`/`documents` before taking the group lock caused `40P01` deadlocks | Zero deadlocks under concurrent reprocess, ingest, or review decisions | Lead / Hydrogen |
+| `M2-A10` | `DeleteMissingDocumentAsync` acquires the group lock, deletes doc + chunks, and calls `RecomputeGroupAfterDeletionAsync` | Deleting the current revision otherwise orphaned `revision_groups.current_document_id` and left survivors non-current | Automatic promotion of highest recognized survivor (or `NULL` when last member is deleted) | Lead / Hydrogen |
 
 ### Context & Flow Diagrams
 
@@ -236,14 +238,16 @@ sequenceDiagram
     participant U as EfCoreUnitOfWork
 
     S->>U: Active Transaction
+    Note over S: Parse, Classify, Extract, Embed IN MEMORY first
+    S->>R: AcquireRevisionLocksAsync(doc, candidateKey)
+    R->>DB: SELECT pg_advisory_xact_lock(hashtextextended(key, 0)) [sorted]
     S->>P: ReplaceDocumentChunksAsync(docId, chunks, acl)
     S->>R: GroupAndSyncRevisionAsync(doc)
-    R->>DB: SELECT pg_advisory_xact_lock(hashtextextended(identityKey, 0))
     R->>DB: Load/Create RevisionGroup + Members
     R->>DB: RevisionGroup.AssignCurrent(winnerId) + SetRevisionStatus(...)
     R->>P: UpdateRevisionStatusAsync(supersededIds, false)
     R->>P: UpdateRevisionStatusAsync([winnerId], true, docType)
-    S->>U: SaveChangesAsync() + CommitAsync()
+    S->>U: SaveChangesAsync() + CommitAsync() [releases xact locks]
     Note over DB,P: Ex_documents_single_current checked at commit; rollback reverts both schemas
 ```
 
@@ -276,5 +280,5 @@ sequenceDiagram
 2. **Benchmark sample sizes:** Synthetic `MetadataAccuracyBenchmark` runs against 8 drawings across 2 templates (`100%` per-field accuracy), 1 specification (`n=1`), and 2 certificates (`n=2`); broader template variety will be added in M6 (`FR-EVAL-2`).
 3. **Pre-M4 authorization:** Review queue and admin chunk endpoints are dev-gated (`EnableAdminEndpoints`) and enforce document-level ACLs using `DevelopmentPrincipals` until Keycloak/OIDC authentication lands in M4.
 4. **Deferred M6 compliance features:** Hash-chained tamper-evident audit logging (`NFR-SEC-4`) and automated PII redaction (`NFR-PRIV-1`, using M2's `IsPersonalData` flags) are deferred to M6.
-5. **Playwright smoke test:** The US-4 Playwright smoke test (`web/e2e/us4-pump-skid.spec.ts`) executes against a mocked API (`page.route`) in headless Chromium; full-stack live-API e2e runs in Docker Compose.
+5. **Playwright smoke test:** The US-4 Playwright smoke test (`web/e2e/us4-pump-skid.spec.ts`) executes against a mocked API (`page.route`) in headless Chromium; live Compose full-stack browser e2e is unverified/deferred.
 

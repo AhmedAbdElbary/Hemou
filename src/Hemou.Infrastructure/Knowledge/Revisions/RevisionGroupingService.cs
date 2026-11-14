@@ -14,6 +14,53 @@ public sealed class RevisionGroupingService(
     IRetrievalProjectionWriter projectionWriter,
     IOptions<RevisionOptions> options) : IRevisionGroupingService
 {
+    public string? ComputeIdentityKey(string documentType, IReadOnlyDictionary<string, string> metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        if (string.IsNullOrWhiteSpace(documentType))
+            return null;
+
+        if (!options.Value.IdentityKeyRules.TryGetValue(documentType.Trim(), out var idFieldName))
+            return null;
+
+        return metadata.TryGetValue(idFieldName, out var rawIdentifier)
+            ? ComputeIdentityKey(documentType, rawIdentifier)
+            : null;
+    }
+
+    public string? ComputeIdentityKey(string documentType, string? identifier)
+    {
+        if (string.IsNullOrWhiteSpace(documentType) || string.IsNullOrWhiteSpace(identifier))
+            return null;
+
+        if (!options.Value.IdentityKeyRules.ContainsKey(documentType.Trim()))
+            return null;
+
+        return $"{documentType.Trim().ToUpperInvariant()}:{identifier.Trim().ToUpperInvariant()}";
+    }
+
+    public async Task AcquireRevisionLocksAsync(
+        Document document,
+        string? candidateIdentityKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+
+        var keys = new List<string>(2);
+        if (document.RevisionGroupId.HasValue)
+        {
+            var existingKey = await revisionGroupRepository.GetIdentityKeyByIdAsync(document.RevisionGroupId.Value, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(existingKey))
+                keys.Add(existingKey);
+        }
+
+        if (!string.IsNullOrWhiteSpace(candidateIdentityKey))
+            keys.Add(candidateIdentityKey.Trim());
+
+        foreach (var key in keys.Distinct(StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal))
+            await revisionGroupRepository.AcquireIdentityLockAsync(key, cancellationToken);
+    }
+
     public async Task<bool> GroupAndSyncRevisionAsync(
         Document document,
         CancellationToken cancellationToken = default)
@@ -21,16 +68,9 @@ public sealed class RevisionGroupingService(
         ArgumentNullException.ThrowIfNull(document);
 
         var opts = options.Value;
-        if (!opts.IdentityKeyRules.TryGetValue(document.DocumentType, out var idFieldName))
+        var identityKey = ComputeIdentityKey(document.DocumentType, document.Metadata);
+        if (identityKey is null)
             return false;
-
-        if (!document.Metadata.TryGetValue(idFieldName, out var rawDocIdentifier) ||
-            string.IsNullOrWhiteSpace(rawDocIdentifier))
-        {
-            return false;
-        }
-
-        var identityKey = $"{document.DocumentType.Trim().ToUpperInvariant()}:{rawDocIdentifier.Trim().ToUpperInvariant()}";
 
         RevisionGroup? oldGroup = null;
         if (document.RevisionGroupId.HasValue)
@@ -40,20 +80,11 @@ public sealed class RevisionGroupingService(
                 oldGroup = existingGroup;
         }
 
-        // Acquire advisory locks in deterministic sorted order to prevent deadlocks when moving between groups (H4)
+        // Acquire advisory locks in deterministic sorted order (re-entrant if already held via AcquireRevisionLocksAsync)
+        await AcquireRevisionLocksAsync(document, identityKey, cancellationToken);
+
         if (oldGroup is not null)
-        {
-            var keys = new[] { oldGroup.IdentityKey.Value, identityKey }
-                .OrderBy(k => k, StringComparer.Ordinal)
-                .ToArray();
-            await revisionGroupRepository.AcquireIdentityLockAsync(keys[0], cancellationToken);
-            await revisionGroupRepository.AcquireIdentityLockAsync(keys[1], cancellationToken);
-            await RecomputeOldGroupAsync(oldGroup, document.Id, opts.Schemes, cancellationToken);
-        }
-        else
-        {
-            await revisionGroupRepository.AcquireIdentityLockAsync(identityKey, cancellationToken);
-        }
+            await RecomputeGroupAsync(oldGroup, document.Id, opts.Schemes, cancellationToken);
 
         var group = await revisionGroupRepository.GetByIdentityKeyAsync(identityKey, cancellationToken);
         if (group is null)
@@ -134,63 +165,75 @@ public sealed class RevisionGroupingService(
         return false;
     }
 
-    private async Task RecomputeOldGroupAsync(
-        RevisionGroup oldGroup,
-        Guid movedDocumentId,
+    public async Task RecomputeGroupAfterDeletionAsync(
+        Guid revisionGroupId,
+        Guid deletedDocumentId,
+        CancellationToken cancellationToken = default)
+    {
+        var group = await revisionGroupRepository.GetAsync(revisionGroupId, cancellationToken);
+        if (group is null)
+            return;
+
+        await RecomputeGroupAsync(group, deletedDocumentId, options.Value.Schemes, cancellationToken);
+    }
+
+    private async Task RecomputeGroupAsync(
+        RevisionGroup group,
+        Guid? excludedDocumentId,
         string[][] schemes,
         CancellationToken cancellationToken)
     {
         var comparator = new RevisionComparator(schemes);
-        var remaining = (await documentRepository.ListByRevisionGroupAsync(oldGroup.Id, cancellationToken))
-            .Where(m => m.Id != movedDocumentId)
+        var remaining = (await documentRepository.ListByRevisionGroupAsync(group.Id, cancellationToken))
+            .Where(m => m.Id != excludedDocumentId)
             .ToList();
 
-        Document? oldWinner = null;
+        Document? winner = null;
         foreach (var member in remaining)
         {
             var memberRev = ResolveMemberRevisionLabel(member, Guid.Empty, null);
             if (!comparator.Parse(memberRev).IsRecognized)
                 continue;
 
-            if (oldWinner is null)
+            if (winner is null)
             {
-                oldWinner = member;
+                winner = member;
                 continue;
             }
 
-            var winnerRev = ResolveMemberRevisionLabel(oldWinner, Guid.Empty, null);
+            var winnerRev = ResolveMemberRevisionLabel(winner, Guid.Empty, null);
             var cmp = comparator.Compare(memberRev, winnerRev);
-            if (cmp > 0 || (cmp == 0 && member.CreatedAtUtc > oldWinner.CreatedAtUtc))
-                oldWinner = member;
+            if (cmp > 0 || (cmp == 0 && member.CreatedAtUtc > winner.CreatedAtUtc))
+                winner = member;
         }
 
-        oldGroup.AssignCurrent(oldWinner?.Id);
+        group.AssignCurrent(winner?.Id);
 
-        var oldSuperseded = new List<Guid>();
+        var supersededIds = new List<Guid>();
         foreach (var member in remaining)
         {
             var memberRev = ResolveMemberRevisionLabel(member, Guid.Empty, null);
-            var isCurrent = oldWinner is not null && member.Id == oldWinner.Id;
-            member.SetRevisionStatus(oldGroup.Id, memberRev, isCurrent);
+            var isCurrent = winner is not null && member.Id == winner.Id;
+            member.SetRevisionStatus(group.Id, memberRev, isCurrent);
             if (!isCurrent)
-                oldSuperseded.Add(member.Id);
+                supersededIds.Add(member.Id);
         }
 
-        if (oldSuperseded.Count > 0)
+        if (supersededIds.Count > 0)
         {
             await projectionWriter.UpdateRevisionStatusAsync(
-                oldSuperseded,
+                supersededIds,
                 isCurrentRevision: false,
                 documentType: null,
                 cancellationToken);
         }
 
-        if (oldWinner is not null)
+        if (winner is not null)
         {
             await projectionWriter.UpdateRevisionStatusAsync(
-                [oldWinner.Id],
+                [winner.Id],
                 isCurrentRevision: true,
-                oldWinner.DocumentType,
+                winner.DocumentType,
                 cancellationToken);
         }
     }

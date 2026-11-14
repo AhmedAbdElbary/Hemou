@@ -29,6 +29,13 @@ public sealed class EfRevisionGroupRepository(HemouWriteDbContext dbContext) : I
     public async Task<RevisionGroup?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
         await dbContext.Set<RevisionGroup>().FirstOrDefaultAsync(g => g.Id == id, cancellationToken);
 
+    public async Task<string?> GetIdentityKeyByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
+        await dbContext.Set<RevisionGroup>()
+            .AsNoTracking()
+            .Where(g => g.Id == id)
+            .Select(g => g.IdentityKey.Value)
+            .FirstOrDefaultAsync(cancellationToken);
+
     public void Add(RevisionGroup group) =>
         dbContext.Set<RevisionGroup>().Add(group);
 }

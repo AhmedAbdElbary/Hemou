@@ -22,14 +22,6 @@ public sealed class SubmitReviewDecisionHandler(
     DocumentChunkIndexingService chunkIndexingService)
     : ICommandHandler<SubmitReviewDecisionCommand, Result<ReviewItemDto>>
 {
-    private static readonly HashSet<string> ForbiddenMetadataKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "allowed_principals",
-        "allowedprincipals",
-        "acl",
-        "principals"
-    };
-
     public async ValueTask<Result<ReviewItemDto>> Handle(
         SubmitReviewDecisionCommand command,
         CancellationToken cancellationToken)
@@ -66,9 +58,16 @@ public sealed class SubmitReviewDecisionHandler(
             if (string.IsNullOrWhiteSpace(targetField))
                 return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.FieldRequired", "FieldName is required when applying a correction."));
 
-            if (ForbiddenMetadataKeys.Contains(targetField))
+            if (Document.ForbiddenMetadataKeys.Contains(targetField))
                 return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.ForbiddenField", $"FieldName '{targetField}' is forbidden because metadata cannot mutate ACL."));
         }
+
+        // Acquire revision advisory locks BEFORE mutating ReviewItem, Document, or chunks (A1)
+        var candidateIdentityKey = command.Decision == ReviewDecision.Correct && IsIdentityField(targetField!)
+            ? revisionGroupingService.ComputeIdentityKey(doc.DocumentType, command.CorrectedValue)
+            : revisionGroupingService.ComputeIdentityKey(doc.DocumentType, doc.Metadata);
+        await revisionGroupingService.AcquireRevisionLocksAsync(doc, candidateIdentityKey, cancellationToken);
+        await documentRepository.ReloadIfPersistedAsync(doc, cancellationToken);
 
         item.Resolve(command.Decision, command.Reviewer, command.CorrectedValue, command.DecisionNote);
 
@@ -141,9 +140,12 @@ public sealed class SubmitReviewDecisionHandler(
             item.ResolvedAtUtc));
     }
 
-    private static bool IsRevisionAffectingField(string fieldName) =>
-        string.Equals(fieldName, "revision", StringComparison.OrdinalIgnoreCase) ||
+    private static bool IsIdentityField(string fieldName) =>
         string.Equals(fieldName, "drawing_number", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(fieldName, "spec_number", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(fieldName, "certificate_number", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRevisionAffectingField(string fieldName) =>
+        string.Equals(fieldName, "revision", StringComparison.OrdinalIgnoreCase) ||
+        IsIdentityField(fieldName);
 }
