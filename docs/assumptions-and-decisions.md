@@ -1,0 +1,174 @@
+# Milestone M1: Assumptions and Decisions
+
+This document records every architectural, operational, and implementation assumption made during **Milestone M1 (Ingestion Core & Open File Model + DDD Refactor, `v0.2.0`)**.
+
+- **Authoritative spec:** [docs/milestones/M1-ingestion-core-open-file-model.md](milestones/M1-ingestion-core-open-file-model.md)
+- **How to review:** Each row captures the decision, rationale, alternatives considered, and downstream impact. Any assumption marked as a known gap or follow-up should be reviewed prior to tagging `v0.2.0` or starting M2.
+
+---
+
+## Assumptions & Decisions Register
+
+| ID | Area | Assumption | Context / Rationale | Alternatives Considered | Impact |
+| --- | --- | --- | --- | --- | --- |
+| A-01 | Process | Branch feature/m1-ingestion-core-open-file-model created locally from e60c33e; Hydrogen coder works on its own worktree branch; Opus lead reviews and fast-forwards verified commits. | Isolates reviewable work; user forbade pushes/PRs. | Single shared branch | Nothing pushed to origin; PR/tag steps of QA-5 left to user. |
+| A-02 | Architecture | Hemou.Application may reference Microsoft.Extensions.AI.Abstractions (plus Mediator.Abstractions, Logging/DI abstractions). | Provider-neutral MS abstraction; avoids re-wrapping streaming chat semantics and risking M0 regression in C0. | Own IChatModel port in Application | Domain/SharedKernel stay pure; vendor Ollama code stays in Infrastructure. |
+| A-03 | Persistence | Per-context Postgres schemas (knowledge.*, retrieval.*) implement the spec's per-context schema/table-prefix convention while keeping spec table names. | Lets architecture tests inspect SQL/EF mappings per bounded context. | Table name prefixes | Queries must be schema-qualified. |
+| A-04 | Architecture | Mediator.SourceGenerator 3.0.2 (MIT) referenced only by Hemou.Api composition root (and test hosts); Application references Mediator.Abstractions. | Source generator must run in the assembly that wires DI. | In-house mediator; MediatR v13+ (commercial, rejected) | None |
+| A-05 | Architecture | UnitOfWorkBehavior only wraps commands implementing ITransactionalCommand; IUnitOfWork resolved lazily. | No DB existed in C0; streaming chat must not open a transaction. | Wrap all commands | Non-transactional commands do not get UoW semantics. |
+| A-06 | Testing | Hemou.Api.Tests created in C0 (earlier than C1b) to hold AC-M1-14 regression tests; tests were run against original M0 code first. | Zero-behavior-change proof requires baseline tests before refactor. | Snapshot payloads only | None |
+| A-07 | Validation | Command validation uses IValidatableCommand self-validation + ValidationBehavior throwing CommandValidationException mapped to ValidationProblem. | Keeps M0 400 payload identical; no extra validation dependency. | FluentValidation (Apache-2.0) | Validation rules live on command records. |
+| A-08 | Architecture | Domain events published through a single non-generic DomainEventNotification(IDomainEvent) because Mediator.SourceGenerator 3.0.2 rejects open-generic notifications (MSG0005). | Source-generator limitation. | Generic DomainEventNotification<T> | Handlers switch on event type. |
+| A-09 | Configuration | DatabaseOptions validates ConnectionStrings:Hemou with [Required]; UserSecretsId=hemou-api-dev; connection string removed from appsettings.json. | L6 fail-fast; secrets never committed. | Custom startup check | Developers must set user-secret or ConnectionStrings__Hemou. |
+| A-10 | Ops | Ollama memory defaults in .env.example: MAX_LOADED_MODELS=2, NUM_PARALLEL=1, KEEP_ALIVE=5m, FLASH_ATTENTION=1, KV_CACHE_TYPE=q8_0; all HEMOU_*/OLLAMA_* compose vars use :? fail-fast (incl. image tag). | Fits ~4.8 GB CPU-only budget with chat + embedding model. | Keep defaults in compose | Compose refuses to start without a complete .env. |
+| A-11 | Security | L2 client error messages are generic ("AI provider is unreachable.", "AI provider returned {status}.", "AI provider failed to respond."); endpoint URL no longer logged/returned. | PRD rule 7 (no internal details to clients). | Keep host but redact path | Intentional M0 contract change limited to ProblemDetails.detail text. |
+| A-12 | Persistence | retrieval.chunks has no FK to knowledge.documents; consistency guaranteed by shared UoW transaction (Decision X1). | Cross-context FK would couple Retrieval to Knowledge tables. | Cross-schema FK with ON DELETE CASCADE | Projection writer must delete chunks explicitly. |
+| A-13 | Persistence | tsvector generated from regconfig column fts_config (default english) so the generated expression is immutable. | text->regconfig cast is not immutable in generated columns. | Trigger-maintained tsvector | Per-chunk FTS config possible. |
+| A-14 | SharedKernel | IHasDomainEvents interface implemented by AggregateRoot. | EfCoreUnitOfWork collects events from ChangeTracker without reflection. | Reflection over generic AggregateRoot<TId> | Small public SharedKernel addition. |
+| A-15 | Persistence | Packages: Npgsql EF 10.0.0, Pgvector.EFCore 0.3.0, Pgvector 0.3.2, Dapper 2.1.100, dbup-postgresql 7.0.1 (all permissive). | Match .NET 10; permissive licenses. | EF migrations (rejected: DbUp is sole migrator) | Versions pinned. |
+| A-16 | Persistence | IDbSession (public, Infrastructure) shares the EF Npgsql connection + transaction with Dapper writers. | X1 atomic Knowledge+Retrieval commit requires one transaction. | TransactionScope / separate connections | All writers in a command share one transaction. |
+| A-17 | Persistence | DbUp journal in hemou_meta.schemaversions; startup migrations only when Hemou:Persistence:RunMigrationsOnStartup=true (Dev true, default false). | Keep context schemas clean; explicit opt-in outside Dev. | public journal; separate migrator CLI | Non-dev deploys must enable flag or run migrations explicitly. |
+| A-18 | Storage | AWSSDK.S3 4.1.3 (Apache-2.0) for S3-compatible store; SeaweedFS (Apache-2.0) as reference target; unit-tested with DispatchProxy fake, no container in tests. | License policy forbids AGPL MinIO; keep test run light. | MinIO (AGPL, rejected); SeaweedFS container in tests | S3 path only unit-tested in M1. |
+| A-19 | Storage | Local blob layout {root}/{hash[0..2]}/{hash}; temp-file + atomic move; hash validated before any path use. | Content addressing + path-traversal safety. | Flat directory | Dedup by file existence. |
+| A-20 | Formats | Sniff head size Hemou:Formats:SniffHeadBytes=512; text/plain matched by declared extension (.md→Markdig, .txt→PlainText); unknown text ext (.log) → Unsupported(Unknown). | Plain text cannot be distinguished from Markdown by magic bytes. | Treat all text as plain text | Adding text formats requires config rules. |
+| A-21 | Storage | Blob GC selects reference_count=0 rows FOR UPDATE SKIP LOCKED, deletes rows, commits, then deletes bytes (post-commit). | Bytes are not transactional; prefer re-collectable orphan files over orphan rows. | Delete bytes inside transaction | Rare orphan files possible after crash. |
+| A-22 | Parsing | PdfPig 0.1.16 (Apache-2.0), Markdig 1.6.0 (BSD-2). | Permissive, pure-managed parsers. | iText (AGPL, rejected); Docnet/PDFium (native) | No OCR in M1; image PDFs → NeedsOcr. |
+| A-23 | Parsing | Header/footer detection: top/bottom band lines, digits normalized to #, repeated on >= HeaderFooterRepeatThreshold of pages, only when pageCount >= HeaderFooterMinPages (3). | Spec rule; page numbers vary per page. | ML layout analysis | Heuristic may miss varied headers. |
+| A-24 | Parsing | Parse timeout is cooperative (linked CTS checked between pages); GuardedDocumentParser buffers up to MaxBytes in memory and fails over-size input. | PdfPig is synchronous; no process isolation in M1. | Out-of-process parser sandbox (later milestone) | A pathological single page could exceed the timeout. |
+| A-25 | Parsing | Encrypted-PDF path handled (PdfDocumentEncryptedException → Failed with safe message) but not covered by an automated test: PdfPig builder cannot emit encrypted PDFs. | Avoid committing binary fixtures of unknown provenance. | Commit an encrypted fixture | Manual verification only for encrypted PDFs. |
+| A-26 | Architecture | Foreign-schema scanner in arch tests matches only SQL keyword context (FROM/JOIN/INTO/UPDATE/TABLE schema.table). | Avoid false positives on C# member access like code.Content. | Full SQL parser | Raw SQL with unusual syntax could evade the check. |
+| A-27 | Chunking | Token estimate = ceil(chars/3.5) * (1 + 0.05 margin) via Hemou:Knowledge:TokenCounter. | Spec: chars/3.5 + safety margin; no tokenizer dependency. | Real tokenizer (tiktoken/HF) | Budgets are approximate. |
+| A-28 | Chunking | GenericDocumentClassifier is pure Domain code returning "Generic"; ChunkingBudget VO duplicated in Knowledge and Retrieval Domain. | Seam for M2 classifier; avoids cross-context Domain dependency. | Shared VO in SharedKernel | Small duplication. |
+| A-29 | Retrieval | Knowledge reads index profiles via IIndexProfileProvider / IndexProfileDescriptor contract DTO; EmbeddingBatchOptions lives in Retrieval Infrastructure. | Knowledge may depend only on Retrieval.Contracts. | Knowledge reads config directly | Clean context boundary. |
+| A-30 | Retrieval | Projection replace = DELETE by document_id + INSERT all rows inside the ambient UoW transaction; all-zero or wrong-length vectors rejected. | X1 atomic swap; L1 parity. | Upsert/diff by ordinal | Simple; rewrites all chunks on change. |
+| A-31 | Ingestion/Blob | Blob bytes are written (PutAsync) before the per-document UoW; if the transaction rolls back, bytes may remain on disk without a knowledge.blobs row. | Content-addressed idempotent writes; storage I/O cannot join a DB transaction; re-ingest dedups to the same file. | Two-phase staging dir; outbox for blob writes | Possible orphan bytes on rollback; a future disk-vs-DB sweep can reclaim. Low risk in M1. |
+| A-32 | Ingestion/Worker | Each document is processed in its own UoW; job counters/heartbeat are updated in separate short transactions; MaxConcurrency=1 in M1. | Short transactions; simple crash resume and per-document failure isolation. | Single transaction per job; parallel document processing | A crashed job re-runs; unchanged docs are skipped with 0 embedding calls. |
+| A-33 | Ingestion/Jobs | Stale Running jobs (heartbeat older than StaleJobTimeoutSeconds, default 300) are requeued and reclaimed via FOR UPDATE SKIP LOCKED. | Spec requires crash recovery without a separate scheduler. | Lease table; advisory locks | Long single-document processing must heartbeat within 300 s. |
+| A-34 | SharedKernel/Principal | Principal.Parse accepts "kind:id" (user/group/role); unknown or missing kind falls back to Role with the full string as identifier. | Configured principals in appsettings are simple strings. | Throw on unknown kind | A typo like "grp:x" becomes role "grp:x" (still deny-by-default; must match exactly). |
+| A-35 | Ingestion/Samples | samples/knowledge has 3 synthetic Markdown docs, a 2-page PdfPig-generated PDF and a fake tool.exe (text starting with MZ); dev source docs-dev uses group:engineering. | License-safe deterministic fixtures for smoke tests and AC demo. | Real public documents | No real IP; PDF is small and digital-only. |
+| A-36 | Infrastructure packages | Microsoft.Extensions.Hosting.Abstractions 10.0.0 added to Infrastructure for BackgroundService; Mediator.SourceGenerator added to test projects to dispatch commands/queries in integration tests (Application.Tests references Infrastructure for that reason). | Worker hosting; tests need the generated mediator. | Host worker in Api project | None (MIT); test-only references. |
+| A-37 | Security/Gate | EnableAdminEndpoints=true outside Development fails startup (InvalidOperationException); appsettings.Development.json enables it with DevelopmentPrincipals=[group:engineering]. | Spec: Development only; fail-fast prevents accidental exposure. | Silently skip mapping with a warning | Misconfigured non-dev deploys fail loudly. |
+| A-38 | Security/ACL | Pre-M4 caller identity = configured DevelopmentPrincipals (no auth). Unauthorized/missing/deleted docs all return 404 to avoid existence leaks; empty principal list sees nothing. | Deny-by-default until real identity arrives in M4. | 403 for forbidden | Replace principal source in M4. |
+| A-39 | API/Download | Download streams bytes through the API with stored detected MIME, attachment Content-Disposition (sanitized, RFC 5987) and X-Content-Type-Options: nosniff; blob hashes/paths never exposed. | NFR-SEC-3: never expose the blob store. | Pre-signed S3 URLs | Bandwidth passes through the API; fine at M1 scale. |
+| A-40 | API/Health | GET /api/health always mapped; Healthy/Degraded → 200, Unhealthy (DB down) → 503; components DB, pgvector, AI, blob store, worker, queue depth; no exception text or secrets. | AC-M1-10 health reporting with safe output. | ASP.NET HealthChecks UI format | Orchestrators should treat only 503 as down. |
+| A-41 | Library/Query | Library list: page size bounded by LibraryQueryOptions.MaxPageSize; sort whitelist (updatedAt desc default); search is ILIKE on file name/title with escaped wildcards. | Safe dynamic sorting without SQL injection. | Full-text search on title | Sufficient for M1 browsing. |
+| A-42 | Ingestion/Reprocess | IsOutdated is the single source of truth for reprocess jobs: OnlyOutdated=false marks all source docs outdated; worker processes outdated + Unsupported/NeedsOcr/Failed docs only. Failed re-ingestion deletes stale chunks. | Prevents stale chunks and unneeded re-embedding. | Store a job-level filter | Failed docs drop out of retrieval until fixed. |
+| A-43 | Web | Library/Jobs are lazy-loaded standalone routes (/library, /jobs); jobs polling interval from environment.jobsPollIntervalMs (3000 ms), only while a job is Queued/Running; 404 from gated APIs shown as "endpoints disabled or not accessible". | No hardcoded settings; graceful UX when admin endpoints are off. | SSE job progress | Small polling load; replace with push later. |
+| A-44 | Release | v0.1.0 tag at 00c4601 created locally only (no push per instructions); publishing the remote tag + GitHub Release is a documented follow-up in CHANGELOG. | Operating constraint: never push to origin. | Push tag | User must push the tag/release manually. |
+| A-45 | CI | .github/workflows/ci.yml is reviewed and its steps run locally, but cannot be proven green on GitHub without a push. | No push allowed. | Run with act | First PR run is the real verification. |
+| A-46 | Web/CI | Added `"lint": "tsc --noEmit"` to `web/package.json` using existing TypeScript compiler instead of adding ESLint dependencies. | Keeps `web/` zero new npm deps while giving CI a real type-check lint gate. | Install `@angular-eslint/*` | Style-only lint rules deferred; strict TS compilation enforced in CI. |
+| A-47 | Ops/Docker | `web/Dockerfile` uses `nginxinc/nginx-unprivileged:1.27-alpine` on port 8080; `api` healthcheck uses `bash -c 'echo > /dev/tcp/127.0.0.1/8080'` (no `curl` in `aspnet:10.0`). | Non-root containers without installing extra packages into runtime images. | Install `curl` in `Dockerfile` | Both containers run unprivileged with working Compose healthchecks. |
+
+---
+
+## Architecture & Bounded-Context Diagrams
+
+### 1. Layered Architecture & Bounded Contexts
+
+```mermaid
+flowchart TB
+    Api[Hemou.Api<br/>Composition Root · Endpoints · Health]
+    subgraph Infra[Hemou.Infrastructure]
+        IK[Knowledge<br/>Storage · Formats · Parsing · Chunking · Ingestion · Queries]
+        IR[Retrieval<br/>BatchEmbeddingService · PostgresRetrievalProjectionWriter]
+        IP[Persistence & Health<br/>DbUp · HemouWriteDbContext · EfCoreUnitOfWork · SystemHealthService]
+    end
+    subgraph App[Hemou.Application]
+        AK[Knowledge<br/>Commands · Queries · IngestDocumentService]
+        ARC[Retrieval.Contracts<br/>IRetrievalProjectionWriter · IBatchEmbeddingService · IIndexProfileProvider]
+        AC[Conversation<br/>StreamChatReplyCommand]
+    end
+    subgraph Dom[Hemou.Domain]
+        DK[Knowledge<br/>Document · StoredBlob · IngestionJob · Parsing · Formats · Chunking]
+        DR[Retrieval<br/>IndexProfile · ChunkLocator · ChunkProjection]
+    end
+    SK[Hemou.SharedKernel<br/>Entity · AggregateRoot · Result · Principal · AccessControlList]
+
+    Api --> App
+    Api --> Infra
+    IK --> AK
+    IK --> ARC
+    IK --> DK
+    IR --> ARC
+    IR --> DR
+    AK --> ARC
+    AK --> DK
+    App --> SK
+    DK --> SK
+    DR --> SK
+```
+
+### 2. Per-Document Ingestion Sequence (Decision X1)
+
+```mermaid
+sequenceDiagram
+    participant W as IngestionWorker
+    participant U as EfCoreUnitOfWork
+    participant S as IngestDocumentService
+    participant B as IBlobStore
+    participant F as Sniffer / FormatRegistry
+    participant P as IDocumentParser
+    participant C as ChunkerRegistry
+    participant E as IBatchEmbeddingService
+    participant D as IDocumentRepository
+    participant R as IRetrievalProjectionWriter
+    participant M as IDomainEventDispatcher
+
+    W->>U: BeginAsync()
+    W->>S: IngestFileAsync(file, source)
+    S->>B: PutAsync(stream) [SHA-256]
+    S->>F: SniffAsync + Resolve(ext, mime, size)
+    alt Supported
+        S->>P: ParseAsync(stream)
+        S->>C: Chunk(parsedDoc, budget, title)
+        S->>E: EmbedAsync(texts, profile)
+        S->>D: Add/Update Document (knowledge.documents)
+        S->>R: ReplaceDocumentChunksAsync(docId, chunks, acl)
+        W->>U: SaveChangesAsync() + CommitAsync()
+        alt Commit Succeeded
+            W->>M: DispatchAsync(domainEvents)
+        else Error / Projection Failure (X1 Rollback)
+            W->>U: RollbackAsync()
+            Note over D,R: Neither knowledge.documents nor retrieval.chunks modified
+        end
+    else Unsupported / Denied
+        S->>D: StoreAtL0 + MarkUnsupported
+        S->>R: DeleteDocumentChunksAsync(docId)
+        W->>U: SaveChangesAsync() + CommitAsync()
+    end
+```
+
+### 3. State Machines (`IngestionJob` and `Document`)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Queued: IngestionJob.Create()
+    Queued --> Running: Claim(workerId)
+    Running --> Queued: Requeue() on stale heartbeat
+    Running --> Completed: Complete()
+    Running --> Failed: Fail(safeMessage)
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> L0_Pending: StoreAtL0()
+    L0_Pending --> L0_Unsupported: MarkUnsupported()
+    L0_Pending --> L0_NeedsOcr: MarkNeedsOcr()
+    L0_Pending --> L1_Parsed: MarkParsed()
+    L1_Parsed --> L2_Indexed: MarkIndexed()
+    L0_Pending --> Failed: MarkFailed()
+    L1_Parsed --> Failed: MarkFailed()
+    L0_Unsupported --> L1_Parsed: Reprocess -> MarkParsed()
+    L0_NeedsOcr --> L1_Parsed: Reprocess -> MarkParsed()
+    Failed --> L1_Parsed: Reprocess -> MarkParsed()
+    L2_Indexed --> Deleted: MarkDeleted()
+```
+
+---
+
+## Known Gaps & Follow-Ups
+
+1. **No remote push / CI execution yet (`A-01`, `A-44`, `A-45`):** Local git branches and tags (`v0.1.0` at `00c4601`) have not been pushed to `origin`, so `.github/workflows/ci.yml` has not run on GitHub Actions yet.
+2. **Encrypted PDF test coverage (`A-25`):** `PdfPigDocumentParser` handles `PdfDocumentEncryptedException` and returns a safe failure message, but `PdfPig`'s `PdfDocumentBuilder` cannot emit encrypted PDFs, so that branch is not exercised by an automated test.
+3. **S3 provider integration (`A-18`):** `S3BlobStore` is unit-tested against a `DispatchProxy` fake `IAmazonS3`; live SeaweedFS integration testing is deferred.
+4. **Orphan blob bytes on rollback (`A-21`, `A-31`):** `PutAsync` writes blob bytes before the DB transaction commits, and `BlobGarbageCollector` deletes bytes post-commit. Rare orphan files on disk can be reclaimed by a future disk-vs-DB sweep.
