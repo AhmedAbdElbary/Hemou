@@ -43,6 +43,7 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Ingestion:WorkerPollIntervalSeconds` | `IngestionOptions` | `5` | `[Range(1, 3600)]` | Worker poll interval |
 | `Hemou:Ingestion:MaxConcurrency` | `IngestionOptions` | `1` | `[Range(1, 32)]` | Worker concurrency |
 | `Hemou:Ingestion:StaleJobTimeoutSeconds` | `IngestionOptions` | `300` | `[Range(5, 86400)]` | Heartbeat age before `Running` job is reclaimed |
+| `Hemou:Ingestion:LeaseRenewalIntervalSeconds` | `IngestionOptions` | `60` | `[Range(1, 3600)]`, must be `< StaleJobTimeoutSeconds` | Background lease heartbeat renewal interval |
 | `Hemou:Ingestion:EmbeddingBatchSize` | `IngestionOptions` / `EmbeddingBatchOptions` | `16` | `[Range(1, 512)]` | Texts per embedding API call |
 | `Hemou:Ingestion:Sources` | `IngestionSourceOptions[]` | `[]` (`docs-dev` in Dev) | Unique `Name`, `RootPath`, `IndexProfile`, non-empty `AllowedPrincipals` | Configured ingestion sources |
 | `Hemou:Health:AiTimeoutSeconds` | `HealthCheckOptions` | `5` | `[Range(1, 60)]` | Timeout for AI probe in `GET /api/health` |
