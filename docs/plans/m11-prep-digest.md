@@ -1,0 +1,16 @@
+# M11 Prep Digest — Production Readiness (`v1.0.0`)
+
+**Spec:** `docs/milestones/M11-production-readiness.md` | **Domain Model:** `docs/domain-model.md`
+**Branch:** `feature/m11-production-readiness` (branched from verified M10 HEAD)
+**Primary PRD IDs (7 + final portfolio):** `PRD-OPS-1`..`3`, `NFR-AVAIL-1`, `NFR-DR-1`, `COMP-1`, `COMP-2`, final `PG-1`–`PG-8` `v1.0.0` sign-off
+**Audit Depth:** **Deep** (final production release & compliance gate)
+
+---
+
+## 1. Recommended 3-Phase Split (≤4 Opus Turns)
+
+| Phase | Spec Commits | Scope & Core Deliverables | Key Gate Checks |
+| :---: | :---: | :--- | :--- |
+| **Phase A** | **C1, C2, C3** | Production (`single-VM Compose + managed PostgreSQL HA/PITR`) & first-class Local Compose parity from **identical digest-pinned non-root read-only-FS images**; TLS reverse proxy (Caddy Apache-2.0 / Nginx BSD-2, TLS 1.2+/1.3 + HSTS); `ProductionConfigStartupValidator` (fails fast outside Dev on dev gates, weak/missing DB TLS, wildcard CORS, default secrets); `DatabasePreflightChecker` (`pgvector`, PG major version, TLS, non-superuser role) + DbUp pre-migration backup gate; permissive observability (`OTel Collector`, `Prometheus`, `Alertmanager` [Apache-2.0], `Aspire Dashboard`/`Perses` [MIT/Apache-2.0] — **zero AGPL Grafana bundled**) + alert rules (99.9% error-budget burn rate, search latency, 5xx, queue depth, ingestion failures, cert expiry, backup age) | `dotnet build -warnaserror`, `Hemou.Architecture.Tests`, startup validator + DB preflight Testcontainers tests, container non-root/read-only smoke, Prometheus/Alertmanager rule evaluation test, license check |
+| **Phase B** | **C4, C5, C6** | Backup/restore & DR scripts/runbooks (prod managed-DB PITR + off-host blob sync + VM re-provisioning ≤2 h RTO / ≤15 m RPO; local scheduled logical dumps/WAL + automated restore verification; chaos container-kill auto-restart); `COMP-1` GDPR DSR (`DataSubjectRequest` aggregate in `Identity & Access`, `ExportUserDataCommand`, `DeleteUserDataCommand` — **DELETE** user conversations/feedback/non-evidential workflows [or pseudonymize retained actors], **REDACT** M2 PII-tagged derived metadata & search projection atomically per X1, **RETAIN** original blobs per policy, **AUDIT** delete payloads + tombstone keeping M6 hash chain valid; self-only or audited-Admin auth; Angular DSR panel); `COMP-2` ISO 27001 / SOC 2 (`GenerateAccessReviewReportQuery` Admin-only & audited, retention policy, vuln cadence, change mgmt, incident runbook, evidence guide) | Full `dotnet test`, backup/restore & container-kill chaos tests, DSR export/delete + cross-user denial + metadata search redaction + `VerifyAuditChain` valid-with-tombstones tests, Admin-only 403 access-review tests |
+| **Phase C** | **C7 + final v1.0.0 sign-off** | **Apache JMeter** (Apache-2.0 — NO NBomber, k6 external-only) medium-scale load test (up to 500 users / ~500k docs capacity assumptions) verifying concrete SLOs: search p95 <500 ms (excl. LLM), CPU TTFT p95 <8 s (GPU <3 s), HTTP 5xx <0.1%, CPU ingestion ≥50 pages/min; complete `docs/runbooks/*`, `docs/capacity-and-sizing.md`, `docs/compliance/*`, final `README.md` / `PG-1`–`PG-8` / `docs/assumptions-and-decisions.md` | Full CI green, load test report, TLS/checklist audit |
