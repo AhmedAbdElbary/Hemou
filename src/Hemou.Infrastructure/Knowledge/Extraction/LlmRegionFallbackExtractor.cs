@@ -9,6 +9,7 @@ namespace Hemou.Infrastructure.Knowledge.Extraction;
 
 public sealed partial class LlmRegionFallbackExtractor(
     ExtractionOptions options,
+    FieldValidatorRegistry validatorRegistry,
     ILogger<LlmRegionFallbackExtractor> logger,
     IChatClient? chatClient = null)
 {
@@ -67,16 +68,31 @@ public sealed partial class LlmRegionFallbackExtractor(
             if (string.IsNullOrWhiteSpace(candidate))
                 return (null, false);
 
-            // Verbatim grounding check: must appear word-for-word (ordinal, whitespace-normalized) in region text
-            var normalizedRegion = NormalizeWhitespace(capped);
-            var normalizedCandidate = NormalizeWhitespace(candidate);
+            // Verbatim whole-token grounding check + field validator pass (G3)
+            var regionTokens = NormalizeWhitespace(capped).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var candidateTokens = NormalizeWhitespace(candidate).Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-            if (!normalizedRegion.Contains(normalizedCandidate, StringComparison.Ordinal))
+            if (!ContainsContiguousTokenSequence(regionTokens, candidateTokens))
             {
                 logger.LogWarning(
-                    "Rejected ungrounded LLM extraction '{Candidate}' for field '{FieldName}' because it does not appear verbatim in region text.",
+                    "Rejected ungrounded LLM extraction '{Candidate}' for field '{FieldName}' because it does not match a contiguous token sequence in region text.",
                     candidate,
                     fieldSchema.Name);
+                return (null, false);
+            }
+
+            var (isValid, _) = validatorRegistry.ValidateAndNormalize(
+                candidate,
+                fieldSchema.ValidatorKey,
+                fieldSchema.NormalizerKey);
+
+            if (!isValid)
+            {
+                logger.LogWarning(
+                    "Rejected LLM extraction '{Candidate}' for field '{FieldName}' because it failed field validator '{ValidatorKey}'.",
+                    candidate,
+                    fieldSchema.Name,
+                    fieldSchema.ValidatorKey);
                 return (null, false);
             }
 
@@ -99,6 +115,30 @@ public sealed partial class LlmRegionFallbackExtractor(
             logger.LogWarning(ex, "LLM region extraction failed for field '{FieldName}'.", fieldSchema.Name);
             return (null, true);
         }
+    }
+
+    private static bool ContainsContiguousTokenSequence(string[] regionTokens, string[] candidateTokens)
+    {
+        if (candidateTokens.Length == 0 || candidateTokens.Length > regionTokens.Length)
+            return false;
+
+        for (var i = 0; i <= regionTokens.Length - candidateTokens.Length; i++)
+        {
+            var matched = true;
+            for (var j = 0; j < candidateTokens.Length; j++)
+            {
+                if (!string.Equals(regionTokens[i + j], candidateTokens[j], StringComparison.Ordinal))
+                {
+                    matched = false;
+                    break;
+                }
+            }
+
+            if (matched)
+                return true;
+        }
+
+        return false;
     }
 
     private static string NormalizeWhitespace(string input) =>

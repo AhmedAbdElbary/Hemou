@@ -60,6 +60,7 @@ public sealed class IngestDocumentService(
             string.Equals(existing.EmbeddingModel, profile.EmbeddingModel, StringComparison.Ordinal) &&
             !existing.IsOutdated &&
             IsParserCurrent(existing) &&
+            IsClassifierCurrent(existing) &&
             IsExtractorCurrent(existing))
         {
             if (existing.UpdateAcl(acl))
@@ -357,6 +358,10 @@ public sealed class IngestDocumentService(
     private bool IsExtractorCurrent(Document existing) =>
         existing.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr ||
         string.Equals(existing.ExtractorVersion, metadataExtractor.ExtractorVersion, StringComparison.Ordinal);
+
+    private bool IsClassifierCurrent(Document existing) =>
+        existing.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr ||
+        string.Equals(existing.ClassifierVersion, classifier.ClassifierVersion, StringComparison.Ordinal);
 
     private async Task EnsureBlobReferenceAsync(
         BlobDescriptor blobDesc,

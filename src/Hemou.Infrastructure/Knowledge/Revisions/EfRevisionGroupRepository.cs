@@ -17,6 +17,11 @@ public sealed class EfRevisionGroupRepository(HemouWriteDbContext dbContext) : I
     public async Task<RevisionGroup?> GetByIdentityKeyAsync(string identityKey, CancellationToken cancellationToken = default)
     {
         var normalized = new RevisionIdentityKey(identityKey);
+        var local = dbContext.Set<RevisionGroup>().Local
+            .FirstOrDefault(g => g.IdentityKey == normalized);
+        if (local is not null)
+            return local;
+
         return await dbContext.Set<RevisionGroup>()
             .FirstOrDefaultAsync(g => g.IdentityKey == normalized, cancellationToken);
     }

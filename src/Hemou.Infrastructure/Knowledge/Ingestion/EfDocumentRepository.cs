@@ -28,10 +28,23 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
 
     public async Task<IReadOnlyList<Document>> ListByRevisionGroupAsync(
         Guid revisionGroupId,
-        CancellationToken cancellationToken = default) =>
-        await dbContext.Set<Document>()
+        CancellationToken cancellationToken = default)
+    {
+        var dbDocs = await dbContext.Set<Document>()
             .Where(d => d.RevisionGroupId == revisionGroupId && d.Status != DocumentStatus.Deleted)
             .ToListAsync(cancellationToken);
+
+        var localDocs = dbContext.Set<Document>().Local
+            .Where(d => d.RevisionGroupId == revisionGroupId && d.Status != DocumentStatus.Deleted);
+
+        foreach (var local in localDocs)
+        {
+            if (dbDocs.All(d => d.Id != local.Id))
+                dbDocs.Add(local);
+        }
+
+        return dbDocs;
+    }
 
     public async Task<IReadOnlyList<Document>> ListForReprocessAsync(
         string? source,

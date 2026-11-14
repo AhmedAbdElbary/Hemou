@@ -26,15 +26,14 @@ public sealed class ExtractedFieldEntityConfiguration : IEntityTypeConfiguration
             .HasConversion(m => m.ToString(), v => Enum.Parse<ExtractionMethod>(v))
             .IsRequired();
         builder.Property(x => x.Page).HasColumnName("page").IsRequired();
-        builder.Property(x => x.PageWidthPdfUnits).HasColumnName("page_width_pdf_units").IsRequired();
-        builder.Property(x => x.PageHeightPdfUnits).HasColumnName("page_height_pdf_units").IsRequired();
+        builder.Property(x => x.PageWidthPdfUnits).HasColumnName("page_width_pdf_units");
+        builder.Property(x => x.PageHeightPdfUnits).HasColumnName("page_height_pdf_units");
         builder.Property(x => x.Bbox)
             .HasColumnName("bbox")
             .HasColumnType("jsonb")
             .HasConversion(
-                b => JsonSerializer.Serialize(b, JsonOptions),
-                s => JsonSerializer.Deserialize<BoundingBox>(s, JsonOptions) ?? new BoundingBox(0, 0, 1, 1, 1, 1))
-            .IsRequired();
+                b => b == null ? null : JsonSerializer.Serialize(b, JsonOptions),
+                s => string.IsNullOrWhiteSpace(s) ? null : JsonSerializer.Deserialize<BoundingBox>(s, JsonOptions));
         builder.Property(x => x.IsPersonalData).HasColumnName("is_personal_data").IsRequired();
         builder.Property(x => x.IsHumanCorrected).HasColumnName("is_human_corrected").IsRequired();
         builder.Property(x => x.CorrectedBy).HasColumnName("corrected_by");

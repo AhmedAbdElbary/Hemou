@@ -422,8 +422,16 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
         Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "documents" && i.IndexName == "ix_knowledge_documents_type_current");
         Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "extracted_fields" && i.IndexName == "ix_knowledge_extracted_fields_document_id");
         Assert.Contains(indexes, i => i.SchemaName == "retrieval" && i.TableName == "chunks" && i.IndexName == "ix_retrieval_chunks_document_type_current");
-        Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "documents" && i.IndexName == "ux_knowledge_documents_current_revision");
         Assert.Contains(indexes, i => i.SchemaName == "knowledge" && i.TableName == "review_items" && i.IndexName == "ux_knowledge_review_items_pending_dedup");
+
+        var constraints = (await conn.QueryAsync<string>(
+            """
+            SELECT conname
+            FROM pg_constraint c
+            JOIN pg_namespace n ON c.connamespace = n.oid
+            WHERE n.nspname = 'knowledge';
+            """)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("ex_documents_single_current", constraints);
 
         var chunkColumns = (await conn.QueryAsync<string>(
             """
@@ -485,7 +493,7 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
                  10, @blobHash, @blobHash, 'L1Parsed', 'Pending', ARRAY['group:engineering'], @groupId, true);
             """,
             new { doc2Id, source, blobHash, groupId }));
-        Assert.Equal(PostgresErrorCodes.UniqueViolation, secondCurrentEx.SqlState);
+        Assert.Equal(PostgresErrorCodes.ExclusionViolation, secondCurrentEx.SqlState);
 
         var badClsConfEx = await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
             """
@@ -575,5 +583,60 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
             new { docId });
         Assert.Equal(0, remainingFields);
         Assert.Equal(0, remainingReviews);
+    }
+
+    [Fact]
+    public async Task DeferrableExclusionConstraint_AllowsFlippingCurrent20Times_AndRejectsTwoCurrentAtCommit()
+    {
+        var connectionFactory = _provider.GetRequiredService<IDbConnectionFactory>();
+        await using var conn = await connectionFactory.OpenConnectionAsync();
+
+        var blobHash = new string('f', 64);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.blobs (hash, size_bytes, mime_type, reference_count)
+            VALUES (@blobHash, 10, 'application/pdf', 1)
+            ON CONFLICT (hash) DO NOTHING;
+            """,
+            new { blobHash });
+
+        var groupId = Guid.NewGuid();
+        var doc1Id = Guid.NewGuid();
+        var doc2Id = Guid.NewGuid();
+        var source = $"src-flip-{Guid.NewGuid():N}";
+
+        await conn.ExecuteAsync(
+            "INSERT INTO knowledge.revision_groups (id, identity_key, document_type) VALUES (@groupId, @key, 'Drawing');",
+            new { groupId, key = $"DRAWING:FLIP-{Guid.NewGuid():N}" });
+
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.documents
+                (id, source, external_id, title, file_name, extension, declared_mime_type, detected_mime_type,
+                 size_bytes, blob_hash, content_hash, level, status, allowed_principals, revision_group_id, is_current_revision)
+            VALUES
+                (@doc1Id, @source, 'f1', 'Flip 1', 'f1.pdf', '.pdf', 'application/pdf', 'application/pdf',
+                 10, @blobHash, @blobHash, 'L2Indexed', 'Indexed', ARRAY['group:engineering'], @groupId, true),
+                (@doc2Id, @source, 'f2', 'Flip 2', 'f2.pdf', '.pdf', 'application/pdf', 'application/pdf',
+                 10, @blobHash, @blobHash, 'L2Indexed', 'Indexed', ARRAY['group:engineering'], @groupId, false);
+            """,
+            new { doc1Id, doc2Id, source, blobHash, groupId });
+
+        for (var i = 0; i < 20; i++)
+        {
+            var nextCurrent = i % 2 == 0 ? doc2Id : doc1Id;
+            var nextSuperseded = i % 2 == 0 ? doc1Id : doc2Id;
+
+            await using var tx = await ((NpgsqlConnection)conn).BeginTransactionAsync();
+            // Even if the new current is set true BEFORE the old current is set false, DEFERRABLE INITIALLY DEFERRED allows it!
+            await conn.ExecuteAsync("UPDATE knowledge.documents SET is_current_revision = true WHERE id = @id;", new { id = nextCurrent }, tx);
+            await conn.ExecuteAsync("UPDATE knowledge.documents SET is_current_revision = false WHERE id = @id;", new { id = nextSuperseded }, tx);
+            await tx.CommitAsync();
+        }
+
+        await using var badTx = await ((NpgsqlConnection)conn).BeginTransactionAsync();
+        await conn.ExecuteAsync("UPDATE knowledge.documents SET is_current_revision = true WHERE id = ANY(@ids);", new { ids = new[] { doc1Id, doc2Id } }, badTx);
+        var commitEx = await Assert.ThrowsAsync<PostgresException>(() => badTx.CommitAsync());
+        Assert.Equal(PostgresErrorCodes.ExclusionViolation, commitEx.SqlState);
     }
 }

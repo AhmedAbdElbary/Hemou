@@ -2,15 +2,19 @@ using Hemou.Application.Knowledge.Intelligence;
 using Hemou.Domain.Knowledge.Chunking;
 using Hemou.Domain.Knowledge.Classification;
 using Hemou.Domain.Knowledge.Parsing;
+using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Classification;
 
 public sealed class LayeredDocumentClassifier(
     IDocumentTypeRegistry registry,
+    IOptions<ClassificationOptions> options,
     RuleBasedClassifier ruleBased,
     FeatureScoringClassifier featureScoring,
     LlmFallbackClassifier llmFallback) : IDocumentClassifier
 {
+    public string ClassifierVersion => options.Value.ClassifierVersion;
+
     public string Classify(ParsedDocument document, string fileName) =>
         ClassifyAsync(document, fileName).GetAwaiter().GetResult().DocumentType;
 

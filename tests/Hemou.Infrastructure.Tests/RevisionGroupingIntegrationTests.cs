@@ -115,21 +115,31 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
         var revAPath = Path.Combine(corpusDir, "drawings", "1234-ME-DWG-001-rev-A.pdf");
         var sourceName = $"src-{Guid.NewGuid():N}";
 
-        await using var provider = BuildProvider(sourceName, corpusDir);
+        await using var provider = BuildProvider(sourceName, corpusDir, throwOnRevisionSync: true);
         var sourceDesc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]);
+        Guid? attemptedDocId = null;
 
-        using (var scope = provider.CreateScope())
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
+            using var scope = provider.CreateScope();
             var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
             await uow.BeginAsync();
-            await svc.IngestFileAsync(
-                new IngestFileItem("rollback-A.pdf", "1234-ME-DWG-001-rev-A.pdf", () => File.OpenRead(revAPath)),
-                sourceDesc);
-            await uow.SaveChangesAsync();
-            // Simulate crash/rollback before commit
-            await uow.RollbackAsync();
-        }
+            try
+            {
+                var res = await svc.IngestFileAsync(
+                    new IngestFileItem("rollback-A.pdf", "1234-ME-DWG-001-rev-A.pdf", () => File.OpenRead(revAPath)),
+                    sourceDesc);
+                attemptedDocId = res.DocumentId;
+                await uow.SaveChangesAsync();
+                await uow.CommitAsync();
+            }
+            catch
+            {
+                await uow.RollbackAsync();
+                throw;
+            }
+        });
 
         var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
         await using var conn = await connFactory.OpenConnectionAsync();
@@ -137,10 +147,15 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
         var docCount = await conn.ExecuteScalarAsync<int>(
             "SELECT COUNT(*) FROM knowledge.documents WHERE source = @sourceName;",
             new { sourceName });
+        var groupCount = await conn.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM knowledge.revision_groups WHERE identity_key = 'DRAWING:1234-ME-DWG-001' AND current_document_id = @docId;",
+            new { docId = attemptedDocId ?? Guid.Empty });
         var chunkCount = await conn.ExecuteScalarAsync<int>(
-            "SELECT COUNT(*) FROM retrieval.chunks c WHERE NOT EXISTS (SELECT 1 FROM knowledge.documents d WHERE d.id = c.document_id) AND c.content LIKE '%1234-ME-DWG-001%';");
+            "SELECT COUNT(*) FROM retrieval.chunks WHERE document_id = @docId;",
+            new { docId = attemptedDocId ?? Guid.Empty });
 
         Assert.Equal(0, docCount);
+        Assert.Equal(0, groupCount);
         Assert.Equal(0, chunkCount);
     }
 
@@ -241,11 +256,130 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
         }
     }
 
+    [Fact]
+    public async Task ReingestingCurrentDocWithUnrecognizedRevision_HandsOverCurrentToBestSibling()
+    {
+            var corpusDir = Path.Combine(_tempRoot, "corpus-handover");
+            Directory.CreateDirectory(corpusDir);
+
+            var dwgGen = new DrawingPdfGenerator();
+            var template = TitleBlockTemplateSpec.IsoA3Standard;
+            var dwgKey = $"7777-ME-DWG-{Random.Shared.Next(100, 999)}";
+            var revAPath = Path.Combine(corpusDir, "rev-A.pdf");
+            var revBPath = Path.Combine(corpusDir, "rev-B.pdf");
+
+            await File.WriteAllBytesAsync(revAPath, dwgGen.Generate(
+                template,
+                new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "A", ["drawing_title"] = "Handover Test" },
+                ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["A | 2026-01-01 | Init | J.S."]));
+
+            await File.WriteAllBytesAsync(revBPath, dwgGen.Generate(
+                template,
+                new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "B", ["drawing_title"] = "Handover Test" },
+                ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["B | 2026-01-02 | Rev B | J.S."]));
+
+            var sourceName = $"src-{Guid.NewGuid():N}";
+            await using var provider = BuildProvider(sourceName, corpusDir);
+            var sourceDesc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]);
+
+            Guid docAId;
+            Guid docBId;
+            using (var scope = provider.CreateScope())
+            {
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+                await uow.BeginAsync();
+                docAId = (await svc.IngestFileAsync(new IngestFileItem("rev-A.pdf", "rev-A.pdf", () => File.OpenRead(revAPath)), sourceDesc)).DocumentId!.Value;
+                docBId = (await svc.IngestFileAsync(new IngestFileItem("rev-B.pdf", "rev-B.pdf", () => File.OpenRead(revBPath)), sourceDesc)).DocumentId!.Value;
+                await uow.SaveChangesAsync();
+                await uow.CommitAsync();
+            }
+
+            // Now overwrite rev-B with an unrecognized revision label
+            await File.WriteAllBytesAsync(revBPath, dwgGen.Generate(
+                template,
+                new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "BAD-REV", ["drawing_title"] = "Handover Test" },
+                ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["BAD-REV | 2026-01-03 | Bad | J.S."]));
+
+            using (var scope = provider.CreateScope())
+            {
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+                await uow.BeginAsync();
+                await svc.IngestFileAsync(new IngestFileItem("rev-B.pdf", "rev-B.pdf", () => File.OpenRead(revBPath)), sourceDesc);
+                await uow.SaveChangesAsync();
+                await uow.CommitAsync();
+            }
+
+            var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+
+            var groupCurrent = await conn.ExecuteScalarAsync<Guid?>(
+                "SELECT current_document_id FROM knowledge.revision_groups WHERE identity_key = @key;",
+                new { key = $"DRAWING:{dwgKey}" });
+            Assert.Equal(docAId, groupCurrent);
+
+            var docACurrent = await conn.ExecuteScalarAsync<bool>("SELECT is_current_revision FROM knowledge.documents WHERE id = @id;", new { id = docAId });
+            var docBCurrent = await conn.ExecuteScalarAsync<bool>("SELECT is_current_revision FROM knowledge.documents WHERE id = @id;", new { id = docBId });
+            var docBStatus = await conn.ExecuteScalarAsync<string>("SELECT status FROM knowledge.documents WHERE id = @id;", new { id = docBId });
+            Assert.True(docACurrent);
+            Assert.False(docBCurrent);
+            Assert.Equal("NeedsReview", docBStatus);
+
+            var chunkACurrent = await conn.ExecuteScalarAsync<bool>("SELECT bool_and(is_current_revision) FROM retrieval.chunks WHERE document_id = @id;", new { id = docAId });
+            var chunkBCurrent = await conn.ExecuteScalarAsync<bool>("SELECT bool_or(is_current_revision) FROM retrieval.chunks WHERE document_id = @id;", new { id = docBId });
+            Assert.True(chunkACurrent);
+            Assert.False(chunkBCurrent);
+    }
+
+    [Fact]
+    public async Task ClassifierVersionBump_TriggersReingestionOfOlderDocuments()
+    {
+            var corpusDir = Path.Combine(_tempRoot, "corpus-cls-version");
+            new CorpusGeneratorRunner().Generate(new CorpusGeneratorOptions { OutputPath = corpusDir, Seed = 42 });
+            var revAPath = Path.Combine(corpusDir, "drawings", "1234-ME-DWG-001-rev-A.pdf");
+            var sourceName = $"src-{Guid.NewGuid():N}";
+            var sourceDesc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]);
+
+            await using (var p1 = BuildProvider(sourceName, corpusDir, classifierVersion: "1.0.0"))
+            {
+                using var scope = p1.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+                await uow.BeginAsync();
+                var r1 = await svc.IngestFileAsync(new IngestFileItem("cls-A.pdf", "1234-ME-DWG-001-rev-A.pdf", () => File.OpenRead(revAPath)), sourceDesc);
+                await uow.SaveChangesAsync();
+                await uow.CommitAsync();
+                Assert.Equal(FileIngestionOutcome.Processed, r1.Outcome);
+            }
+
+            await using (var p2 = BuildProvider(sourceName, corpusDir, classifierVersion: "2.0.0"))
+            {
+                using var scope = p2.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+                await uow.BeginAsync();
+                var r2 = await svc.IngestFileAsync(new IngestFileItem("cls-A.pdf", "1234-ME-DWG-001-rev-A.pdf", () => File.OpenRead(revAPath)), sourceDesc);
+                await uow.SaveChangesAsync();
+                await uow.CommitAsync();
+                Assert.Equal(FileIngestionOutcome.Processed, r2.Outcome);
+
+                var connFactory = p2.GetRequiredService<IDbConnectionFactory>();
+                await using var conn = await connFactory.OpenConnectionAsync();
+                var clsVer = await conn.ExecuteScalarAsync<string>(
+                    "SELECT classifier_version FROM knowledge.documents WHERE source = @sourceName AND external_id = 'cls-A.pdf';",
+                    new { sourceName });
+                Assert.Equal("2.0.0", clsVer);
+            }
+    }
+
     private ServiceProvider BuildProvider(
         string sourceName,
         string sourceDir,
         RecordingEmbeddingGenerator? recorder = null,
-        string extractorVersion = "1.0.0")
+            string extractorVersion = "1.0.0",
+            string classifierVersion = "1.0.0",
+            bool throwOnRevisionSync = false)
     {
         var apiSettingsPath = LocateApiAppSettings();
         var config = new ConfigurationBuilder()
@@ -257,6 +391,7 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
                 ["Hemou:Ai:EmbeddingDimensions"] = "4",
                 ["Hemou:BlobStore:LocalRootPath"] = Path.Combine(_tempRoot, "blobs"),
                 ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingDimensions"] = "4",
+                ["Hemou:DocumentIntelligence:Classification:ClassifierVersion"] = classifierVersion,
                 ["Hemou:DocumentIntelligence:Extraction:ExtractorVersion"] = extractorVersion,
                 ["Hemou:Ingestion:MaxConcurrency"] = "4",
                 ["Hemou:Ingestion:Sources:0:Name"] = sourceName,
@@ -287,6 +422,16 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
 
         services.RemoveAll<IEmbeddingGenerator<string, Embedding<float>>>();
         services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(recorder ?? new RecordingEmbeddingGenerator(4));
+
+        if (throwOnRevisionSync)
+        {
+            services.RemoveAll<IRetrievalProjectionWriter>();
+            services.AddScoped<IRetrievalProjectionWriter>(sp =>
+                new ThrowingOnRevisionSyncWriter(
+                    new PostgresRetrievalProjectionWriter(
+                        sp.GetRequiredService<IDbSession>(),
+                        sp.GetRequiredService<IIndexProfileProvider>())));
+        }
 
         var provider = services.BuildServiceProvider();
         provider.GetRequiredService<DbMigrationRunner>().RunMigrations();
@@ -331,5 +476,32 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
         public void Dispose()
         {
         }
+    }
+
+    private sealed class ThrowingOnRevisionSyncWriter(IRetrievalProjectionWriter inner) : IRetrievalProjectionWriter
+    {
+        public Task ReplaceDocumentChunksAsync(
+            Guid documentId,
+            IReadOnlyList<ChunkProjectionInput> chunks,
+            IReadOnlyCollection<string> allowedPrincipals,
+            string profileName,
+            CancellationToken cancellationToken = default) =>
+            inner.ReplaceDocumentChunksAsync(documentId, chunks, allowedPrincipals, profileName, cancellationToken);
+
+        public Task UpdateDocumentAclAsync(
+            Guid documentId,
+            IReadOnlyCollection<string> allowedPrincipals,
+            CancellationToken cancellationToken = default) =>
+            inner.UpdateDocumentAclAsync(documentId, allowedPrincipals, cancellationToken);
+
+        public Task UpdateRevisionStatusAsync(
+            IReadOnlyCollection<Guid> documentIds,
+            bool isCurrentRevision,
+            string? documentType = null,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Simulated failure during X1 revision sync.");
+
+        public Task DeleteDocumentChunksAsync(Guid documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteDocumentChunksAsync(documentId, cancellationToken);
     }
 }

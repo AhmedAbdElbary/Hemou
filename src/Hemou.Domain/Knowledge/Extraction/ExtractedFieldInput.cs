@@ -7,5 +7,5 @@ public sealed record ExtractedFieldInput(
     double Confidence,
     ExtractionMethod Method,
     int Page,
-    BoundingBox Bbox,
+    BoundingBox? Bbox,
     bool IsPersonalData);

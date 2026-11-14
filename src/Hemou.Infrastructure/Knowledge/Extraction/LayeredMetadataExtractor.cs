@@ -63,13 +63,16 @@ public sealed class LayeredMetadataExtractor(
         {
             if (!extractedByName.TryGetValue(schema.Name, out var candidate) && schema.Required)
             {
-                var (llmField, _) = await llmFallback.TryExtractAsync(
+                var (llmField, unavailable) = await llmFallback.TryExtractAsync(
                     firstPageText,
                     schema,
                     1,
                     pageWidth,
                     pageHeight,
                     cancellationToken);
+
+                if (unavailable)
+                    reviewReasons.Add($"LLM region fallback unavailable or timed out for required field '{schema.Name}'.");
 
                 if (llmField is not null)
                     candidate = llmField;

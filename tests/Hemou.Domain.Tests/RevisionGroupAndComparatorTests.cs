@@ -14,6 +14,7 @@ public sealed class RevisionGroupAndComparatorTests
         Assert.True(comparator.Compare("AA", "Z") > 0);
         Assert.True(comparator.Compare("B", "A") > 0);
         Assert.True(comparator.Compare("C01", "P02") > 0);
+        Assert.True(comparator.Compare("C02", "C01") > 0);
         Assert.True(comparator.Compare("P02", "P01") > 0);
 
         var bad = comparator.Parse("DRAFT-XYZ");

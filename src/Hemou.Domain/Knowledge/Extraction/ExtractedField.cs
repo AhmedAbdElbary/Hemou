@@ -8,7 +8,6 @@ public sealed class ExtractedField : Entity<Guid>
     {
         FieldName = string.Empty;
         Value = string.Empty;
-        Bbox = default!;
         ExtractorVersion = string.Empty;
     }
 
@@ -21,7 +20,7 @@ public sealed class ExtractedField : Entity<Guid>
         double confidence,
         ExtractionMethod method,
         int page,
-        BoundingBox bbox,
+        BoundingBox? bbox,
         bool isPersonalData,
         string extractorVersion,
         DateTimeOffset nowUtc) : base(id)
@@ -33,8 +32,8 @@ public sealed class ExtractedField : Entity<Guid>
         Confidence = confidence;
         Method = method;
         Page = page;
-        PageWidthPdfUnits = bbox.PageWidthPdfUnits;
-        PageHeightPdfUnits = bbox.PageHeightPdfUnits;
+        PageWidthPdfUnits = bbox?.PageWidthPdfUnits;
+        PageHeightPdfUnits = bbox?.PageHeightPdfUnits;
         Bbox = bbox;
         IsPersonalData = isPersonalData;
         IsHumanCorrected = false;
@@ -51,9 +50,9 @@ public sealed class ExtractedField : Entity<Guid>
     public double Confidence { get; private set; }
     public ExtractionMethod Method { get; private set; }
     public int Page { get; private set; }
-    public double PageWidthPdfUnits { get; private set; }
-    public double PageHeightPdfUnits { get; private set; }
-    public BoundingBox Bbox { get; private set; }
+    public double? PageWidthPdfUnits { get; private set; }
+    public double? PageHeightPdfUnits { get; private set; }
+    public BoundingBox? Bbox { get; private set; }
     public bool IsPersonalData { get; private set; }
     public bool IsHumanCorrected { get; private set; }
     public string? CorrectedBy { get; private set; }
@@ -109,8 +108,8 @@ public sealed class ExtractedField : Entity<Guid>
         Confidence = Math.Clamp(input.Confidence, 0.0, 1.0);
         Method = input.Method;
         Page = Math.Max(1, input.Page);
-        PageWidthPdfUnits = input.Bbox.PageWidthPdfUnits;
-        PageHeightPdfUnits = input.Bbox.PageHeightPdfUnits;
+        PageWidthPdfUnits = input.Bbox?.PageWidthPdfUnits;
+        PageHeightPdfUnits = input.Bbox?.PageHeightPdfUnits;
         Bbox = input.Bbox;
         IsPersonalData = input.IsPersonalData;
         ExtractorVersion = extractorVersion.Trim();

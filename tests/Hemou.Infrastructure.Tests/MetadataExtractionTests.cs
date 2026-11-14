@@ -71,6 +71,7 @@ public sealed class MetadataExtractionTests(ITestOutputHelper output) : IDisposa
         var fakeLlm = new StaticChatClient("{\"value\":\"HALLUCINATED-999\"}");
         var extractor = new LlmRegionFallbackExtractor(
             new ExtractionOptions { EnableLlmFallback = true, LlmMaxInputChars = 1500, LlmTimeoutSeconds = 5 },
+            new FieldValidatorRegistry(),
             NullLogger<LlmRegionFallbackExtractor>.Instance,
             fakeLlm);
 
@@ -87,13 +88,53 @@ public sealed class MetadataExtractionTests(ITestOutputHelper output) : IDisposa
     }
 
     [Fact]
-    public async Task LlmRegionFallback_WhenUnavailable_RoutesDocumentToNeedsReview()
+    public async Task LlmRegionFallback_EnforcesWholeTokenGrounding_AndValidatorPass()
+    {
+        var regionText = "GENERAL ARRANGEMENT 1234-ME-DWG-001 PUMP SKID";
+        var dwgSchema = new FieldSchemaDefinition("drawing_number", FieldDataType.Identifier, true, "drawing_number", "trim_upper", false);
+        var revSchema = new FieldSchemaDefinition("revision", FieldDataType.Revision, true, "revision", "trim_upper", false);
+
+        // Single-char "A" must NOT match "ARRANGEMENT"
+        var singleCharClient = new StaticChatClient("{\"value\":\"A\"}");
+        var singleCharExtractor = new LlmRegionFallbackExtractor(
+            new ExtractionOptions { EnableLlmFallback = true, LlmMaxInputChars = 1500, LlmTimeoutSeconds = 5 },
+            new FieldValidatorRegistry(),
+            NullLogger<LlmRegionFallbackExtractor>.Instance,
+            singleCharClient);
+        var (singleCharField, _) = await singleCharExtractor.TryExtractAsync(regionText, revSchema, 1, 1190, 842);
+        Assert.Null(singleCharField);
+
+        // Partial token "1234" must NOT match "1234-ME-DWG-001"
+        var fragmentClient = new StaticChatClient("{\"value\":\"1234\"}");
+        var fragmentExtractor = new LlmRegionFallbackExtractor(
+            new ExtractionOptions { EnableLlmFallback = true, LlmMaxInputChars = 1500, LlmTimeoutSeconds = 5 },
+            new FieldValidatorRegistry(),
+            NullLogger<LlmRegionFallbackExtractor>.Instance,
+            fragmentClient);
+        var (fragmentField, _) = await fragmentExtractor.TryExtractAsync(regionText, dwgSchema, 1, 1190, 842);
+        Assert.Null(fragmentField);
+
+        // Exact token "1234-ME-DWG-001" IS accepted
+        var exactClient = new StaticChatClient("{\"value\":\"1234-ME-DWG-001\"}");
+        var exactExtractor = new LlmRegionFallbackExtractor(
+            new ExtractionOptions { EnableLlmFallback = true, LlmMaxInputChars = 1500, LlmTimeoutSeconds = 5 },
+            new FieldValidatorRegistry(),
+            NullLogger<LlmRegionFallbackExtractor>.Instance,
+            exactClient);
+        var (exactField, _) = await exactExtractor.TryExtractAsync(regionText, dwgSchema, 1, 1190, 842);
+        Assert.NotNull(exactField);
+        Assert.Equal("1234-ME-DWG-001", exactField.Value);
+    }
+
+    [Fact]
+    public async Task LlmRegionFallback_WhenUnavailableOrTimedOut_InvokesLlmAndRoutesDocumentToNeedsReview()
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Hemou:DocumentIntelligence:ConfidenceThreshold"] = "0.70",
                 ["Hemou:DocumentIntelligence:Extraction:EnableLlmFallback"] = "true",
+                ["Hemou:DocumentIntelligence:Extraction:LlmTimeoutSeconds"] = "1",
                 ["Hemou:DocumentIntelligence:Types:0:Name"] = "Drawing",
                 ["Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:Name"] = "drawing_number",
                 ["Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:DataType"] = "Identifier",
@@ -102,19 +143,27 @@ public sealed class MetadataExtractionTests(ITestOutputHelper output) : IDisposa
             })
             .Build();
 
+        var failingClient = new FailingChatClient();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<IChatClient>(new FailingChatClient());
+        services.AddSingleton<IChatClient>(failingClient);
         services.AddHemouKnowledgeIntelligence(config);
         services.AddHemouKnowledgeExtraction(config);
 
         await using var provider = services.BuildServiceProvider();
         var extractor = provider.GetRequiredService<IMetadataExtractor>();
 
-        var emptyDoc = new Domain.Knowledge.Parsing.ParsedDocument([], new Dictionary<string, string>(), [], [], 1);
-        var result = await extractor.ExtractAsync(emptyDoc, "Drawing", "missing-fields.pdf");
+        var docWithRegion = new Domain.Knowledge.Parsing.ParsedDocument(
+            [new Domain.Knowledge.Parsing.ParsedBlock(Domain.Knowledge.Parsing.ParsedBlockKind.Paragraph, "Some drawing text without DWG label", new Domain.Knowledge.Parsing.BlockLocator(1))],
+            new Dictionary<string, string>(),
+            [],
+            [],
+            1);
+        var result = await extractor.ExtractAsync(docWithRegion, "Drawing", "missing-fields.pdf");
 
+        Assert.True(failingClient.CallCount > 0);
         Assert.True(result.NeedsReview);
+        Assert.Contains(result.ReviewReasons, r => r.Contains("unavailable", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(result.ReviewReasons, r => r.Contains("drawing_number", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -214,11 +263,16 @@ public sealed class MetadataExtractionTests(ITestOutputHelper output) : IDisposa
 
     private sealed class FailingChatClient : IChatClient
     {
+        public int CallCount { get; private set; }
+
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default)
+        {
+            CallCount++;
             throw new HttpRequestException("Ollama unreachable");
+        }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,

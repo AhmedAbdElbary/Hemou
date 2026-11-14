@@ -5,6 +5,8 @@ namespace Hemou.Domain.Knowledge.Chunking;
 
 public sealed class GenericDocumentClassifier : IDocumentClassifier
 {
+    public string ClassifierVersion => "1.0.0";
+
     public string Classify(ParsedDocument document, string fileName) => "Generic";
 
     public Task<ClassificationResult> ClassifyAsync(

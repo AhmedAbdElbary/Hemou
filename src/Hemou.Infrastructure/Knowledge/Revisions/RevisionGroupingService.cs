@@ -50,31 +50,11 @@ public sealed class RevisionGroupingService(
         if (members.All(m => m.Id != document.Id))
             members.Add(document);
 
-        if (!parsedRev.IsRecognized)
-        {
-            // Unrecognized revision: NEVER auto-promoted to current; route to NeedsReview
-            document.SetRevisionStatus(group.Id, rawRev, isCurrentRevision: false);
-            await projectionWriter.UpdateRevisionStatusAsync(
-                [document.Id],
-                isCurrentRevision: false,
-                document.DocumentType,
-                cancellationToken);
-
-            const string reason = "Unrecognized revision label.";
-            if (!await reviewItemRepository.ExistsPendingAsync(document.Id, "revision", reason, cancellationToken))
-                reviewItemRepository.Add(ReviewItem.CreatePending(Guid.NewGuid(), document.Id, "revision", reason));
-
-            return true;
-        }
-
-        // Determine highest-ranked recognized revision among all group members
+        // Determine highest-ranked recognized revision among all group members (unrecognized is excluded)
         Document? winner = null;
         foreach (var member in members)
         {
-            var memberRawRev = member.Id == document.Id
-                ? rawRev
-                : member.RevisionLabel ?? (member.Metadata.TryGetValue("revision", out var mRev) ? mRev : null);
-
+            var memberRawRev = ResolveMemberRevisionLabel(member, document.Id, rawRev);
             var memberParsed = comparator.Parse(memberRawRev);
             if (!memberParsed.IsRecognized)
                 continue;
@@ -85,10 +65,7 @@ public sealed class RevisionGroupingService(
                 continue;
             }
 
-            var winnerRev = winner.Id == document.Id
-                ? rawRev
-                : winner.RevisionLabel ?? (winner.Metadata.TryGetValue("revision", out var wRev) ? wRev : null);
-
+            var winnerRev = ResolveMemberRevisionLabel(winner, document.Id, rawRev);
             var cmp = comparator.Compare(memberRawRev, winnerRev);
             if (cmp > 0 || (cmp == 0 && member.CreatedAtUtc > winner.CreatedAtUtc))
                 winner = member;
@@ -99,9 +76,7 @@ public sealed class RevisionGroupingService(
         var supersededIds = new List<Guid>();
         foreach (var member in members)
         {
-            var memberRawRev = member.Id == document.Id
-                ? rawRev
-                : member.RevisionLabel ?? (member.Metadata.TryGetValue("revision", out var mRev) ? mRev : null);
+            var memberRawRev = ResolveMemberRevisionLabel(member, document.Id, rawRev);
             var isCurrent = winner is not null && member.Id == winner.Id;
 
             member.SetRevisionStatus(group.Id, memberRawRev, isCurrent);
@@ -127,6 +102,20 @@ public sealed class RevisionGroupingService(
                 cancellationToken);
         }
 
+        if (!parsedRev.IsRecognized)
+        {
+            const string reason = "Unrecognized revision label.";
+            if (!await reviewItemRepository.ExistsPendingAsync(document.Id, "revision", reason, cancellationToken))
+                reviewItemRepository.Add(ReviewItem.CreatePending(Guid.NewGuid(), document.Id, "revision", reason));
+
+            return true;
+        }
+
         return false;
     }
+
+    private static string? ResolveMemberRevisionLabel(Document member, Guid currentDocId, string? currentRawRev) =>
+        member.Id == currentDocId
+            ? currentRawRev
+            : member.RevisionLabel ?? (member.Metadata.TryGetValue("revision", out var mRev) ? mRev : null);
 }

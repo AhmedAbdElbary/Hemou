@@ -398,9 +398,9 @@ public sealed class Document : AggregateRoot<Guid>
                     correctedValue.Trim(),
                     normalizedValue?.Trim(),
                     1.0,
-                    ExtractionMethod.LabelPosition,
+                    ExtractionMethod.HumanCorrection,
                     1,
-                    BoundingBox.Create(0, 0, 1, 1, 1, 1),
+                    null,
                     false),
                 ExtractorVersion ?? "1.0.0",
                 timestamp);
