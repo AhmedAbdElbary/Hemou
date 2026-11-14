@@ -26,6 +26,13 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
             .Where(d => d.Source == source && d.Status != DocumentStatus.Deleted)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Document>> ListByRevisionGroupAsync(
+        Guid revisionGroupId,
+        CancellationToken cancellationToken = default) =>
+        await dbContext.Set<Document>()
+            .Where(d => d.RevisionGroupId == revisionGroupId && d.Status != DocumentStatus.Deleted)
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<Document>> ListForReprocessAsync(
         string? source,
         bool onlyOutdated,

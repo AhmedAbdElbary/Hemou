@@ -12,6 +12,7 @@ using Hemou.Infrastructure.Knowledge.Formats;
 using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Knowledge.Intelligence;
 using Hemou.Infrastructure.Knowledge.Parsing;
+using Hemou.Infrastructure.Knowledge.Revisions;
 using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
@@ -764,6 +765,7 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         services.AddHemouKnowledgeIntelligence(config);
         services.AddHemouKnowledgeClassification(config);
         services.AddHemouKnowledgeExtraction(config);
+        services.AddHemouKnowledgeRevisions(config);
         services.AddHemouKnowledgeChunking(config);
         services.AddHemouKnowledgeIngestion(config);
         services.AddHemouRetrieval(config);
@@ -828,6 +830,13 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         public Task UpdateDocumentAclAsync(
             Guid documentId,
             IReadOnlyCollection<string> allowedPrincipals,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task UpdateRevisionStatusAsync(
+            IReadOnlyCollection<Guid> documentIds,
+            bool isCurrentRevision,
+            string? documentType = null,
             CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 

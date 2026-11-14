@@ -48,7 +48,11 @@ public sealed class PostgresRetrievalProjectionWriter(
                 input.Locator.EndLine,
                 input.Locator.SectionPath,
                 input.Locator.CharOffset,
-                input.Locator.Length);
+                input.Locator.Length,
+                input.Locator.BboxLeft,
+                input.Locator.BboxBottom,
+                input.Locator.BboxRight,
+                input.Locator.BboxTop);
 
             var projection = ChunkProjection.Create(
                 Guid.NewGuid(),
@@ -60,7 +64,8 @@ public sealed class PostgresRetrievalProjectionWriter(
                 domainProfile,
                 principalsArray,
                 input.TokenCount,
-                input.DocumentType);
+                input.DocumentType,
+                input.IsCurrentRevision);
 
             await using var cmd = new NpgsqlCommand(
                 """
@@ -120,6 +125,41 @@ public sealed class PostgresRetrievalProjectionWriter(
         cmd.Parameters.Add(new NpgsqlParameter("allowed_principals", NpgsqlDbType.Array | NpgsqlDbType.Text)
         {
             Value = allowedPrincipals.ToArray()
+        });
+
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task UpdateRevisionStatusAsync(
+        IReadOnlyCollection<Guid> documentIds,
+        bool isCurrentRevision,
+        string? documentType = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        if (documentIds.Count == 0)
+            return;
+
+        var (connection, transaction) = RequireActiveTransaction();
+
+        await using var cmd = new NpgsqlCommand(
+            """
+            UPDATE retrieval.chunks
+            SET is_current_revision = @is_current_revision,
+                document_type = COALESCE(@document_type, document_type)
+            WHERE document_id = ANY(@document_ids);
+            """,
+            connection,
+            transaction);
+
+        cmd.Parameters.Add(new NpgsqlParameter("document_ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+        {
+            Value = documentIds.ToArray()
+        });
+        cmd.Parameters.AddWithValue("is_current_revision", isCurrentRevision);
+        cmd.Parameters.Add(new NpgsqlParameter("document_type", NpgsqlDbType.Text)
+        {
+            Value = string.IsNullOrWhiteSpace(documentType) ? DBNull.Value : documentType.Trim()
         });
 
         await cmd.ExecuteNonQueryAsync(cancellationToken);

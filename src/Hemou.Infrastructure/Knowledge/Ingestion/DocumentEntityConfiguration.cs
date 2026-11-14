@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Hemou.Domain.Knowledge;
 using Hemou.Domain.Knowledge.Classification;
+using Hemou.Domain.Knowledge.Revisions;
 using Hemou.SharedKernel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -108,6 +109,9 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
                 v => string.IsNullOrWhiteSpace(v) ? null : Enum.Parse<ClassificationMethod>(v));
         builder.Property(x => x.ClassifierVersion).HasColumnName("classifier_version");
         builder.Property(x => x.ExtractorVersion).HasColumnName("extractor_version");
+        builder.Property(x => x.RevisionGroupId).HasColumnName("revision_group_id");
+        builder.Property(x => x.RevisionLabel).HasColumnName("revision_label");
+        builder.Property(x => x.IsCurrentRevision).HasColumnName("is_current_revision").IsRequired();
         builder.Property(x => x.EmbeddingModel).HasColumnName("embedding_model");
         builder.Property(x => x.IndexProfile).HasColumnName("index_profile");
         builder.Property(x => x.IsOutdated).HasColumnName("is_outdated").IsRequired();
@@ -121,6 +125,11 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
             .HasForeignKey(x => x.DocumentId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(x => x.ExtractedFields).UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        builder.HasOne<RevisionGroup>()
+            .WithMany()
+            .HasForeignKey(x => x.RevisionGroupId)
+            .OnDelete(DeleteBehavior.SetNull);
 
         builder.Ignore(x => x.DomainEvents);
     }

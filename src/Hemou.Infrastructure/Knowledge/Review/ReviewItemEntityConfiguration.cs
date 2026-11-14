@@ -1,3 +1,4 @@
+using Hemou.Domain.Knowledge;
 using Hemou.Domain.Knowledge.Review;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -31,6 +32,11 @@ public sealed class ReviewItemEntityConfiguration : IEntityTypeConfiguration<Rev
         builder.Property(x => x.CreatedAtUtc).HasColumnName("created_at").IsRequired();
         builder.Property(x => x.ResolvedAtUtc).HasColumnName("resolved_at");
         builder.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
+
+        builder.HasOne<Document>()
+            .WithMany()
+            .HasForeignKey(x => x.DocumentId)
+            .OnDelete(DeleteBehavior.Cascade);
 
         builder.Ignore(x => x.DomainEvents);
     }

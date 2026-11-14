@@ -1,6 +1,7 @@
 using Hemou.Application.Knowledge.Extraction;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
+using Hemou.Application.Knowledge.Revisions;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
 using Hemou.Domain.Knowledge.Chunking;
@@ -22,6 +23,7 @@ public sealed class IngestDocumentService(
     IDocumentClassifier classifier,
     IMetadataExtractor metadataExtractor,
     IReviewItemRepository reviewItemRepository,
+    IRevisionGroupingService revisionGroupingService,
     IChunkerRegistry chunkerRegistry,
     IIndexProfileProvider indexProfileProvider,
     IBatchEmbeddingService batchEmbeddingService,
@@ -57,7 +59,8 @@ public sealed class IngestDocumentService(
             string.Equals(existing.IndexProfile, profile.Name, StringComparison.Ordinal) &&
             string.Equals(existing.EmbeddingModel, profile.EmbeddingModel, StringComparison.Ordinal) &&
             !existing.IsOutdated &&
-            IsParserCurrent(existing))
+            IsParserCurrent(existing) &&
+            IsExtractorCurrent(existing))
         {
             if (existing.UpdateAcl(acl))
             {
@@ -262,11 +265,14 @@ public sealed class IngestDocumentService(
 
         var chunker = chunkerRegistry.Resolve(docType);
         var budget = new ChunkingBudget(profile.TargetTokens, profile.MaxTokens, profile.OverlapTokens);
-        var drafts = chunker.Chunk(parsedDoc, budget, doc.Title);
+        var drafts = chunker.Chunk(parsedDoc, budget, doc.Title, doc.Metadata);
 
         if (drafts.Count == 0)
         {
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
+                needsReview = true;
+
             if (needsReview)
                 doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
             else
@@ -305,8 +311,13 @@ public sealed class IngestDocumentService(
                     draft.EndLine,
                     draft.SectionPath,
                     draft.CharOffset,
-                    draft.Length),
-                docType));
+                    draft.Length,
+                    draft.BboxLeft,
+                    draft.BboxBottom,
+                    draft.BboxRight,
+                    draft.BboxTop),
+                docType,
+                doc.IsCurrentRevision));
         }
 
         await projectionWriter.ReplaceDocumentChunksAsync(
@@ -315,6 +326,9 @@ public sealed class IngestDocumentService(
             aclStrings,
             profile.Name,
             cancellationToken);
+
+        if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
+            needsReview = true;
 
         if (needsReview)
             doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
@@ -339,6 +353,10 @@ public sealed class IngestDocumentService(
                string.Equals(existing.ParserName, parser.Name, StringComparison.Ordinal) &&
                string.Equals(existing.ParserVersion, parser.Version, StringComparison.Ordinal);
     }
+
+    private bool IsExtractorCurrent(Document existing) =>
+        existing.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr ||
+        string.Equals(existing.ExtractorVersion, metadataExtractor.ExtractorVersion, StringComparison.Ordinal);
 
     private async Task EnsureBlobReferenceAsync(
         BlobDescriptor blobDesc,

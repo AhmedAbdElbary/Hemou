@@ -91,6 +91,9 @@ public sealed class Document : AggregateRoot<Guid>
     public ClassificationMethod? ClassificationMethod { get; private set; }
     public string? ClassifierVersion { get; private set; }
     public string? ExtractorVersion { get; private set; }
+    public Guid? RevisionGroupId { get; private set; }
+    public string? RevisionLabel { get; private set; }
+    public bool IsCurrentRevision { get; private set; } = true;
     public string? EmbeddingModel { get; private set; }
     public string? IndexProfile { get; private set; }
     public bool IsOutdated { get; private set; }
@@ -451,6 +454,19 @@ public sealed class Document : AggregateRoot<Guid>
     {
         EnsureNotDeleted();
         IsOutdated = true;
+        Touch(nowUtc);
+    }
+
+    public void SetRevisionStatus(
+        Guid? revisionGroupId,
+        string? revisionLabel,
+        bool isCurrentRevision,
+        DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        RevisionGroupId = revisionGroupId;
+        RevisionLabel = string.IsNullOrWhiteSpace(revisionLabel) ? null : revisionLabel.Trim();
+        IsCurrentRevision = isCurrentRevision;
         Touch(nowUtc);
     }
 

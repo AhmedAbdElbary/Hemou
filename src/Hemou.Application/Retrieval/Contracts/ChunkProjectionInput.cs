@@ -6,4 +6,5 @@ public sealed record ChunkProjectionInput(
     float[] Embedding,
     int TokenCount,
     ChunkLocatorDto Locator,
-    string DocumentType = "Generic");
+    string DocumentType = "Generic",
+    bool IsCurrentRevision = true);

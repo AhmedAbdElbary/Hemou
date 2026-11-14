@@ -14,6 +14,12 @@ public interface IRetrievalProjectionWriter
         IReadOnlyCollection<string> allowedPrincipals,
         CancellationToken cancellationToken = default);
 
+    Task UpdateRevisionStatusAsync(
+        IReadOnlyCollection<Guid> documentIds,
+        bool isCurrentRevision,
+        string? documentType = null,
+        CancellationToken cancellationToken = default);
+
     Task DeleteDocumentChunksAsync(
         Guid documentId,
         CancellationToken cancellationToken = default);

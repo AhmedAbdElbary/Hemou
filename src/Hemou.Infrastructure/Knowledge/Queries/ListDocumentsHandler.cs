@@ -60,6 +60,7 @@ public sealed class ListDocumentsHandler(
 
         const string whereClause = """
             WHERE status <> 'Deleted'
+              AND is_current_revision = true
               AND allowed_principals && @principals
               AND (@source IS NULL OR source = @source)
               AND (@status IS NULL OR status = @status)
