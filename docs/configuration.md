@@ -48,6 +48,22 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Ingestion:Sources` | `IngestionSourceOptions[]` | `[]` (`docs-dev` in Dev) | Unique `Name`, `RootPath`, `IndexProfile`, non-empty `AllowedPrincipals` | Configured ingestion sources |
 | `Hemou:Health:AiTimeoutSeconds` | `HealthCheckOptions` | `5` | `[Range(1, 60)]` | Timeout for AI probe in `GET /api/health` |
 | `Hemou:Health:DatabaseTimeoutSeconds` | `HealthCheckOptions` | `5` | `[Range(1, 60)]` | Timeout for DB probe in `GET /api/health` |
+| `Hemou:DocumentIntelligence:ConfidenceThreshold` | `DocumentTypeRegistryOptions` | `0.70` | `(0.0, 1.0]` | Default minimum confidence before routing to `NeedsReview` |
+| `Hemou:DocumentIntelligence:TitleBlockTemplates` | `TitleBlockTemplateOptions[]` | `iso-a3-standard`, `ansi-b-compact` | Unique `Id`, normalized `[0,1]` zones (`Left < Right`, `Bottom < Top`) | Title-block signature rules and normalized field zones |
+| `Hemou:DocumentIntelligence:Types` | `DocumentTypeOptions[]` | `Drawing`, `TechnicalSpecification`, `Certificate`, `Generic` | Unique `Name`, unique field names, known validator/normalizer keys, valid template refs | Data-driven document types, classifier rules, and field schemas (with `IsPersonalData`) |
+| `Hemou:DocumentIntelligence:Classification:ClassifierVersion` | `ClassificationOptions` | `"1.0.0"` | `string` | Version stamped onto `documents.classifier_version` |
+| `Hemou:DocumentIntelligence:Classification:RuleConfidence` | `ClassificationOptions` | `0.95` | `[Range(0.01, 1.0)]` | Max confidence assigned by `RuleBasedClassifier` |
+| `Hemou:DocumentIntelligence:Classification:FeatureThreshold` | `ClassificationOptions` | `0.65` | `[Range(0.01, 1.0)]` | Minimum score for `FeatureScoringClassifier` to short-circuit LLM |
+| `Hemou:DocumentIntelligence:Classification:EnableLlmFallback` | `ClassificationOptions` | `true` | `bool` | Enables strict-JSON LLM classification fallback |
+| `Hemou:DocumentIntelligence:Classification:LlmMaxInputChars` | `ClassificationOptions` | `1500` | `[Range(100, 20000)]` | Max first-page characters sent to LLM classifier |
+| `Hemou:DocumentIntelligence:Classification:LlmTimeoutSeconds` | `ClassificationOptions` | `10` | `[Range(1, 120)]` | Per-call timeout for LLM classification |
+| `Hemou:DocumentIntelligence:Extraction:ExtractorVersion` | `ExtractionOptions` | `"1.0.0"` | `string` | Version stamped onto `documents.extractor_version` and `extracted_fields` |
+| `Hemou:DocumentIntelligence:Extraction:EnableLlmFallback` | `ExtractionOptions` | `true` | `bool` | Enables verbatim-grounded LLM region fallback for missing required fields |
+| `Hemou:DocumentIntelligence:Extraction:LlmMaxInputChars` | `ExtractionOptions` | `1500` | `[Range(100, 20000)]` | Max region characters sent to LLM extractor |
+| `Hemou:DocumentIntelligence:Extraction:LlmTimeoutSeconds` | `ExtractionOptions` | `10` | `[Range(1, 120)]` | Per-call timeout for LLM extraction |
+| `Hemou:DocumentIntelligence:Extraction:LabelSynonyms` | `ExtractionOptions` | Built-in drawing/spec/cert synonyms | `Dictionary<string, string[]>` | Label synonyms used by `LabelPositionExtractor` |
+| `Hemou:DocumentIntelligence:Revisions:IdentityKeyRules` | `RevisionOptions` | `Drawing->drawing_number`, `TechnicalSpecification->spec_number`, `Certificate->certificate_number` | `Dictionary<string, string>` | Maps document type to the metadata field forming its revision identity key |
+| `Hemou:DocumentIntelligence:Revisions:Schemes` | `RevisionOptions` | `[["P01","P02","C01","C02"]]` | `string[][]` | Ordered prefix lifecycle revision schemes |
 
 ## Docker Compose Environment Variables (`.env`)
 

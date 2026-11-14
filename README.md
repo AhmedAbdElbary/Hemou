@@ -40,14 +40,25 @@ Open `http://localhost:4200` in your browser.
 
 ---
 
-## Features (M0–M1)
+## Features (M0–M2)
 
 - **Open File-Type Model:** Content-addressed SHA-256 blob store (local filesystem or S3-compatible SeaweedFS) with magic-byte sniffing, configurable denylists, and L0 storage for unsupported formats.
 - **Pure Parsers & Guards:** PDF (`PdfPig` with header/footer band detection and `NeedsOcr` detection), Markdown (`Markdig` with hierarchical section paths), and plain text with Unicode/control-char sanitization, timeout, byte, and page limits.
-- **Structure-Aware Chunking & Embeddings:** Profile-driven token budgets (`400` target / `512` max / `50` intra-section overlap), batched embeddings (`qwen3-embedding:0.6b`, `1024` dims), and atomic Knowledge + Retrieval projection updates (Decision X1).
-- **Durable Ingestion Queue:** PostgreSQL `FOR UPDATE SKIP LOCKED` job queue with crash recovery, incremental skip (`0` embedding calls on unchanged files or ACL-only updates), deletion reconciliation, and blob-store re-processing.
-- **Read-Only Document Library & Jobs UI:** Angular standalone views for browsing, filtering, sorting, searching, downloading permitted documents, and monitoring/triggering ingestion jobs.
-- **Streaming Chat & System Health:** SSE streaming chat (`POST /api/chat/stream`) and aggregated health (`GET /api/health`, `GET /api/health/ai`).
+- **Data-Driven Document Intelligence (M2):** Config-driven document types (`Drawing`, `TechnicalSpecification`, `Certificate`, `Generic`), cheapest-first classification (`ConfigRule` → `FeatureScore` → strict-JSON `LlmFallback`), and layered metadata extraction (`ZoneTemplate`, `SpecHeaderFooter`, `CertificateField`, `LabelPosition`, verbatim-grounded `LlmRegionFallback`) with normalized bounding boxes and PII tagging.
+- **Type-Specific Chunking & Atomic Revision Grouping (M2):** `DrawingChunker` (drawing card + notes + BOM + revision table with exact locators), `SpecificationClauseChunker`, and `CertificateChunker`; PostgreSQL advisory-lock serialized `RevisionGroup` updates synced atomically with `retrieval.chunks` in one UoW (Decision X1).
+- **Document Library, Detail & PDF.js Review Queue (M2):** Angular views for filtering by type, revision status, and metadata (US-4: `"Show all drawings for pump skid P-101"`), inspecting confidence badges, PII tags, revision history, and admin chunks, and resolving `NeedsReview` items with local `pdfjs-dist` bounding-box region highlighting.
+- **Durable Ingestion Queue & Streaming Chat:** PostgreSQL `FOR UPDATE SKIP LOCKED` job queue, SSE streaming chat (`POST /api/chat/stream`), and aggregated health (`GET /api/health`, `GET /api/health/ai`).
+
+### Synthetic Corpus & M2 Demo
+
+```bash
+dotnet run --project tools/Hemou.CorpusGenerator -- --CorpusGenerator:OutputPath samples/synthetic-corpus --CorpusGenerator:Seed 42
+```
+
+1. Ingest `samples/synthetic-corpus` via `POST /api/ingestion/jobs`.
+2. Open `/library`, filter `Type = Drawing`, `Metadata Key = equipment_tag`, `Metadata Value = P-101` (US-4).
+3. Open `1234-ME-DWG-001` detail to inspect confidence badges, PII tags, revision history (`Rev C` current), and admin chunks.
+4. Open `/review` to inspect `NeedsReview` items with highlighted PDF regions and submit a versioned correction.
 
 ---
 
@@ -69,7 +80,7 @@ Open `http://localhost:4200` in your browser.
 | :--- | :--- | :---: |
 | M0 | Foundation (API, SSE chat, config, Docker, Angular shell) | `v0.1.0` |
 | **M1** | **Ingestion core & open file model + DDD clean-architecture split** | **`v0.2.0`** |
-| M2 | Document intelligence (classification, title block/certificate extraction, revisions, review queue) | `v0.3.0` |
+| **M2** | **Document intelligence (classification, title block/certificate extraction, revisions, review queue)** | **`v0.3.0`** |
 | M3 | Hybrid search (HNSW + FTS + RRF + reranker) and cited answers | `v0.4.0` |
 | M4–M11 | Identity/Keycloak, workflows & approvals, audit/OTel/eval, more formats, Track B code/GraphRAG, production readiness | `v0.5.0`–`v1.0.0` |
 

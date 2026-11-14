@@ -176,3 +176,101 @@ stateDiagram-v2
 2. **Encrypted PDF test coverage (`A-25`):** `PdfPigDocumentParser` handles `PdfDocumentEncryptedException` and returns a safe failure message, but `PdfPig`'s `PdfDocumentBuilder` cannot emit encrypted PDFs, so that branch is not exercised by an automated test.
 3. **S3 provider integration (`A-18`):** `S3BlobStore` is unit-tested against a `DispatchProxy` fake `IAmazonS3`; live SeaweedFS integration testing is deferred.
 4. **Orphan blob bytes on rollback (`A-21`, `A-31`):** `PutAsync` writes blob bytes before the DB transaction commits, and `BlobGarbageCollector` deletes bytes post-commit. Rare orphan files on disk can be reclaimed by a future disk-vs-DB sweep.
+
+---
+
+## Milestone M2: Assumptions and Decisions
+
+### Assumptions & Decisions Register
+
+| ID | Assumption / Decision | Rationale | Impact | Source |
+| :--- | :--- | :--- | :--- | :--- |
+| `M2-A1` | PdfPig embeds non-deterministic `/ID` and date metadata in PDF trailers even with `IncludeDocumentInformation = false` | Determinism tests normalize `/ID`, `/CreationDate`, and `/ModDate` while comparing all content and non-PDF files byte-for-byte | Deterministic corpus verification in CI without flaky trailer diffs | Hydrogen |
+| `M2-A2` | Migration `0003` uses `ADD COLUMN IF NOT EXISTS` for `documents.extractor_version`, `documents.is_outdated`, `chunks.document_type`, `chunks.is_current_revision` | M1 `0001` pre-created those columns as M2 hooks | Idempotent migration across clean and M1-upgraded DBs | Hydrogen |
+| `M2-A3` | `CorpusGeneratorOptions.ReferenceDate` defaults to fixed `2026-06-01` (never `DateTime.Now`) | Ensures certificate expiry fixtures (valid vs expiring within 30 days) remain deterministic | Reproducible corpus manifests and tests | Hydrogen |
+| `M2-A4` | `Generic` type has `FilenameRegex` rule `\.(md\|markdown\|txt)$` evaluated after domain types in `RuleBasedClassifier` | Plain Markdown/text files should index as `Generic` without routing to `NeedsReview` | Ambiguous PDFs still route to `NeedsReview`, while `.md`/`.txt` index cleanly | Hydrogen |
+| `M2-A5` | `DrawingChunker` emits `title-block`, `notes`, `bom`, and `revision-table` chunks with normalized `0..1` bboxes | Supports US-1 "what changed" and PDF region highlighting | Exact chunk locators in `retrieval.chunks` | Hydrogen |
+| `M2-A6` | `ReviewItem` aggregate + `EfReviewItemRepository` persisted during C5 ingestion | Allows low-confidence/unrecognized-revision ingestion to record pending items immediately | Unified review persistence across ingestion and review queue | Hydrogen |
+| `M2-A7` | `DocumentChunkIndexingService` extracted in `Hemou.Application.Knowledge` | Shared by `IngestDocumentService` and `SubmitReviewDecisionHandler` to avoid duplicating chunk/embed/project logic | Guarantees identical chunking and Decision X1 projection behavior | Hydrogen |
+| `M2-A8` | `IRetrievalChunkReader` in `Application.Retrieval.Contracts` implemented by `PostgresRetrievalChunkReader` | Preserves strict bounded-context SQL schema isolation (`Knowledge` never queries `retrieval.chunks`) | Satisfies `PersistenceSchemaConventionTests` | Hydrogen |
+| `M2-L1` | Integration branch `feature/m2-document-intelligence` fast-forwarded from verified coder SHAs | Keeps clean linear milestone history and isolated phase gates | Auditable per-phase commits | Lead |
+| `M2-L2` | M1 documents without a `revision_group_id` default to `is_current_revision = true` | Prevents existing M1 documents from disappearing from default current-only library queries | Backward-compatible library queries | Lead |
+| `M2-L3` | Single-current-revision DB guard is a `DEFERRABLE INITIALLY DEFERRED` exclusion constraint (`ex_documents_single_current` via `btree_gist`) | EF Core orders same-table `UPDATE`s by PK, which would violate a non-deferrable partial unique index when flipping current | Safe revision flips inside a transaction while rejecting two current docs at commit | Lead |
+| `M2-L4` | LLM region fallback grounding requires contiguous whole-token sequence match AND field validator pass | Raw substring match allowed `"A"` to match `"ARRANGEMENT"` and `"1234"` to match `"1234-ME-DWG-001"` | Eliminates partial-token hallucinations | Lead |
+| `M2-C1` | `ExtractionMethod.HumanCorrection` uses nullable `bbox` / page dimensions when a human adds a missing field | Avoids storing fabricated coordinates for fields that were never extracted from a PDF region | Accurate UI overlay behavior | Lead / Hydrogen |
+| `M2-C2` | `pdfjs-dist` worker (`pdf.worker.min.mjs`) is bundled locally into `/assets` via `angular.json` | Offline-first requirement (`NFR-PORT-1`): zero CDN or external URLs in `web/src` | Works in air-gapped deployments | Lead / Hydrogen |
+
+### Context & Flow Diagrams
+
+#### 1. Layered Classification → Extraction → Review Flow
+
+```mermaid
+flowchart TD
+    PD[ParsedDocument] --> CLS1[RuleBasedClassifier]
+    CLS1 -->|Match >= Threshold| EXT1[ZoneTemplateExtractor]
+    CLS1 -->|Miss| CLS2[FeatureScoringClassifier]
+    CLS2 -->|Score >= Threshold| EXT1
+    CLS2 -->|Miss| CLS3[LlmFallbackClassifier<br/>Temp 0, Char Cap, Delimiters]
+    CLS3 --> EXT1
+    EXT1 --> EXT2[Spec / Cert / LabelPosition]
+    EXT2 --> VAL[FieldValidatorRegistry]
+    VAL -->|Missing Required| LLM[LlmRegionFallbackExtractor<br/>Whole-Token + Validator Grounding]
+    LLM --> GUARD{All Valid & Above Threshold?}
+    VAL --> GUARD
+    GUARD -->|No| REV[Create Pending ReviewItem + Status: NeedsReview]
+    GUARD -->|Yes| OK[Status: Indexed]
+```
+
+#### 2. Revision Advisory-Lock + Decision X1 Same-UoW Sync Sequence
+
+```mermaid
+sequenceDiagram
+    participant S as IngestDocumentService
+    participant R as RevisionGroupingService
+    participant DB as PostgreSQL (knowledge.*)
+    participant P as IRetrievalProjectionWriter (retrieval.*)
+    participant U as EfCoreUnitOfWork
+
+    S->>U: Active Transaction
+    S->>P: ReplaceDocumentChunksAsync(docId, chunks, acl)
+    S->>R: GroupAndSyncRevisionAsync(doc)
+    R->>DB: SELECT pg_advisory_xact_lock(hashtextextended(identityKey, 0))
+    R->>DB: Load/Create RevisionGroup + Members
+    R->>DB: RevisionGroup.AssignCurrent(winnerId) + SetRevisionStatus(...)
+    R->>P: UpdateRevisionStatusAsync(supersededIds, false)
+    R->>P: UpdateRevisionStatusAsync([winnerId], true, docType)
+    S->>U: SaveChangesAsync() + CommitAsync()
+    Note over DB,P: Ex_documents_single_current checked at commit; rollback reverts both schemas
+```
+
+#### 3. Review Correction → Atomic Single-Document Rebuild Sequence
+
+```mermaid
+sequenceDiagram
+    participant API as POST /api/review/items/{id}/decision
+    participant H as SubmitReviewDecisionHandler
+    participant Doc as Document + ReviewItem
+    participant Rev as RevisionGroupingService
+    participant Idx as DocumentChunkIndexingService
+    participant P as IRetrievalProjectionWriter
+    participant U as EfCoreUnitOfWork
+
+    API->>H: Send(SubmitReviewDecisionCommand)
+    H->>Doc: Verify Document ACL (404 if denied)
+    H->>Doc: ReviewItem.Resolve + ApplyHumanFieldCorrection
+    opt Revision or Identity Field Corrected
+        H->>Rev: GroupAndSyncRevisionAsync(doc)
+    end
+    H->>Idx: ChunkEmbedAndProjectAsync(doc, parsedDoc)
+    Idx->>P: ReplaceDocumentChunksAsync(docId, newChunks, acl)
+    H->>U: SaveChangesAsync() + CommitAsync()
+```
+
+### Known Gaps & Follow-Ups (M2)
+
+1. **No OCR for scanned PDFs (`FR-ING-4`):** M2 assumes digital selectable-text PDFs; scanned PDFs route to `NeedsOcr` (OCR planned for M7).
+2. **Benchmark sample sizes:** Synthetic `MetadataAccuracyBenchmark` runs against 8 drawings across 2 templates (`100%` per-field accuracy), 1 specification (`n=1`), and 2 certificates (`n=2`); broader template variety will be added in M6 (`FR-EVAL-2`).
+3. **Pre-M4 authorization:** Review queue and admin chunk endpoints are dev-gated (`EnableAdminEndpoints`) and enforce document-level ACLs using `DevelopmentPrincipals` until Keycloak/OIDC authentication lands in M4.
+4. **Deferred M6 compliance features:** Hash-chained tamper-evident audit logging (`NFR-SEC-4`) and automated PII redaction (`NFR-PRIV-1`, using M2's `IsPersonalData` flags) are deferred to M6.
+5. **Playwright browser binary:** The US-4 Playwright smoke test (`web/e2e/us4-pump-skid.spec.ts`) is committed, while live browser execution requires `@playwright/test` + Chromium binary installation in the target CI/local environment.
+
