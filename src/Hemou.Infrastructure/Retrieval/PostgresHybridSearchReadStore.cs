@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Hemou.Application.Retrieval;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Retrieval;
 using Npgsql;
 using NpgsqlTypes;
@@ -12,6 +13,7 @@ namespace Hemou.Infrastructure.Retrieval;
 
 public sealed class PostgresHybridSearchReadStore(
     NpgsqlDataSource dataSource,
+    IIndexProfileProvider profileProvider,
     IRetrievalSettingsProvider settingsProvider) : IHybridSearchReadStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -68,9 +70,10 @@ public sealed class PostgresHybridSearchReadStore(
             }
         }
 
+        var profile = profileProvider.Get(request.IndexProfile);
         var ftsCandidates = string.IsNullOrWhiteSpace(request.QueryText)
             ? []
-            : await QueryFtsAsync(conn, tx, request, cancellationToken);
+            : await QueryFtsAsync(conn, tx, request, profile.FullTextConfig, cancellationToken);
 
         await tx.CommitAsync(cancellationToken);
 
@@ -85,7 +88,7 @@ public sealed class PostgresHybridSearchReadStore(
         int maxScanTuples,
         CancellationToken cancellationToken)
     {
-        var boundedEfSearch = Math.Clamp(efSearch, 1, 2000);
+        var boundedEfSearch = Math.Clamp(efSearch, 1, 1000);
         var boundedMaxTuples = Math.Clamp(maxScanTuples, 1, 1_000_000);
 
         var sql = string.Create(
@@ -167,6 +170,7 @@ public sealed class PostgresHybridSearchReadStore(
         NpgsqlConnection conn,
         NpgsqlTransaction tx,
         HybridReadStoreRequest request,
+        string fullTextConfig,
         CancellationToken cancellationToken)
     {
         var sql = new StringBuilder(
@@ -182,13 +186,14 @@ public sealed class PostgresHybridSearchReadStore(
                 m.revision_label,
                 c.is_current_revision,
                 COALESCE(m.source, '') AS source,
-                ts_rank_cd(c.tsv, websearch_to_tsquery(c.fts_config, @query_text))::double precision AS score
+                ts_rank_cd(c.tsv, websearch_to_tsquery(@fts_config::regconfig, @query_text))::double precision AS score
             FROM retrieval.chunks c
             LEFT JOIN retrieval.document_metadata m ON m.document_id = c.document_id
             WHERE c.index_profile = @index_profile
+              AND c.fts_config = @fts_config::regconfig
               AND c.allowed_principals && @principals
               AND (m.document_id IS NULL OR m.allowed_principals && @principals)
-              AND c.tsv @@ websearch_to_tsquery(c.fts_config, @query_text)
+              AND c.tsv @@ websearch_to_tsquery(@fts_config::regconfig, @query_text)
             """);
 
         AppendFilters(sql, request.Filter);
@@ -201,6 +206,7 @@ public sealed class PostgresHybridSearchReadStore(
 
         await using var cmd = new NpgsqlCommand(sql.ToString(), conn, tx);
         cmd.Parameters.AddWithValue("index_profile", request.IndexProfile);
+        cmd.Parameters.AddWithValue("fts_config", fullTextConfig);
         cmd.Parameters.Add(new NpgsqlParameter("principals", NpgsqlDbType.Array | NpgsqlDbType.Text)
         {
             Value = request.CallerPrincipals.ToArray()

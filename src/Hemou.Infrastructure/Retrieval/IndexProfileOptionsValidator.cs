@@ -32,6 +32,18 @@ public sealed class IndexProfileOptionsValidator(IOptions<AiProviderOptions> aiO
                     $"Index profile '{profileName}' has invalid chunking budget (require 0 <= Overlap < Target <= Max).");
             }
 
+            if (item.Retrieval.VectorWeight < 0 || item.Retrieval.FtsWeight < 0)
+            {
+                return ValidateOptionsResult.Fail(
+                    $"Index profile '{profileName}' retrieval weights cannot be negative.");
+            }
+
+            if (item.Retrieval.VectorWeight == 0 && item.Retrieval.FtsWeight == 0)
+            {
+                return ValidateOptionsResult.Fail(
+                    $"Index profile '{profileName}' retrieval VectorWeight and FtsWeight cannot both be zero.");
+            }
+
             if (!string.Equals(item.EmbeddingModel, ai.EmbeddingModel, StringComparison.Ordinal) ||
                 item.EmbeddingDimensions != ai.EmbeddingDimensions)
             {

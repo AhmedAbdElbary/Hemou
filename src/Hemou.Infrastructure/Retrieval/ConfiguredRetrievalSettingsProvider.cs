@@ -19,13 +19,13 @@ public sealed class ConfiguredRetrievalSettingsProvider(
         var global = retrievalOptions.Value;
 
         return new ProfileRetrievalSettings(
-            r.VectorWeight > 0 ? r.VectorWeight : 1.0,
-            r.FtsWeight > 0 ? r.FtsWeight : 1.0,
+            r.VectorWeight,
+            r.FtsWeight,
             r.RrfK > 0 ? r.RrfK : 60,
             r.CandidateLimit > 0 ? r.CandidateLimit : 40,
             r.FinalTopK > 0 ? r.FinalTopK : 10,
             string.IsNullOrWhiteSpace(r.HnswIterativeScanMode) ? "strict_order" : r.HnswIterativeScanMode.Trim(),
             r.HnswMaxScanTuples is > 0 ? r.HnswMaxScanTuples.Value : global.HnswIterativeScanMaxTuples,
-            global.HnswEfSearch > 0 ? global.HnswEfSearch : 64);
+            Math.Clamp(global.HnswEfSearch > 0 ? global.HnswEfSearch : 64, 1, 1000));
     }
 }

@@ -298,6 +298,39 @@ public sealed class HybridSearchIntegrationTests(PostgresContainerFixture postgr
         Assert.Single(drawingFiltered.VectorCandidates);
         Assert.Equal(revBDocId, drawingFiltered.VectorCandidates[0].DocumentId);
         Assert.Equal("B", drawingFiltered.VectorCandidates[0].RevisionLabel);
+
+        // 4. Verify FTS query plan can use ix_retrieval_chunks_tsv_gin (F1)
+        var dataSource = _provider.GetRequiredService<NpgsqlDataSource>();
+        await using (var explainConn = await dataSource.OpenConnectionAsync())
+        await using (var explainTx = await explainConn.BeginTransactionAsync())
+        {
+            await explainConn.ExecuteAsync("ANALYZE retrieval.chunks;", transaction: explainTx);
+            await explainConn.ExecuteAsync("SET LOCAL enable_seqscan = off;", transaction: explainTx);
+            await using var cmd = new NpgsqlCommand(
+                """
+                EXPLAIN (FORMAT TEXT)
+                SELECT c.id
+                FROM retrieval.chunks c
+                WHERE c.index_profile = 'docs'
+                  AND c.fts_config = @fts_config::regconfig
+                  AND c.tsv @@ websearch_to_tsquery(@fts_config::regconfig, @query_text)
+                LIMIT 10;
+                """,
+                explainConn,
+                explainTx);
+            cmd.Parameters.AddWithValue("fts_config", "english");
+            cmd.Parameters.AddWithValue("query_text", "weld inspection");
+            var lines = new List<string>();
+            await using (var reader = await cmd.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                    lines.Add(reader.GetString(0));
+            }
+            await explainTx.CommitAsync();
+
+            var ftsExplain = string.Join("\n", lines);
+            Assert.Contains("ix_retrieval_chunks_tsv_gin", ftsExplain, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private static float[] CreateUnitVector(int dims, int hotIndex, float value)

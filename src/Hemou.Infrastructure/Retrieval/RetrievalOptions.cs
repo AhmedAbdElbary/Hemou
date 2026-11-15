@@ -6,7 +6,7 @@ public sealed class RetrievalOptions
 {
     public const string SectionName = "Hemou:Retrieval";
 
-    [Range(1, 2000)]
+    [Range(1, 1000)]
     public int HnswEfSearch { get; init; } = 64;
 
     [Range(1, 1000000)]
