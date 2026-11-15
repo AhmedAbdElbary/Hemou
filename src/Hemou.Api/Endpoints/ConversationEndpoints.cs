@@ -22,9 +22,13 @@ public static class ConversationEndpoints
             IOptions<AiProviderOptions> aiOptions,
             IOptions<ChatSettings> chatSettings,
             IOptions<IngestionOptions> ingestionOptions,
+            IHostEnvironment hostEnvironment,
             ILogger<Program> logger,
             CancellationToken ct) =>
         {
+            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
+                return Results.NotFound();
+
             var chat = chatSettings.Value;
             var ai = aiOptions.Value;
             var principals = ingestionOptions.Value.DevelopmentPrincipals;
@@ -80,8 +84,12 @@ public static class ConversationEndpoints
         convGroup.MapGet(string.Empty, async (
             IMediator mediator,
             IOptions<IngestionOptions> ingestionOptions,
+            IHostEnvironment hostEnvironment,
             CancellationToken ct) =>
         {
+            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
+                return Results.NotFound();
+
             var list = await mediator.Send(new ListConversationsQuery(ingestionOptions.Value.DevelopmentPrincipals), ct);
             return Results.Ok(list);
         });
@@ -90,8 +98,12 @@ public static class ConversationEndpoints
             Guid id,
             IMediator mediator,
             IOptions<IngestionOptions> ingestionOptions,
+            IHostEnvironment hostEnvironment,
             CancellationToken ct) =>
         {
+            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
+                return Results.NotFound();
+
             var detail = await mediator.Send(new GetConversationQuery(id, ingestionOptions.Value.DevelopmentPrincipals), ct);
             return detail is null ? Results.NotFound() : Results.Ok(detail);
         });
@@ -101,8 +113,12 @@ public static class ConversationEndpoints
             RenameConversationRequest request,
             IMediator mediator,
             IOptions<IngestionOptions> ingestionOptions,
+            IHostEnvironment hostEnvironment,
             CancellationToken ct) =>
         {
+            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
+                return Results.NotFound();
+
             try
             {
                 var result = await mediator.Send(
@@ -121,8 +137,12 @@ public static class ConversationEndpoints
             Guid id,
             IMediator mediator,
             IOptions<IngestionOptions> ingestionOptions,
+            IHostEnvironment hostEnvironment,
             CancellationToken ct) =>
         {
+            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
+                return Results.NotFound();
+
             var result = await mediator.Send(
                 new DeleteConversationCommand(id, ingestionOptions.Value.DevelopmentPrincipals),
                 ct);

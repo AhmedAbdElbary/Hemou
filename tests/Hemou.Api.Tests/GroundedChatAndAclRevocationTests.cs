@@ -143,6 +143,41 @@ public sealed class GroundedChatAndAclRevocationTests : IAsyncLifetime
         Assert.Contains("do not have sufficient supporting sources", continueBody, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(capturedMessages); // Abstained without calling LLM
 
+        // 5b (F8a): Mixed authorized + revoked conversation continuation:
+        // Seed Doc B (authorized), stream a turn citing Doc B, then verify continuation prompt keeps Doc B turn & redacts Doc A turn.
+        var docBId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var writer = scope.ServiceProvider.GetRequiredService<IRetrievalProjectionWriter>();
+            await uow.BeginAsync();
+            await writer.ReplaceDocumentChunksAsync(
+                docBId,
+                [new ChunkProjectionInput(0, "Piping weld inspection Doc B authorized detail.", vec, 10, new ChunkLocatorDto(PageNumber: 2), "TechnicalSpecification", true)],
+                ["group:engineering"],
+                "docs");
+            await writer.UpsertDocumentMetadataAsync(new DocumentMetadataProjectionInput(
+                docBId, "docs-specs", "Piping Spec SP-201", "TechnicalSpecification", "A", true, ["group:engineering"],
+                new Dictionary<string, string> { ["spec_number"] = "SP-201" }));
+            await uow.CommitAsync();
+        }
+
+        using var turn2Resp = await client.PostAsJsonAsync(
+            "/api/chat/stream",
+            new { conversationId = convId.ToString(), message = "Piping weld inspection" });
+        Assert.Equal(HttpStatusCode.OK, turn2Resp.StatusCode);
+        _ = await turn2Resp.Content.ReadAsStringAsync();
+
+        capturedMessages.Clear();
+        using var turn3Resp = await client.PostAsJsonAsync(
+            "/api/chat/stream",
+            new { conversationId = convId.ToString(), message = "Piping weld inspection" });
+        Assert.Equal(HttpStatusCode.OK, turn3Resp.StatusCode);
+        _ = await turn3Resp.Content.ReadAsStringAsync();
+
+        Assert.Contains(capturedMessages, m => m.Role == ChatRole.Assistant && m.Text!.Contains("redacted", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(capturedMessages, m => m.Role == ChatRole.Assistant && m.Text!.Contains("100% RT", StringComparison.Ordinal));
+
         // 6. Rename and delete conversation
         using var renameResp = await client.PatchAsJsonAsync($"/api/chat/conversations/{convId}", new { title = "Updated Title" });
         Assert.Equal(HttpStatusCode.NoContent, renameResp.StatusCode);

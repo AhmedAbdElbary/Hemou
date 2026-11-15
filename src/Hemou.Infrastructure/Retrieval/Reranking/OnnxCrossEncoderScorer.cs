@@ -62,7 +62,9 @@ public sealed class OnnxCrossEncoderScorer(IOptions<RerankerOptions> options)
                 if (session.InputMetadata.ContainsKey("token_type_ids"))
                     inputs.Add(NamedOnnxValue.CreateFromTensor("token_type_ids", new DenseTensor<long>(tokenTypeIds, dims)));
 
-                using var results = session.Run(inputs);
+                using var runOptions = new RunOptions();
+                using var reg = cancellationToken.Register(() => runOptions.Terminate = true);
+                using var results = session.Run(inputs, session.OutputNames, runOptions);
                 var logits = results[0].AsEnumerable<float>().First();
                 scores[i] = logits;
             }

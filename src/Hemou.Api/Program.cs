@@ -79,10 +79,10 @@ if (ingestionOptions.EnableAdminEndpoints)
     app.MapIngestionEndpoints();
     app.MapKnowledgeEndpoints();
     app.MapReviewEndpoints();
+    app.MapConversationEndpoints();
 }
 
 app.MapHealthEndpoints();
-app.MapConversationEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
     app.Services.GetRequiredService<DbMigrationRunner>().RunMigrations();

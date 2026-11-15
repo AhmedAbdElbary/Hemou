@@ -45,12 +45,15 @@ public sealed class OnnxCrossEncoderReranker : IReranker, IDisposable
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(opts.TimeoutSeconds));
 
         var acquired = false;
+        var handedOffToContinuation = false;
+        Task<float[]>? scoringTask = null;
         try
         {
             await _concurrencyGate.WaitAsync(timeoutCts.Token);
             acquired = true;
 
-            var scores = await _scorer.ScoreAsync(query, docs, opts.MaxSequenceLength, timeoutCts.Token);
+            scoringTask = _scorer.ScoreAsync(query, docs, opts.MaxSequenceLength, timeoutCts.Token);
+            var scores = await scoringTask.WaitAsync(timeoutCts.Token);
 
             var scored = new List<(RetrievalCandidate Candidate, int OriginalIndex)>(rerankCount);
             for (var i = 0; i < rerankCount; i++)
@@ -72,6 +75,16 @@ public sealed class OnnxCrossEncoderReranker : IReranker, IDisposable
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            if (acquired && scoringTask is not null && !scoringTask.IsCompleted)
+            {
+                handedOffToContinuation = true;
+                _ = scoringTask.ContinueWith(
+                    _ => _concurrencyGate.Release(),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+
             _logger.LogWarning(
                 "ONNX cross-encoder reranking timed out after {TimeoutSeconds}s for {CandidateCount} candidates; falling back to RRF order.",
                 opts.TimeoutSeconds,
@@ -87,7 +100,7 @@ public sealed class OnnxCrossEncoderReranker : IReranker, IDisposable
         }
         finally
         {
-            if (acquired)
+            if (acquired && !handedOffToContinuation)
                 _concurrencyGate.Release();
         }
     }

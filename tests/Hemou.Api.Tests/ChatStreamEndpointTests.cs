@@ -28,6 +28,7 @@ public sealed class ChatStreamEndpointTests
 
         return baseFactory.WithWebHostBuilder(b =>
         {
+            b.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "true");
             b.UseSetting("Hemou:Ingestion:DevelopmentPrincipals:0", "group:engineering");
             if (!string.IsNullOrWhiteSpace(aiEndpoint))
                 b.UseSetting("Hemou:Ai:Endpoint", aiEndpoint);
@@ -98,6 +99,40 @@ public sealed class ChatStreamEndpointTests
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(400, doc.RootElement.GetProperty("status").GetInt32());
         Assert.True(doc.RootElement.GetProperty("errors").TryGetProperty("conversationId", out _));
+    }
+
+    [Fact]
+    public async Task Endpoints_WhenAdminDisabled_Return404()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "false"));
+        using var client = factory.CreateClient();
+
+        using var streamResp = await client.PostAsJsonAsync("/api/chat/stream", new { conversationId = "", message = "Hi" });
+        using var listResp = await client.GetAsync("/api/chat/conversations");
+
+        Assert.Equal(HttpStatusCode.NotFound, streamResp.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, listResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Endpoints_InProductionWithPrincipalsConfigured_Return404()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Production");
+            b.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "false");
+            b.UseSetting("Hemou:Ingestion:DevelopmentPrincipals:0", "group:engineering");
+        });
+        using var client = factory.CreateClient();
+
+        using var streamResp = await client.PostAsJsonAsync("/api/chat/stream", new { conversationId = "", message = "Hi" });
+        using var listResp = await client.GetAsync("/api/chat/conversations");
+
+        Assert.Equal(HttpStatusCode.NotFound, streamResp.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, listResp.StatusCode);
     }
 
     [Theory]

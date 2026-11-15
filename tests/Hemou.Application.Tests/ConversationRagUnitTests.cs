@@ -1,7 +1,14 @@
+using System.Runtime.CompilerServices;
+using Hemou.Application.Common;
 using Hemou.Application.Conversation;
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Conversation;
 using Hemou.Domain.Retrieval;
+using Hemou.SharedKernel;
+using Mediator;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Hemou.Application.Tests;
 
@@ -158,6 +165,127 @@ public sealed class ConversationRagUnitTests
 
         Assert.Throws<ArgumentException>(() =>
             MetadataFilterPredicate.Create("Certificate", "expiry_date; DROP TABLE retrieval.chunks;--", MetadataFilterOperator.Eq, "2026-12-31"));
+    }
+
+    [Fact]
+    public async Task StreamChatReplyHandler_F2_20000CharIssuerInStructuredRow_NeverExceedsBudgetOrCallsLlmOverLimit()
+    {
+        var captured = new List<ChatMessage>();
+        var estimator = new CharsPerTokenEstimator();
+        var docId = Guid.NewGuid();
+        var chunkId = Guid.NewGuid();
+
+        var oversizedRow = new StructuredMetadataRowDto(
+            docId,
+            "Cert 1",
+            "Certificate",
+            "1",
+            true,
+            "docs-certs",
+            new Dictionary<string, string>
+            {
+                ["certificate_number"] = "CERT-001",
+                ["issuer"] = new string('X', 20_000),
+                ["expiry_date"] = "2026-12-10"
+            },
+            [new StructuredEvidenceDto(chunkId, docId, 0, "Cert content", new ChunkLocatorDto(PageNumber: 1))]);
+
+        var handler = new StreamChatReplyHandler(
+            new CapturingChatClient(captured),
+            new StubSender(new StructuredMetadataResult([oversizedRow])),
+            new StructuredQuestionDetector(),
+            new StubConversationRepo(),
+            new StubAclVerifier(),
+            new StubRagSettingsProvider(),
+            estimator,
+            new PromptTokenBudgetAllocator(estimator),
+            new RagPromptBuilder(),
+            new AbstentionPolicy(),
+            new StubUow(),
+            NullLogger<StreamChatReplyHandler>.Instance);
+
+        var result = await handler.Handle(
+            new StreamChatReplyCommand(
+                "",
+                "Which material certificates expire in the next 30 days?",
+                "You are Hemou.",
+                8000,
+                "llama3.2:3b",
+                0.2f,
+                ["group:engineering"]),
+            CancellationToken.None);
+
+        // Because the 20,000-char row exceeds ContextWindowTokens - OutputReserveTokens, allocator drops it -> H2 abstains!
+        Assert.True(result.IsAbstained);
+        Assert.Empty(captured);
+    }
+
+    private sealed class CapturingChatClient(List<ChatMessage> captured) : IChatClient
+    {
+        public ChatClientMetadata Metadata { get; } = new("fake");
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            captured.AddRange(messages);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "ok");
+            await Task.CompletedTask;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class StubSender(StructuredMetadataResult structuredResult) : ISender
+    {
+        public ValueTask<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public ValueTask<TResponse> Send<TResponse>(ICommand<TResponse> command, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public ValueTask<TResponse> Send<TResponse>(IQuery<TResponse> query, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult((TResponse)(object)structuredResult);
+        public ValueTask<object?> Send(object message, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public IAsyncEnumerable<TResponse> CreateStream<TResponse>(IStreamQuery<TResponse> query, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public IAsyncEnumerable<TResponse> CreateStream<TResponse>(IStreamRequest<TResponse> request, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public IAsyncEnumerable<TResponse> CreateStream<TResponse>(IStreamCommand<TResponse> command, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+        public IAsyncEnumerable<object?> CreateStream(object message, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
+    }
+
+    private sealed class StubConversationRepo : IConversationRepository
+    {
+        public Task<Domain.Conversation.Conversation?> GetAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Domain.Conversation.Conversation?>(null);
+        public void Add(Domain.Conversation.Conversation conversation) { }
+        public void Remove(Domain.Conversation.Conversation conversation) { }
+        public Task SaveCitationsAsync(Guid messageId, IReadOnlyList<Citation> citations, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class StubAclVerifier : IChunkAclVerifier
+    {
+        public Task<IReadOnlySet<Guid>> FilterAuthorizedChunkIdsAsync(IReadOnlyCollection<Guid> chunkIds, IReadOnlyCollection<string> callerPrincipals, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlySet<Guid>>(chunkIds.ToHashSet());
+    }
+
+    private sealed class StubRagSettingsProvider : IConversationRagSettingsProvider
+    {
+        public ConversationRagSettings GetSettings() => new();
+    }
+
+    private sealed class StubUow : IUnitOfWork
+    {
+        public Task BeginAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
+        public Task CommitAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public IReadOnlyCollection<IDomainEvent> CollectAndClearDomainEvents() => [];
     }
 
     private static HybridSearchHitDto MakeHit(double? vectorScore, double? ftsScore, double rrfScore, double? rerankerScore) =>

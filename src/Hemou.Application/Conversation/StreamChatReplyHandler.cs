@@ -16,6 +16,7 @@ public sealed class StreamChatReplyHandler(
     IConversationRepository conversationRepository,
     IChunkAclVerifier chunkAclVerifier,
     IConversationRagSettingsProvider ragSettingsProvider,
+    IConversationTokenEstimator tokenEstimator,
     PromptTokenBudgetAllocator budgetAllocator,
     RagPromptBuilder promptBuilder,
     AbstentionPolicy abstentionPolicy,
@@ -138,6 +139,33 @@ public sealed class StreamChatReplyHandler(
             ragSettings);
 
         var includedChunkIds = budget.IncludedChunks.Select(c => c.ChunkId).ToHashSet();
+
+        // F2: Keep allocator-approved TruncatedStructuredRowsText (never rebuild from untrimmed lines) and reconcile citations.
+        if (structuredRowLines.Count > 0)
+        {
+            if (string.IsNullOrWhiteSpace(budget.TruncatedStructuredRowsText))
+            {
+                includedChunkIds.Clear();
+            }
+            else
+            {
+                var approvedLines = budget.TruncatedStructuredRowsText
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .ToHashSet(StringComparer.Ordinal);
+                var approvedStructuredChunkIds = structuredRowLines
+                    .Where(r => approvedLines.Contains(r.Line))
+                    .Select(r => r.ChunkId)
+                    .ToHashSet();
+                includedChunkIds.IntersectWith(approvedStructuredChunkIds);
+                budget = budget with
+                {
+                    IncludedChunks = budget.IncludedChunks
+                        .Where(c => includedChunkIds.Contains(c.ChunkId))
+                        .ToArray()
+                };
+            }
+        }
+
         var includedCitations = citations
             .Where(c => includedChunkIds.Contains(c.ChunkId))
             .ToArray();
@@ -149,15 +177,20 @@ public sealed class StreamChatReplyHandler(
             return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
         }
 
-        if (structuredRowLines.Count > 0)
-        {
-            var keptLines = structuredRowLines
-                .Where(r => includedChunkIds.Contains(r.ChunkId))
-                .Select(r => r.Line);
-            budget = budget with { TruncatedStructuredRowsText = string.Join('\n', keptLines) };
-        }
-
         var builtPrompt = promptBuilder.Build(command.SystemPrompt, command.Message, budget);
+
+        // F2: Hard final check ensuring assembled prompt + output reserve <= ContextWindowTokens.
+        var maxPromptTokens = Math.Max(0, ragSettings.ContextWindowTokens - ragSettings.OutputReserveTokens);
+        var assembledTokens =
+            tokenEstimator.EstimateTokens(builtPrompt.SystemPrompt) +
+            builtPrompt.History.Sum(h => tokenEstimator.EstimateTokens(h.Content)) +
+            tokenEstimator.EstimateTokens(builtPrompt.UserMessage);
+
+        if (assembledTokens > maxPromptTokens)
+        {
+            await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
+            return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+        }
 
         var chatMessages = new List<ChatMessage>(2 + builtPrompt.History.Count)
         {
