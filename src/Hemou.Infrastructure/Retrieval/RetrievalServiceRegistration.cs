@@ -1,5 +1,6 @@
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Retrieval.Reranking;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -23,6 +24,11 @@ public static class RetrievalServiceRegistration
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<RerankerOptions>()
+            .Bind(configuration.GetSection(RerankerOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddOptions<EmbeddingBatchOptions>()
             .Bind(configuration.GetSection(EmbeddingBatchOptions.SectionName))
             .ValidateDataAnnotations()
@@ -31,6 +37,9 @@ public static class RetrievalServiceRegistration
         services.AddSingleton<IIndexProfileProvider, ConfiguredIndexProfileProvider>();
         services.AddSingleton<IRetrievalSettingsProvider, ConfiguredRetrievalSettingsProvider>();
         services.AddSingleton<IBatchEmbeddingService, BatchEmbeddingService>();
+        services.AddSingleton<ICrossEncoderScorer, OnnxCrossEncoderScorer>();
+        services.AddSingleton<IReranker, OnnxCrossEncoderReranker>();
+        services.AddHostedService<RerankerStartupValidator>();
         services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
         services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();

@@ -9,7 +9,8 @@ public sealed class HybridSearchQueryHandler(
     IBatchEmbeddingService embeddingService,
     IHybridSearchReadStore readStore,
     IRetrievalSettingsProvider settingsProvider,
-    RrfFusionRanker ranker)
+    RrfFusionRanker ranker,
+    IReranker reranker)
     : IQueryHandler<HybridSearchQuery, HybridSearchResult>
 {
     public async ValueTask<HybridSearchResult> Handle(
@@ -55,10 +56,20 @@ public sealed class HybridSearchQueryHandler(
             settings.VectorWeight,
             settings.FtsWeight,
             settings.RrfK,
-            effectiveTopK);
+            topK: null);
 
-        var hits = fused.Select(MapToHit).ToArray();
-        return new HybridSearchResult(hits, batch.UsedExactFallback, Reranked: false, RerankerTimedOut: false);
+        var rerankOutcome = await reranker.RerankAsync(
+            query.Query,
+            fused,
+            effectiveTopK,
+            cancellationToken);
+
+        var hits = rerankOutcome.Candidates.Select(MapToHit).ToArray();
+        return new HybridSearchResult(
+            hits,
+            batch.UsedExactFallback,
+            rerankOutcome.Reranked,
+            rerankOutcome.TimedOut);
     }
 
     private static HybridSearchHitDto MapToHit(RetrievalCandidate candidate) =>

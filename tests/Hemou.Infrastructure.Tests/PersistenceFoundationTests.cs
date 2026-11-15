@@ -102,7 +102,7 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
     }
 
     [Fact]
-    public async Task NoHnswOrIvfFlatIndex_ExistsAnywhereInDatabase()
+    public async Task OnlyDocsPartialHnswIndex_ExistsInDatabase()
     {
         var connectionFactory = _provider.GetRequiredService<IDbConnectionFactory>();
         await using var conn = await connectionFactory.OpenConnectionAsync();
@@ -114,7 +114,9 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
             WHERE indexdef ~* '\mUSING\s+(hnsw|ivfflat)\M'
             """)).ToList();
 
-        Assert.Empty(annIndexes);
+        var hnsw = Assert.Single(annIndexes);
+        Assert.Contains("ix_retrieval_chunks_docs_hnsw", hnsw, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("index_profile = 'docs'", hnsw, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
