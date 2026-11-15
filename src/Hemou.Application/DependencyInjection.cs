@@ -1,5 +1,6 @@
 using Hemou.Application.Common;
 using Hemou.Application.Common.Behaviors;
+using Hemou.Application.Conversation;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
@@ -18,6 +19,10 @@ public static class DependencyInjection
         services.AddSingleton<IQueryRouter, DocsOnlyQueryRouter>();
         services.AddSingleton<RrfFusionRanker>();
         services.AddSingleton<IStructuredQuestionDetector, StructuredQuestionDetector>();
+        services.AddSingleton<IConversationTokenEstimator, CharsPerTokenEstimator>();
+        services.AddSingleton<PromptTokenBudgetAllocator>();
+        services.AddSingleton<RagPromptBuilder>();
+        services.AddSingleton<AbstentionPolicy>();
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(UnitOfWorkBehavior<,>));
