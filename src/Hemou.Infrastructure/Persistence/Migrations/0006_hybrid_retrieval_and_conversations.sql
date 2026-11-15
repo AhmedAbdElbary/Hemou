@@ -1,6 +1,6 @@
 CREATE INDEX IF NOT EXISTS ix_retrieval_chunks_docs_hnsw
     ON retrieval.chunks USING hnsw ((embedding::vector(1024)) vector_cosine_ops)
-    WHERE index_profile = 'docs';
+    WHERE index_profile = 'docs' AND vector_dims(embedding) = 1024;
 
 CREATE TABLE IF NOT EXISTS retrieval.document_metadata (
     document_id uuid PRIMARY KEY,
@@ -25,6 +25,23 @@ CREATE INDEX IF NOT EXISTS ix_retrieval_document_metadata_type_current
 
 CREATE INDEX IF NOT EXISTS ix_retrieval_document_metadata_source
     ON retrieval.document_metadata (source);
+
+INSERT INTO retrieval.document_metadata
+    (document_id, source, title, document_type, revision_label, is_current_revision, allowed_principals, metadata, updated_at)
+SELECT
+    d.id,
+    d.source,
+    d.title,
+    d.document_type,
+    d.revision_label,
+    d.is_current_revision,
+    d.allowed_principals,
+    d.metadata,
+    d.updated_at
+FROM knowledge.documents d
+WHERE d.status <> 'Deleted'
+  AND cardinality(d.allowed_principals) > 0
+ON CONFLICT (document_id) DO NOTHING;
 
 CREATE SCHEMA IF NOT EXISTS conversation;
 

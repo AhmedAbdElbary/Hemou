@@ -1,0 +1,90 @@
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Retrieval;
+using Mediator;
+
+namespace Hemou.Application.Retrieval;
+
+public sealed class HybridSearchQueryHandler(
+    IQueryRouter queryRouter,
+    IBatchEmbeddingService embeddingService,
+    IHybridSearchReadStore readStore,
+    IRetrievalSettingsProvider settingsProvider,
+    RrfFusionRanker ranker)
+    : IQueryHandler<HybridSearchQuery, HybridSearchResult>
+{
+    public async ValueTask<HybridSearchResult> Handle(
+        HybridSearchQuery query,
+        CancellationToken cancellationToken)
+    {
+        if (query.CallerPrincipals.Count == 0 || string.IsNullOrWhiteSpace(query.Query))
+            return new HybridSearchResult([], UsedExactFallback: false, Reranked: false, RerankerTimedOut: false);
+
+        var filter = query.Filter is null
+            ? RetrievalFilter.Default
+            : new RetrievalFilter(
+                query.Filter.DocumentType,
+                query.Filter.Source,
+                query.Filter.IncludeSuperseded,
+                query.Filter.MetadataPredicates);
+
+        var plan = queryRouter.Route(query.Query, filter);
+        var settings = settingsProvider.GetForProfile(plan.TargetProfile);
+
+        var embedResult = await embeddingService.EmbedAsync(
+            [query.Query],
+            plan.TargetProfile,
+            cancellationToken);
+
+        var batch = await readStore.SearchCandidatesAsync(
+            new HybridReadStoreRequest(
+                query.Query,
+                embedResult.Vectors[0],
+                plan.TargetProfile,
+                query.CallerPrincipals,
+                plan.Filter,
+                settings.CandidateLimit),
+            cancellationToken);
+
+        var effectiveTopK = query.TopK.HasValue && query.TopK.Value > 0
+            ? query.TopK.Value
+            : settings.FinalTopK;
+
+        var fused = ranker.Fuse(
+            batch.VectorCandidates,
+            batch.FtsCandidates,
+            settings.VectorWeight,
+            settings.FtsWeight,
+            settings.RrfK,
+            effectiveTopK);
+
+        var hits = fused.Select(MapToHit).ToArray();
+        return new HybridSearchResult(hits, batch.UsedExactFallback, Reranked: false, RerankerTimedOut: false);
+    }
+
+    private static HybridSearchHitDto MapToHit(RetrievalCandidate candidate) =>
+        new(
+            candidate.ChunkId,
+            candidate.DocumentId,
+            candidate.Ordinal,
+            candidate.Content,
+            new ChunkLocatorDto(
+                candidate.Locator.PageNumber,
+                candidate.Locator.StartLine,
+                candidate.Locator.EndLine,
+                candidate.Locator.SectionPath,
+                candidate.Locator.CharOffset,
+                candidate.Locator.Length,
+                candidate.Locator.BboxLeft,
+                candidate.Locator.BboxBottom,
+                candidate.Locator.BboxRight,
+                candidate.Locator.BboxTop),
+            candidate.Title,
+            candidate.DocumentType,
+            candidate.RevisionLabel,
+            candidate.IsCurrentRevision,
+            candidate.Source,
+            candidate.VectorScore,
+            candidate.FtsScore,
+            candidate.RrfScore,
+            candidate.RerankerScore);
+}

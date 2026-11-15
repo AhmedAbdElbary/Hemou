@@ -1,6 +1,7 @@
 using Hemou.Application.Common;
 using Hemou.Application.Common.Behaviors;
 using Hemou.Application.Knowledge;
+using Hemou.Application.Retrieval;
 using Mediator;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,6 +14,8 @@ public static class DependencyInjection
         services.AddScoped<IDomainEventDispatcher, InProcessDomainEventDispatcher>();
         services.AddScoped<DocumentChunkIndexingService>();
         services.AddScoped<IngestDocumentService>();
+        services.AddSingleton<IQueryRouter, DocsOnlyQueryRouter>();
+        services.AddSingleton<RrfFusionRanker>();
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(UnitOfWorkBehavior<,>));

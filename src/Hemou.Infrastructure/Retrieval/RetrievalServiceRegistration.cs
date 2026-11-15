@@ -1,3 +1,4 @@
+using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,15 +18,22 @@ public static class RetrievalServiceRegistration
 
         services.AddSingleton<IValidateOptions<IndexProfileOptions>, IndexProfileOptionsValidator>();
 
+        services.AddOptions<RetrievalOptions>()
+            .Bind(configuration.GetSection(RetrievalOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddOptions<EmbeddingBatchOptions>()
             .Bind(configuration.GetSection(EmbeddingBatchOptions.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
         services.AddSingleton<IIndexProfileProvider, ConfiguredIndexProfileProvider>();
+        services.AddSingleton<IRetrievalSettingsProvider, ConfiguredRetrievalSettingsProvider>();
         services.AddSingleton<IBatchEmbeddingService, BatchEmbeddingService>();
         services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
+        services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();
 
         return services;
     }
