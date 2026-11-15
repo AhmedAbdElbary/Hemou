@@ -763,6 +763,117 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
             });
     }
 
+    [Fact]
+    public async Task Reprocess_WhenConcurrentReviewAddsHumanNoteBeforeLock_PreservesNoteInMetadataFieldsAndChunks()
+    {
+            var corpusDir = Path.Combine(_tempRoot, "corpus-r1-note");
+            Directory.CreateDirectory(corpusDir);
+
+            var dwgGen = new DrawingPdfGenerator();
+            var dwgKey = $"6300-ME-DWG-{Random.Shared.Next(100, 999)}";
+            var filePath = Path.Combine(corpusDir, "dwg.pdf");
+            await File.WriteAllBytesAsync(filePath, dwgGen.Generate(
+                TitleBlockTemplateSpec.IsoA3Standard,
+                new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "BAD-REV", ["drawing_title"] = "R1 Note Test" },
+                ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["BAD-REV | 2026-01-01 | Init | J.S."]));
+
+            var sourceName = $"src-r1-{Guid.NewGuid():N}";
+            var sourceDesc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]);
+
+            Guid docId;
+            Guid reviewId;
+            await using (var seedProvider = BuildProvider(sourceName, corpusDir))
+            {
+                using var scope = seedProvider.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+                await uow.BeginAsync();
+                docId = (await svc.IngestFileAsync(new IngestFileItem("dwg.pdf", "dwg.pdf", () => File.OpenRead(filePath)), sourceDesc)).DocumentId!.Value;
+                await uow.SaveChangesAsync();
+                await uow.CommitAsync();
+
+                var connFactory = seedProvider.GetRequiredService<IDbConnectionFactory>();
+                await using var conn = await connFactory.OpenConnectionAsync();
+                reviewId = await conn.ExecuteScalarAsync<Guid>(
+                    "SELECT id FROM knowledge.review_items WHERE document_id = @id AND field_name = 'revision';",
+                    new { id = docId });
+            }
+
+            // Replace file content on disk so we also prove replaced blob_hash survives ReloadFreshAsync
+            var updatedBytes = dwgGen.Generate(
+                TitleBlockTemplateSpec.IsoA3Standard,
+                new Dictionary<string, string> { ["drawing_number"] = dwgKey, ["revision"] = "BAD-REV", ["drawing_title"] = "R1 Note Test Updated" },
+                ["1. Updated note."], ["1 | P-101 | Pump | 1 | SS"], ["BAD-REV | 2026-01-02 | Updated | J.S."]);
+            await File.WriteAllBytesAsync(filePath, updatedBytes);
+            var expectedBlobHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(updatedBytes)).ToLowerInvariant();
+
+            var enteredPreLock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releasePreLock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recorder = new RecordingEmbeddingGenerator(4);
+
+            await using var provider = BuildProvider(
+                sourceName,
+                corpusDir,
+                recorder: recorder,
+                preLockAsyncHook: async () =>
+                {
+                    enteredPreLock.TrySetResult();
+                    await releasePreLock.Task;
+                });
+
+            var ingestTask = Task.Run(async () =>
+            {
+                using var scope = provider.CreateScope();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+                await uow.BeginAsync();
+                await svc.IngestFileAsync(new IngestFileItem("dwg.pdf", "dwg.pdf", () => File.OpenRead(filePath)), sourceDesc);
+                await uow.SaveChangesAsync();
+                await uow.CommitAsync();
+            });
+
+            await enteredPreLock.Task;
+
+            // Commit human review adding review_note='PRESERVE-HUMAN-NOTE' while ingest is paused pre-lock
+            using (var reviewScope = provider.CreateScope())
+            {
+                var mediator = reviewScope.ServiceProvider.GetRequiredService<IMediator>();
+                var res = await mediator.Send(new SubmitReviewDecisionCommand(
+                    reviewId,
+                    ReviewDecision.Correct,
+                    "group:engineering",
+                    "PRESERVE-HUMAN-NOTE",
+                    "Human note added concurrently",
+                    "review_note",
+                    ["group:engineering"]));
+                Assert.True(res.IsSuccess);
+            }
+
+            releasePreLock.TrySetResult();
+            await ingestTask;
+
+            var verifyFactory = provider.GetRequiredService<IDbConnectionFactory>();
+            await using var verifyConn = await verifyFactory.OpenConnectionAsync();
+
+            var docRow = await verifyConn.QuerySingleAsync<(string BlobHash, string? ReviewNote)>(
+                "SELECT blob_hash, metadata ->> 'review_note' FROM knowledge.documents WHERE id = @id;",
+                new { id = docId });
+            Assert.Equal(expectedBlobHash, docRow.BlobHash.TrimEnd());
+            Assert.Equal("PRESERVE-HUMAN-NOTE", docRow.ReviewNote);
+
+            var fieldRow = await verifyConn.QuerySingleAsync<(string Value, bool IsHumanCorrected)>(
+                "SELECT value, is_human_corrected FROM knowledge.extracted_fields WHERE document_id = @id AND field_name = 'review_note';",
+                new { id = docId });
+            Assert.Equal("PRESERVE-HUMAN-NOTE", fieldRow.Value);
+            Assert.True(fieldRow.IsHumanCorrected);
+
+            var chunkContents = (await verifyConn.QueryAsync<string>(
+                "SELECT content FROM retrieval.chunks WHERE document_id = @id;",
+                new { id = docId })).ToList();
+            Assert.Contains(chunkContents, c => c.Contains("PRESERVE-HUMAN-NOTE", StringComparison.Ordinal));
+            Assert.Contains(recorder.CapturedTexts, t => t.Contains("PRESERVE-HUMAN-NOTE", StringComparison.Ordinal));
+    }
+
     private ServiceProvider BuildProvider(
         string sourceName,
         string sourceDir,
@@ -770,7 +881,8 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
             string extractorVersion = "1.0.0",
             string classifierVersion = "1.0.0",
             bool throwOnRevisionSync = false,
-            Barrier? extractionBarrier = null)
+            Barrier? extractionBarrier = null,
+            Func<Task>? preLockAsyncHook = null)
     {
         var apiSettingsPath = LocateApiAppSettings();
         var config = new ConfigurationBuilder()
@@ -825,11 +937,11 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
                         sp.GetRequiredService<IIndexProfileProvider>())));
         }
 
-        if (extractionBarrier is not null)
+        if (extractionBarrier is not null || preLockAsyncHook is not null)
         {
             var innerExtractor = services.BuildServiceProvider().GetRequiredService<IMetadataExtractor>();
             services.RemoveAll<IMetadataExtractor>();
-            services.AddSingleton<IMetadataExtractor>(new BarrierMetadataExtractor(innerExtractor, extractionBarrier));
+            services.AddSingleton<IMetadataExtractor>(new BarrierMetadataExtractor(innerExtractor, extractionBarrier, preLockAsyncHook));
         }
 
         var provider = services.BuildServiceProvider();
@@ -909,7 +1021,10 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
             inner.DeleteDocumentChunksAsync(documentId, cancellationToken);
     }
 
-    private sealed class BarrierMetadataExtractor(IMetadataExtractor inner, Barrier barrier) : IMetadataExtractor
+    private sealed class BarrierMetadataExtractor(
+        IMetadataExtractor inner,
+        Barrier? barrier,
+        Func<Task>? asyncHook = null) : IMetadataExtractor
     {
         public string ExtractorVersion => inner.ExtractorVersion;
 
@@ -920,7 +1035,9 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
             CancellationToken cancellationToken = default)
         {
             var result = await inner.ExtractAsync(document, documentType, fileName, cancellationToken);
-            barrier.SignalAndWait(TimeSpan.FromSeconds(10));
+            barrier?.SignalAndWait(TimeSpan.FromSeconds(10));
+            if (asyncHook is not null)
+                await asyncHook();
             return result;
         }
     }

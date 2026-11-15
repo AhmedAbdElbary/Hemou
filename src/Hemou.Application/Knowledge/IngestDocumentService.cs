@@ -89,6 +89,7 @@ public sealed class IngestDocumentService(
 
         var warnings = sniff.Warning is not null ? new[] { sniff.Warning } : Array.Empty<string>();
         Document doc;
+        PendingDocumentUpdate? pendingUpdate = null;
         if (existing is null)
         {
             doc = Document.StoreAtL0(
@@ -110,7 +111,7 @@ public sealed class IngestDocumentService(
         else
         {
             doc = existing;
-            doc.ReplaceContent(
+            pendingUpdate = new PendingDocumentUpdate(
                 blobDesc.Hash,
                 contentHash,
                 blobDesc.Size,
@@ -120,7 +121,6 @@ public sealed class IngestDocumentService(
                 sniff.DetectedMimeType,
                 defaultTitle,
                 warnings);
-            doc.UpdateAcl(acl);
         }
 
         return await ProcessContentAsync(
@@ -128,9 +128,11 @@ public sealed class IngestDocumentService(
             () => Task.FromResult(item.OpenStream()),
             decision,
             profile,
+            acl,
             aclStrings,
             warnings,
-            cancellationToken);
+            cancellationToken,
+            pendingUpdate: pendingUpdate);
     }
 
     public async Task<FileIngestionResult> ReprocessFromBlobAsync(
@@ -158,10 +160,10 @@ public sealed class IngestDocumentService(
             () => blobStore.OpenReadAsync(doc.BlobHash, cancellationToken),
             decision,
             profile,
+            acl,
             aclStrings,
             warnings,
-            cancellationToken,
-            pendingAcl: acl);
+            cancellationToken);
     }
 
     public async Task DeleteMissingDocumentAsync(
@@ -201,16 +203,21 @@ public sealed class IngestDocumentService(
         Func<Task<Stream>> openStreamAsync,
         FormatDecision decision,
         IndexProfileDescriptor profile,
+        AccessControlList pendingAcl,
         IReadOnlyCollection<string> aclStrings,
         string[] initialWarnings,
         CancellationToken cancellationToken,
-        AccessControlList? pendingAcl = null)
+        PendingDocumentUpdate? pendingUpdate = null)
     {
+        var fileName = pendingUpdate?.FileName ?? doc.FileName;
+
         if (!decision.IsSupported || decision.Definition is null)
         {
             if (doc.RevisionGroupId.HasValue)
                 await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
 
+            doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
+            ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
             doc.MarkUnsupported(initialWarnings.FirstOrDefault());
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
@@ -222,6 +229,8 @@ public sealed class IngestDocumentService(
             if (doc.RevisionGroupId.HasValue)
                 await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
 
+            doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
+            ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
             doc.MarkUnsupported($"No parser registered for format '{decision.Definition.Name}'.");
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
@@ -232,7 +241,7 @@ public sealed class IngestDocumentService(
         {
             parseOutcome = await parser.ParseAsync(
                 parseStream,
-                new ParseRequest(doc.FileName, decision.Definition),
+                new ParseRequest(fileName, decision.Definition),
                 cancellationToken);
         }
 
@@ -241,6 +250,8 @@ public sealed class IngestDocumentService(
             if (doc.RevisionGroupId.HasValue)
                 await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
 
+            doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
+            ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
             var ocrWarnings = initialWarnings.Concat(parseOutcome.Document?.Warnings ?? []).ToArray();
             doc.MarkNeedsOcr(ocrWarnings);
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
@@ -252,6 +263,8 @@ public sealed class IngestDocumentService(
             if (doc.RevisionGroupId.HasValue)
                 await revisionGroupingService.AcquireRevisionLocksAsync(doc, null, cancellationToken);
 
+            doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
+            ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             doc.MarkFailed(parseOutcome.ErrorMessage ?? "Document parsing failed.");
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
@@ -259,14 +272,15 @@ public sealed class IngestDocumentService(
 
         // Parse, classify, extract, and embed IN MEMORY before acquiring advisory locks or writing DB rows (A1)
         var parsedDoc = parseOutcome.Document;
-        var classification = await classifier.ClassifyAsync(parsedDoc, doc.FileName, cancellationToken);
+        var classification = await classifier.ClassifyAsync(parsedDoc, fileName, cancellationToken);
         var docType = classification.DocumentType;
         var title = parsedDoc.Attributes.TryGetValue("title", out var parsedTitle) && !string.IsNullOrWhiteSpace(parsedTitle)
             ? parsedTitle
-            : doc.Title;
+            : (pendingUpdate?.Title ?? doc.Title);
         var combinedWarnings = initialWarnings.Concat(parsedDoc.Warnings).ToArray();
 
-        var extraction = await metadataExtractor.ExtractAsync(parsedDoc, docType, doc.FileName, cancellationToken);
+        var extraction = await metadataExtractor.ExtractAsync(parsedDoc, docType, fileName, cancellationToken);
+        var humanSnapshot = SnapshotHumanCorrectedFields(doc);
         var effectiveMeta = BuildEffectiveMetadata(doc, extraction.Fields);
         var candidateIdentityKey = revisionGroupingService.ComputeIdentityKey(docType, effectiveMeta);
 
@@ -280,16 +294,31 @@ public sealed class IngestDocumentService(
             profile,
             cancellationToken);
 
-        // Lock hierarchy: advisory locks FIRST, reload fresh DB state, then mutate & write rows (A1)
+        // Lock hierarchy: advisory locks FIRST, full fresh reload, reapply pending updates & check human-field drift (A1, R1, R2)
         await revisionGroupingService.AcquireRevisionLocksAsync(doc, candidateIdentityKey, cancellationToken);
-        await documentRepository.ReloadIfPersistedAsync(doc, cancellationToken);
-
-        if (pendingAcl is not null)
-            doc.UpdateAcl(pendingAcl);
+        doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
+        ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
 
         doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
         doc.ApplyClassification(classification);
         doc.ApplyExtractedFields(extraction.Fields, extraction.ExtractorVersion);
+
+        if (HumanCorrectedFieldsChanged(humanSnapshot, doc))
+        {
+            var refreshedKey = revisionGroupingService.ComputeIdentityKey(doc.DocumentType, doc.Metadata);
+            if (!string.Equals(refreshedKey, candidateIdentityKey, StringComparison.Ordinal))
+                await revisionGroupingService.AcquireRevisionLocksAsync(doc, refreshedKey, cancellationToken);
+
+            (succeeded, embeddingCallCount, projectionInputs) = await chunkIndexingService.PrepareChunkProjectionsAsync(
+                doc.Id,
+                doc.DocumentType,
+                doc.IsCurrentRevision,
+                doc.Title,
+                doc.Metadata,
+                parsedDoc,
+                profile,
+                cancellationToken);
+        }
 
         var needsReview = classification.NeedsReview || extraction.NeedsReview;
         if (classification.NeedsReview)
@@ -391,6 +420,57 @@ public sealed class IngestDocumentService(
         }
 
         return meta;
+    }
+
+    private static void ApplyPendingDocumentUpdates(
+        Document doc,
+        PendingDocumentUpdate? pendingUpdate,
+        AccessControlList pendingAcl)
+    {
+        if (pendingUpdate is not null)
+        {
+            doc.ReplaceContent(
+                pendingUpdate.BlobHash,
+                pendingUpdate.ContentHash,
+                pendingUpdate.Size,
+                pendingUpdate.DetectedMimeType,
+                pendingUpdate.FileName,
+                pendingUpdate.Extension,
+                pendingUpdate.DeclaredMimeType,
+                pendingUpdate.Title,
+                pendingUpdate.Warnings);
+        }
+
+        doc.UpdateAcl(pendingAcl);
+    }
+
+    private static Dictionary<string, (string Value, int Version)> SnapshotHumanCorrectedFields(Document doc) =>
+        doc.ExtractedFields
+            .Where(f => f.IsHumanCorrected)
+            .ToDictionary(
+                f => f.FieldName,
+                f => (f.Value, f.Version),
+                StringComparer.OrdinalIgnoreCase);
+
+    private static bool HumanCorrectedFieldsChanged(
+        IReadOnlyDictionary<string, (string Value, int Version)> snapshot,
+        Document refreshed)
+    {
+        var current = refreshed.ExtractedFields.Where(f => f.IsHumanCorrected).ToList();
+        if (current.Count != snapshot.Count)
+            return true;
+
+        foreach (var field in current)
+        {
+            if (!snapshot.TryGetValue(field.FieldName, out var prev) ||
+                prev.Version != field.Version ||
+                !string.Equals(prev.Value, field.Value, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task EnsureBlobReferenceAsync(

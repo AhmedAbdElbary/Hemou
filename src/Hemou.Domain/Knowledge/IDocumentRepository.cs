@@ -7,7 +7,7 @@ public interface IDocumentRepository
     Task<IReadOnlyList<Document>> ListBySourceAsync(string source, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Document>> ListByRevisionGroupAsync(Guid revisionGroupId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Document>> ListForReprocessAsync(string? source, bool onlyOutdated, CancellationToken cancellationToken = default);
-    Task ReloadIfPersistedAsync(Document document, CancellationToken cancellationToken = default);
+    Task<Document> ReloadFreshAsync(Document document, CancellationToken cancellationToken = default);
     void Add(Document document);
     void Remove(Document document);
 }

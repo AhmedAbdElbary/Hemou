@@ -62,12 +62,17 @@ public sealed class SubmitReviewDecisionHandler(
                 return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.ForbiddenField", $"FieldName '{targetField}' is forbidden because metadata cannot mutate ACL."));
         }
 
-        // Acquire revision advisory locks BEFORE mutating ReviewItem, Document, or chunks (A1)
+        // Acquire revision advisory locks FIRST, reload fresh DB state, then mutate & write rows (A1)
         var candidateIdentityKey = command.Decision == ReviewDecision.Correct && IsIdentityField(targetField!)
             ? revisionGroupingService.ComputeIdentityKey(doc.DocumentType, command.CorrectedValue)
             : revisionGroupingService.ComputeIdentityKey(doc.DocumentType, doc.Metadata);
         await revisionGroupingService.AcquireRevisionLocksAsync(doc, candidateIdentityKey, cancellationToken);
-        await documentRepository.ReloadIfPersistedAsync(doc, cancellationToken);
+        doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
+        item = await reviewItemRepository.GetAsync(command.ReviewItemId, cancellationToken)
+            ?? throw new InvalidOperationException($"ReviewItem '{command.ReviewItemId}' no longer exists.");
+
+        if (item.Status != ReviewStatus.Pending)
+            return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.AlreadyResolved", $"Review item '{item.Id}' is already resolved."));
 
         item.Resolve(command.Decision, command.Reviewer, command.CorrectedValue, command.DecisionNote);
 

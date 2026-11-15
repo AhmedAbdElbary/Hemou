@@ -474,6 +474,79 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         }
     }
 
+    [Fact]
+    public async Task Reprocess_TightenedAclOnUnsupportedAndNeedsOcrDocs_AppliesNewAclAndBlocksOldPrincipalDownload()
+    {
+        var corpusDir = Path.Combine(_tempRoot, "tighten-acl");
+        Directory.CreateDirectory(corpusDir);
+
+        var binPath = Path.Combine(corpusDir, "unknown.bin");
+        await File.WriteAllBytesAsync(binPath, [0x01, 0x02, 0x03, 0x04]);
+
+        // Blank PDF with no extractable text -> NeedsOcr
+        var ocrPdfPath = Path.Combine(corpusDir, "scanned.pdf");
+        var pdfBuilder = new UglyToad.PdfPig.Writer.PdfDocumentBuilder { IncludeDocumentInformation = false };
+        pdfBuilder.AddPage(595, 842);
+        await File.WriteAllBytesAsync(ocrPdfPath, pdfBuilder.Build());
+
+        var sourceName = $"src-acl-{Guid.NewGuid():N}";
+        using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
+        using var client = factory.CreateClient();
+
+        Guid unsupportedId;
+        Guid needsOcrId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            var initialDesc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]);
+            await uow.BeginAsync();
+            await svc.IngestFileAsync(new IngestFileItem("unknown.bin", "unknown.bin", () => File.OpenRead(binPath)), initialDesc);
+            await svc.IngestFileAsync(new IngestFileItem("scanned.pdf", "scanned.pdf", () => File.OpenRead(ocrPdfPath)), initialDesc);
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            unsupportedId = await conn.ExecuteScalarAsync<Guid>(
+                "SELECT id FROM knowledge.documents WHERE source = @s AND external_id = 'unknown.bin';",
+                new { s = sourceName });
+            needsOcrId = await conn.ExecuteScalarAsync<Guid>(
+                "SELECT id FROM knowledge.documents WHERE source = @s AND external_id = 'scanned.pdf';",
+                new { s = sourceName });
+        }
+
+        // Reprocess both with tightened ACL: group:engineering -> role:executive
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var docRepo = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            var tightenedDesc = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["role:executive"]);
+
+            await uow.BeginAsync();
+            var d1 = await docRepo.GetAsync(unsupportedId);
+            var d2 = await docRepo.GetAsync(needsOcrId);
+            await svc.ReprocessFromBlobAsync(d1!, tightenedDesc);
+            await svc.ReprocessFromBlobAsync(d2!, tightenedDesc);
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            var acl1 = await conn.ExecuteScalarAsync<string[]>("SELECT allowed_principals FROM knowledge.documents WHERE id = @id;", new { id = unsupportedId });
+            var acl2 = await conn.ExecuteScalarAsync<string[]>("SELECT allowed_principals FROM knowledge.documents WHERE id = @id;", new { id = needsOcrId });
+            Assert.Equal(["role:executive"], acl1!);
+            Assert.Equal(["role:executive"], acl2!);
+        }
+
+        // Old principal (group:engineering) must get 404 on download for BOTH
+        using var dl1 = await client.GetAsync($"/api/knowledge/documents/{unsupportedId}/download");
+        using var dl2 = await client.GetAsync($"/api/knowledge/documents/{needsOcrId}/download");
+        Assert.Equal(HttpStatusCode.NotFound, dl1.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, dl2.StatusCode);
+    }
+
     private WebApplicationFactory<Program> CreateConfiguredFactory(
         string[] principals,
         Dictionary<string, string?> extraConfig,
