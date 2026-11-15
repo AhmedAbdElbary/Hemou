@@ -78,8 +78,9 @@ describe('M3 Chat Security, A11y & i18n', () => {
     await fixture.whenStable();
 
     const el = fixture.nativeElement as HTMLElement;
-    const liveRegion = el.querySelector('[aria-live="polite"]');
+    const liveRegion = el.querySelector('.sr-only[aria-live="polite"]');
     expect(liveRegion).not.toBeNull();
+    expect(el.querySelector('.messages')?.getAttribute('aria-live')).toBeNull();
 
     const textarea = el.querySelector('textarea')!;
     textarea.value = 'What does SP-200 require?';
@@ -89,6 +90,8 @@ describe('M3 Chat Security, A11y & i18n', () => {
 
     // G2: first turn sent empty conversationId
     expect(streamService.lastConversationId).toBe('');
+    // H5: live announcement populated once on done
+    expect(liveRegion?.textContent).toContain('Weld spec requires 100% RT');
 
     const html = el.querySelector('.markdown-body')?.innerHTML ?? '';
     expect(html).not.toContain('<script');
@@ -107,5 +110,38 @@ describe('M3 Chat Security, A11y & i18n', () => {
     drawer?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await fixture.whenStable();
     expect(el.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('ignores stale abort when newChat() is clicked mid-stream (H4)', async () => {
+    const slowStream = {
+      async *stream(_id: string, _msg: string, signal?: AbortSignal): AsyncIterable<ChatStreamEvent> {
+        yield { type: 'delta', content: 'Partial', conversationId: '11111111-1111-1111-1111-111111111111' };
+        await new Promise<never>((_, reject) =>
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+        );
+      },
+    };
+
+    await TestBed.configureTestingModule({
+      imports: [ChatComponent],
+      providers: [{ provide: ChatStreamService, useValue: slowStream }],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(ChatComponent);
+    await fixture.whenStable();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const textarea = el.querySelector('textarea')!;
+    textarea.value = 'Hello';
+    textarea.dispatchEvent(new Event('input'));
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await fixture.whenStable();
+
+    const newChatBtn = el.querySelector('.new-chat-btn') as HTMLButtonElement;
+    newChatBtn.click();
+    await fixture.whenStable();
+
+    expect(el.querySelectorAll('.message').length).toBe(0);
+    expect(el.textContent).not.toContain('(stopped)');
   });
 });

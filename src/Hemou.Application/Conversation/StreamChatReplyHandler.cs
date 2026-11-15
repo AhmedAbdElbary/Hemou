@@ -57,6 +57,7 @@ public sealed class StreamChatReplyHandler(
         var packedChunks = new List<PackedEvidenceChunk>();
         var citations = new List<CitationEventDto>();
         var verifiedChunkIds = new HashSet<Guid>();
+        var structuredRowLines = new List<(Guid ChunkId, string Line)>();
         string? structuredRowsText = null;
 
         var structuredQuery = structuredQuestionDetector.TryDetect(
@@ -74,7 +75,7 @@ public sealed class StreamChatReplyHandler(
                 return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
             }
 
-            structuredRowsText = FormatStructuredRows(structuredResult.Rows, packedChunks, citations, verifiedChunkIds);
+            structuredRowsText = FormatStructuredRows(structuredResult.Rows, packedChunks, citations, verifiedChunkIds, structuredRowLines);
             if (packedChunks.Count == 0)
             {
                 await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
@@ -136,10 +137,24 @@ public sealed class StreamChatReplyHandler(
             structuredRowsText,
             ragSettings);
 
-        if (budget.IncludedChunks.Count == 0 && string.IsNullOrWhiteSpace(budget.TruncatedStructuredRowsText))
+        var includedChunkIds = budget.IncludedChunks.Select(c => c.ChunkId).ToHashSet();
+        var includedCitations = citations
+            .Where(c => includedChunkIds.Contains(c.ChunkId))
+            .ToArray();
+
+        // H2: Never call the LLM with zero surviving citations on either hybrid or structured paths.
+        if (includedCitations.Length == 0)
         {
             await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
             return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+        }
+
+        if (structuredRowLines.Count > 0)
+        {
+            var keptLines = structuredRowLines
+                .Where(r => includedChunkIds.Contains(r.ChunkId))
+                .Select(r => r.Line);
+            budget = budget with { TruncatedStructuredRowsText = string.Join('\n', keptLines) };
         }
 
         var builtPrompt = promptBuilder.Build(command.SystemPrompt, command.Message, budget);
@@ -159,11 +174,6 @@ public sealed class StreamChatReplyHandler(
 
         chatMessages.Add(new ChatMessage(ChatRole.User, builtPrompt.UserMessage));
 
-        var includedChunkIds = budget.IncludedChunks.Select(c => c.ChunkId).ToHashSet();
-        var includedCitations = citations
-            .Where(c => includedChunkIds.Contains(c.ChunkId))
-            .ToArray();
-
         return await StreamDirectAsync(
             chatMessages,
             command.ModelId,
@@ -171,11 +181,15 @@ public sealed class StreamChatReplyHandler(
             ragSettings,
             convId,
             includedCitations,
-            (assistantText, ct) => PersistTurnAsync(
-                existingConversation,
+            persistUserTurnAsync: ct => PersistUserTurnAsync(
+                existingConversation is not null,
                 convId,
                 ownerPrincipal,
                 command.Message,
+                ct),
+            persistAssistantTurnAsync: (assistantText, ct) => PersistAssistantTurnAsync(
+                convId,
+                ownerPrincipal,
                 assistantText,
                 includedCitations,
                 verifiedChunkIds,
@@ -208,7 +222,8 @@ public sealed class StreamChatReplyHandler(
         IReadOnlyList<StructuredMetadataRowDto> rows,
         List<PackedEvidenceChunk> packedChunks,
         List<CitationEventDto> citations,
-        HashSet<Guid> verifiedChunkIds)
+        HashSet<Guid> verifiedChunkIds,
+        List<(Guid ChunkId, string Line)> structuredRowLines)
     {
         var sb = new StringBuilder();
         foreach (var row in rows)
@@ -218,9 +233,11 @@ public sealed class StreamChatReplyHandler(
                 continue;
 
             var fieldsText = string.Join(", ", row.Metadata.Select(kv => $"{kv.Key}={kv.Value}"));
-            sb.AppendLine(CultureInfo.InvariantCulture, $"- {row.Title} ({row.DocumentType}, Rev {row.RevisionLabel ?? "N/A"}): {fieldsText}");
+            var line = string.Create(CultureInfo.InvariantCulture, $"- {row.Title} ({row.DocumentType}, Rev {row.RevisionLabel ?? "N/A"}): {fieldsText}");
+            sb.AppendLine(line);
 
             var ev = row.Evidence[0];
+            structuredRowLines.Add((ev.ChunkId, line));
             verifiedChunkIds.Add(ev.ChunkId);
             var header = BuildCitationHeader(row.Title, row.RevisionLabel, ev.Locator.SectionPath, ev.Locator.PageNumber);
             packedChunks.Add(new PackedEvidenceChunk(
@@ -360,6 +377,90 @@ public sealed class StreamChatReplyHandler(
         }
     }
 
+    private async Task PersistUserTurnAsync(
+        bool isExistingConversation,
+        Guid convId,
+        string ownerPrincipal,
+        string userMessage,
+        CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+            var conv = isExistingConversation
+                ? await conversationRepository.GetAsync(convId, cancellationToken)
+                : null;
+
+            if (conv is null)
+            {
+                var title = userMessage.Trim();
+                if (title.Length > 80)
+                    title = title[..80];
+
+                conv = Domain.Conversation.Conversation.Create(convId, ownerPrincipal, title);
+                conversationRepository.Add(conv);
+            }
+
+            conv.AppendUserMessage(ownerPrincipal, Guid.NewGuid(), userMessage);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    private async Task PersistAssistantTurnAsync(
+        Guid convId,
+        string ownerPrincipal,
+        string assistantText,
+        IReadOnlyList<CitationEventDto> citations,
+        IReadOnlySet<Guid> verifiedChunkIds,
+        CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+            var conv = await conversationRepository.GetAsync(convId, cancellationToken);
+            if (conv is null)
+                return;
+
+            var domainCitations = citations.Select(c => new Citation(
+                c.ChunkId,
+                c.DocumentId,
+                c.Title,
+                c.DocNumber,
+                c.Revision,
+                c.Clause,
+                c.Page,
+                c.BboxLeft,
+                c.BboxBottom,
+                c.BboxRight,
+                c.BboxTop,
+                c.QuoteSnippet)).ToArray();
+
+            var assistantMessage = conv.AppendAssistantMessage(
+                ownerPrincipal,
+                Guid.NewGuid(),
+                assistantText,
+                domainCitations,
+                verifiedChunkIds);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (domainCitations.Length > 0)
+                await conversationRepository.SaveCitationsAsync(assistantMessage.Id, domainCitations, cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
     private async Task<StreamChatReplyResult> StreamDirectAsync(
         List<ChatMessage> messages,
         string modelId,
@@ -367,7 +468,8 @@ public sealed class StreamChatReplyHandler(
         ConversationRagSettings ragSettings,
         Guid? conversationId,
         IReadOnlyList<CitationEventDto>? citations,
-        Func<string, CancellationToken, Task>? persistTurnAsync,
+        Func<CancellationToken, Task>? persistUserTurnAsync,
+        Func<string, CancellationToken, Task>? persistAssistantTurnAsync,
         CancellationToken cancellationToken)
     {
         var options = new ChatOptions
@@ -403,6 +505,10 @@ public sealed class StreamChatReplyHandler(
             return StreamChatReplyResult.FailedBeforeFirstToken(ex);
         }
 
-        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistTurnAsync);
+        // H3: Persist conversation + user message before streaming starts so Stop/mid-stream errors never leave an unsaved ID.
+        if (persistUserTurnAsync is not null)
+            await persistUserTurnAsync(cancellationToken);
+
+        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync);
     }
 }

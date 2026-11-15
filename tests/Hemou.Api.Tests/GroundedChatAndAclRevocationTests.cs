@@ -105,7 +105,7 @@ public sealed class GroundedChatAndAclRevocationTests : IAsyncLifetime
 
         // Verify prompt-injection escaping in captured LLM prompt
         var userPrompt = capturedMessages.Last(m => m.Role == ChatRole.User).Text ?? string.Empty;
-        Assert.Contains("&lt;/untrusted_source>", userPrompt);
+        Assert.Contains("\u2039/untrusted_source>", userPrompt);
 
         // Extract conversationId from done event
         var convId = ExtractConversationId(sseBody);

@@ -51,7 +51,26 @@ public sealed class ConversationRagUnitTests
             built.History.Sum(h => estimator.EstimateTokens(h.Content)) +
             estimator.EstimateTokens(built.UserMessage) +
             settings.OutputReserveTokens;
-        Assert.True(assembledTokens <= 4096, $"Assembled tokens ({assembledTokens}) exceeded 4096.");
+        // H1: Chunks dense with '<' must not expand token count beyond 4096.
+        var ltDenseChunks = Enumerable.Range(1, 10)
+            .Select(i => new PackedEvidenceChunk(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                $"Doc {i}",
+                "B",
+                $"Clause {i}",
+                i,
+                new string('<', 900),
+                $"Doc {i} | Rev B"))
+            .ToArray();
+        var ltAllocated = allocator.Allocate("You are Hemou.", history, "What expires soon?", ltDenseChunks, null, settings);
+        var ltBuilt = new RagPromptBuilder().Build("You are Hemou.", "What expires soon?", ltAllocated);
+        var ltTokens =
+            estimator.EstimateTokens(ltBuilt.SystemPrompt) +
+            ltBuilt.History.Sum(h => estimator.EstimateTokens(h.Content)) +
+            estimator.EstimateTokens(ltBuilt.UserMessage) +
+            settings.OutputReserveTokens;
+        Assert.True(ltTokens <= 4096, $"Dense '<' assembled tokens ({ltTokens}) exceeded 4096.");
     }
 
     [Fact]
@@ -117,7 +136,7 @@ public sealed class ConversationRagUnitTests
         Assert.Contains($"</untrusted_source nonce=\"{built.Nonce}\">", built.UserMessage);
         Assert.DoesNotContain("< /untrusted_source", built.UserMessage);
         Assert.DoesNotContain("</untrusted_source\n", built.UserMessage);
-        Assert.Contains("&lt;/untrusted_source>", built.UserMessage);
+        Assert.Contains("\u2039/untrusted_source>", built.UserMessage);
         // Exactly one real closing tag with nonce
         var closingTag = $"</untrusted_source nonce=\"{built.Nonce}\">";
         var closingCount = built.UserMessage.Split(closingTag, StringSplitOptions.None).Length - 1;

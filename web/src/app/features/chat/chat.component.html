@@ -14,7 +14,9 @@
 
     <app-chat-filter-bar [filter]="filter()" (filterChange)="onFilterChange($event)" />
 
-    <section class="messages" #messageList aria-live="polite" aria-atomic="false">
+    <div class="sr-only" aria-live="polite" aria-atomic="true">{{ liveAnnouncement() }}</div>
+
+    <section class="messages" #messageList>
       @for (message of messages(); track $index) {
         <article
           class="message"
@@ -28,8 +30,8 @@
           @if (message.isRedacted) {
             <div class="redacted-banner" role="status">{{ i18n.t('chat.redactedNotice') }}</div>
           } @else if (message.text) {
-            @if (message.role === 'assistant' && !message.isError) {
-              <div class="text markdown-body" [innerHTML]="renderMarkdown(message.text)"></div>
+            @if (message.renderedHtml) {
+              <div class="text markdown-body" [innerHTML]="message.renderedHtml"></div>
             } @else {
               <div class="text">{{ message.text }}</div>
             }

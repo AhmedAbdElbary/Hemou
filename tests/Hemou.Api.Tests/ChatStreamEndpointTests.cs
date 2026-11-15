@@ -182,6 +182,15 @@ public sealed class ChatStreamEndpointTests
         Assert.Equal(2, events.Count);
         Assert.Equal("delta", events[0].EventType);
         Assert.Equal(("error", """{"type":"error","content":"The AI provider stopped responding. Please try again.","modelId":"llama3.2:3b"}"""), events[1]);
+
+        // H3: Even after mid-stream error on first turn, conversation + user message were persisted so follow-up does NOT 404.
+        using var d0 = JsonDocument.Parse(events[0].Data);
+        var convId = d0.RootElement.GetProperty("conversationId").GetString()!;
+        baseFactory.ChatClient.StreamHandler = null;
+        using var followUp = await client.PostAsJsonAsync(
+            "/api/chat/stream",
+            new { conversationId = convId, message = "Follow up" });
+        Assert.Equal(HttpStatusCode.OK, followUp.StatusCode);
     }
 
     [Fact]

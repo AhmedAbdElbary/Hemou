@@ -34,6 +34,7 @@ export class ChatComponent implements OnInit {
   private readonly messageList = viewChild.required<ElementRef<HTMLElement>>('messageList');
   private abortController: AbortController | null = null;
   private lastFocusedElement: HTMLElement | null = null;
+  private streamGeneration = 0;
 
   // G2: Start with empty conversationId on first turn and reuse server-assigned ID from SSE.
   protected readonly conversationId = signal('');
@@ -43,6 +44,7 @@ export class ChatComponent implements OnInit {
   protected readonly messages = signal<ChatMessage[]>([]);
   protected readonly isStreaming = signal(false);
   protected readonly draft = signal('');
+  protected readonly liveAnnouncement = signal('');
   protected readonly canSend = computed(() => !this.isStreaming() && this.draft().trim().length > 0);
 
   constructor() {
@@ -74,28 +76,37 @@ export class ChatComponent implements OnInit {
   }
 
   protected newChat(): void {
+    this.streamGeneration++;
     this.stop();
+    this.isStreaming.set(false);
     this.conversationId.set('');
     this.messages.set([]);
     this.activeCitation.set(null);
+    this.liveAnnouncement.set('');
   }
 
   protected selectConversation(id: string): void {
     if (!this.conversationService) {
       return;
     }
+    this.streamGeneration++;
     this.stop();
+    this.isStreaming.set(false);
     this.activeCitation.set(null);
     this.conversationService.get(id).subscribe({
       next: (detail) => {
         this.conversationId.set(detail.id);
         this.messages.set(
-          detail.messages.map((m) => ({
-            role: m.role,
-            text: m.content,
-            citations: m.citations,
-            isRedacted: m.content.includes(REDACTED_MARKER),
-          })),
+          detail.messages.map((m) => {
+            const isRedacted = m.content.includes(REDACTED_MARKER);
+            return {
+              role: m.role,
+              text: m.content,
+              renderedHtml: m.role === 'assistant' && !isRedacted ? this.renderMarkdown(m.content) : undefined,
+              citations: m.citations,
+              isRedacted,
+            };
+          }),
         );
       },
       error: () => undefined,
@@ -142,7 +153,9 @@ export class ChatComponent implements OnInit {
       return;
     }
 
+    const gen = ++this.streamGeneration;
     this.draft.set('');
+    this.liveAnnouncement.set('');
     this.messages.update((messages) => [
       ...messages,
       { role: 'user', text },
@@ -159,7 +172,11 @@ export class ChatComponent implements OnInit {
         controller.signal,
         this.filter(),
       )) {
-        if (event.conversationId) {
+        if (gen !== this.streamGeneration) {
+          return;
+        }
+
+        if (event.conversationId && !this.conversationId()) {
           this.conversationId.set(event.conversationId);
         }
 
@@ -172,22 +189,39 @@ export class ChatComponent implements OnInit {
             citations: [...(m.citations ?? []), cit],
           }));
         } else if (event.type === 'error') {
-          this.markLastAsError(event.content || 'The assistant reported an error.');
+          const errMsg = event.content || 'The assistant reported an error.';
+          this.markLastAsError(errMsg);
+          this.liveAnnouncement.set(errMsg);
           break;
         } else if (event.type === 'done') {
+          this.updateLastMessage((m) => ({
+            ...m,
+            renderedHtml: m.text ? this.renderMarkdown(m.text) : undefined,
+          }));
+          const last = this.messages()[this.messages().length - 1];
+          if (last?.text) {
+            this.liveAnnouncement.set(last.text);
+          }
           this.refreshConversations();
           break;
         }
       }
     } catch (error) {
+      if (gen !== this.streamGeneration) {
+        return;
+      }
       if (controller.signal.aborted) {
         this.updateLastMessage((m) => ({ ...m, stopped: true }));
       } else {
-        this.markLastAsError(ChatComponent.describeError(error));
+        const errText = ChatComponent.describeError(error);
+        this.markLastAsError(errText);
+        this.liveAnnouncement.set(errText);
       }
     } finally {
-      this.abortController = null;
-      this.isStreaming.set(false);
+      if (gen === this.streamGeneration) {
+        this.abortController = null;
+        this.isStreaming.set(false);
+      }
     }
   }
 
@@ -203,7 +237,9 @@ export class ChatComponent implements OnInit {
   }
 
   private updateLastMessage(change: (message: ChatMessage) => ChatMessage): void {
-    this.messages.update((messages) => [...messages.slice(0, -1), change(messages[messages.length - 1])]);
+    this.messages.update((messages) =>
+      messages.length === 0 ? messages : [...messages.slice(0, -1), change(messages[messages.length - 1])],
+    );
   }
 
   private markLastAsError(errorText: string): void {

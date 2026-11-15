@@ -75,8 +75,8 @@ public sealed class RagPromptBuilder
         if (string.IsNullOrEmpty(text))
             return string.Empty;
 
-        // Neutralize every '<' so spoofed tags like "< /untrusted_source>" or "</untrusted_source\n..." cannot close the block.
-        var escaped = text.Replace("<", "&lt;", StringComparison.Ordinal);
+        // H1: Single-char replacement (U+2039) neutralizes '<' without expanding token length.
+        var escaped = text.Replace('<', '\u2039');
         return escaped.Replace(nonce, "[escaped-nonce]", StringComparison.OrdinalIgnoreCase);
     }
 }
