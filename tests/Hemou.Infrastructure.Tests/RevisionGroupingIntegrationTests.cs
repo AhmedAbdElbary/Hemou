@@ -1019,6 +1019,12 @@ public sealed class RevisionGroupingIntegrationTests(PostgresContainerFixture po
 
         public Task DeleteDocumentChunksAsync(Guid documentId, CancellationToken cancellationToken = default) =>
             inner.DeleteDocumentChunksAsync(documentId, cancellationToken);
+
+        public Task UpsertDocumentMetadataAsync(DocumentMetadataProjectionInput metadata, CancellationToken cancellationToken = default) =>
+            inner.UpsertDocumentMetadataAsync(metadata, cancellationToken);
+
+        public Task DeleteDocumentMetadataAsync(Guid documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteDocumentMetadataAsync(documentId, cancellationToken);
     }
 
     private sealed class BarrierMetadataExtractor(

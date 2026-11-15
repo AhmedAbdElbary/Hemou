@@ -605,5 +605,11 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
 
         public Task DeleteDocumentChunksAsync(Guid documentId, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task UpsertDocumentMetadataAsync(DocumentMetadataProjectionInput metadata, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task DeleteDocumentMetadataAsync(Guid documentId, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }

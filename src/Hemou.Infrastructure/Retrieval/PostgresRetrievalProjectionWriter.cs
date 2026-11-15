@@ -117,6 +117,11 @@ public sealed class PostgresRetrievalProjectionWriter(
             UPDATE retrieval.chunks
             SET allowed_principals = @allowed_principals
             WHERE document_id = @document_id;
+
+            UPDATE retrieval.document_metadata
+            SET allowed_principals = @allowed_principals,
+                updated_at = now()
+            WHERE document_id = @document_id;
             """,
             connection,
             transaction);
@@ -148,6 +153,12 @@ public sealed class PostgresRetrievalProjectionWriter(
             SET is_current_revision = @is_current_revision,
                 document_type = COALESCE(@document_type, document_type)
             WHERE document_id = ANY(@document_ids);
+
+            UPDATE retrieval.document_metadata
+            SET is_current_revision = @is_current_revision,
+                document_type = COALESCE(@document_type, document_type),
+                updated_at = now()
+            WHERE document_id = ANY(@document_ids);
             """,
             connection,
             transaction);
@@ -171,6 +182,74 @@ public sealed class PostgresRetrievalProjectionWriter(
     {
         var (connection, transaction) = RequireActiveTransaction();
         await DeleteDocumentChunksInternalAsync(connection, transaction, documentId, cancellationToken);
+    }
+
+    public async Task UpsertDocumentMetadataAsync(
+        DocumentMetadataProjectionInput metadata,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ArgumentNullException.ThrowIfNull(metadata.AllowedPrincipals);
+        ArgumentNullException.ThrowIfNull(metadata.Metadata);
+
+        if (metadata.AllowedPrincipals.Count == 0)
+            throw new ArgumentException("AllowedPrincipals cannot be empty (deny-by-default).", nameof(metadata));
+
+        var (connection, transaction) = RequireActiveTransaction();
+        var principalsArray = metadata.AllowedPrincipals.ToArray();
+
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO retrieval.document_metadata
+                (document_id, source, title, document_type, revision_label, is_current_revision, allowed_principals, metadata, updated_at)
+            VALUES
+                (@document_id, @source, @title, @document_type, @revision_label, @is_current_revision, @allowed_principals, @metadata, now())
+            ON CONFLICT (document_id) DO UPDATE SET
+                source = EXCLUDED.source,
+                title = EXCLUDED.title,
+                document_type = EXCLUDED.document_type,
+                revision_label = EXCLUDED.revision_label,
+                is_current_revision = EXCLUDED.is_current_revision,
+                allowed_principals = EXCLUDED.allowed_principals,
+                metadata = EXCLUDED.metadata,
+                updated_at = now();
+            """,
+            connection,
+            transaction);
+
+        cmd.Parameters.AddWithValue("document_id", metadata.DocumentId);
+        cmd.Parameters.AddWithValue("source", metadata.Source);
+        cmd.Parameters.AddWithValue("title", metadata.Title);
+        cmd.Parameters.AddWithValue("document_type", string.IsNullOrWhiteSpace(metadata.DocumentType) ? "Generic" : metadata.DocumentType.Trim());
+        cmd.Parameters.Add(new NpgsqlParameter("revision_label", NpgsqlDbType.Text)
+        {
+            Value = string.IsNullOrWhiteSpace(metadata.RevisionLabel) ? DBNull.Value : metadata.RevisionLabel.Trim()
+        });
+        cmd.Parameters.AddWithValue("is_current_revision", metadata.IsCurrentRevision);
+        cmd.Parameters.Add(new NpgsqlParameter("allowed_principals", NpgsqlDbType.Array | NpgsqlDbType.Text)
+        {
+            Value = principalsArray
+        });
+        cmd.Parameters.Add(new NpgsqlParameter("metadata", NpgsqlDbType.Jsonb)
+        {
+            Value = JsonSerializer.Serialize(metadata.Metadata, JsonOptions)
+        });
+
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task DeleteDocumentMetadataAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default)
+    {
+        var (connection, transaction) = RequireActiveTransaction();
+
+        await using var cmd = new NpgsqlCommand(
+            "DELETE FROM retrieval.document_metadata WHERE document_id = @document_id;",
+            connection,
+            transaction);
+        cmd.Parameters.AddWithValue("document_id", documentId);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private (NpgsqlConnection Connection, NpgsqlTransaction Transaction) RequireActiveTransaction()

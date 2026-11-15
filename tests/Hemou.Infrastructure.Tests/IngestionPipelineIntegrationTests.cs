@@ -844,6 +844,16 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
             Guid documentId,
             CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task UpsertDocumentMetadataAsync(
+            DocumentMetadataProjectionInput metadata,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task DeleteDocumentMetadataAsync(
+            Guid documentId,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     private sealed class BlockingEmbeddingGenerator(

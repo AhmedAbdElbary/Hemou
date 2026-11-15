@@ -177,6 +177,7 @@ public sealed class IngestDocumentService(
         doc.MarkDeleted();
         documentRepository.Remove(doc);
         await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+        await projectionWriter.DeleteDocumentMetadataAsync(doc.Id, cancellationToken);
 
         if (groupId.HasValue)
             await revisionGroupingService.RecomputeGroupAfterDeletionAsync(groupId.Value, doc.Id, cancellationToken);
@@ -220,6 +221,7 @@ public sealed class IngestDocumentService(
             ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
             doc.MarkUnsupported(initialWarnings.FirstOrDefault());
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            await projectionWriter.DeleteDocumentMetadataAsync(doc.Id, cancellationToken);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
 
@@ -233,6 +235,7 @@ public sealed class IngestDocumentService(
             ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
             doc.MarkUnsupported($"No parser registered for format '{decision.Definition.Name}'.");
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            await projectionWriter.DeleteDocumentMetadataAsync(doc.Id, cancellationToken);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
 
@@ -255,6 +258,7 @@ public sealed class IngestDocumentService(
             var ocrWarnings = initialWarnings.Concat(parseOutcome.Document?.Warnings ?? []).ToArray();
             doc.MarkNeedsOcr(ocrWarnings);
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            await projectionWriter.DeleteDocumentMetadataAsync(doc.Id, cancellationToken);
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
 
@@ -266,6 +270,7 @@ public sealed class IngestDocumentService(
             doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
             ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            await projectionWriter.DeleteDocumentMetadataAsync(doc.Id, cancellationToken);
             doc.MarkFailed(parseOutcome.ErrorMessage ?? "Document parsing failed.");
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
         }
@@ -337,6 +342,7 @@ public sealed class IngestDocumentService(
         if (!succeeded)
         {
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
+            await projectionWriter.DeleteDocumentMetadataAsync(doc.Id, cancellationToken);
             doc.MarkFailed("Embedding generation failed.");
             return new FileIngestionResult(FileIngestionOutcome.Failed, 0);
         }
@@ -346,6 +352,18 @@ public sealed class IngestDocumentService(
             await projectionWriter.DeleteDocumentChunksAsync(doc.Id, cancellationToken);
             if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
                 needsReview = true;
+
+            await projectionWriter.UpsertDocumentMetadataAsync(
+                new DocumentMetadataProjectionInput(
+                    doc.Id,
+                    doc.Source,
+                    doc.Title,
+                    doc.DocumentType,
+                    doc.RevisionLabel,
+                    doc.IsCurrentRevision,
+                    aclStrings,
+                    doc.Metadata),
+                cancellationToken);
 
             if (needsReview)
                 doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);
@@ -363,6 +381,18 @@ public sealed class IngestDocumentService(
 
         if (await revisionGroupingService.GroupAndSyncRevisionAsync(doc, cancellationToken))
             needsReview = true;
+
+        await projectionWriter.UpsertDocumentMetadataAsync(
+            new DocumentMetadataProjectionInput(
+                doc.Id,
+                doc.Source,
+                doc.Title,
+                doc.DocumentType,
+                doc.RevisionLabel,
+                doc.IsCurrentRevision,
+                aclStrings,
+                doc.Metadata),
+            cancellationToken);
 
         if (needsReview)
             doc.MarkNeedsReview(profile.EmbeddingModel, profile.Name);

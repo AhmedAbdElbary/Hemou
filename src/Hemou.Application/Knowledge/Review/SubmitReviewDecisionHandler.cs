@@ -19,7 +19,8 @@ public sealed class SubmitReviewDecisionHandler(
     IDocumentParserResolver parserResolver,
     IRevisionGroupingService revisionGroupingService,
     IIndexProfileProvider indexProfileProvider,
-    DocumentChunkIndexingService chunkIndexingService)
+    DocumentChunkIndexingService chunkIndexingService,
+    IRetrievalProjectionWriter projectionWriter)
     : ICommandHandler<SubmitReviewDecisionCommand, Result<ReviewItemDto>>
 {
     public async ValueTask<Result<ReviewItemDto>> Handle(
@@ -120,6 +121,18 @@ public sealed class SubmitReviewDecisionHandler(
 
         if (!ok)
             throw new InvalidOperationException($"Failed to re-embed document '{doc.Id}' during review decision.");
+
+        await projectionWriter.UpsertDocumentMetadataAsync(
+            new DocumentMetadataProjectionInput(
+                doc.Id,
+                doc.Source,
+                doc.Title,
+                doc.DocumentType,
+                doc.RevisionLabel,
+                doc.IsCurrentRevision,
+                aclStrings,
+                doc.Metadata),
+            cancellationToken);
 
         if (command.Decision is ReviewDecision.Accept or ReviewDecision.Correct &&
             doc.Status == DocumentStatus.NeedsReview &&

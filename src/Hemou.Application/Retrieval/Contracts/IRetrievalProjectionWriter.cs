@@ -23,4 +23,12 @@ public interface IRetrievalProjectionWriter
     Task DeleteDocumentChunksAsync(
         Guid documentId,
         CancellationToken cancellationToken = default);
+
+    Task UpsertDocumentMetadataAsync(
+        DocumentMetadataProjectionInput metadata,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteDocumentMetadataAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default);
 }
