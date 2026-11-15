@@ -31,9 +31,10 @@ public sealed class StreamChatReplyHandler(
     {
         var principals = command.CallerPrincipals?.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray() ?? [];
         var hasGuidConvId = Guid.TryParse(command.ConversationId, out var requestedConvId) && requestedConvId != Guid.Empty;
+        var isLegacyNonGuidConversation = !string.IsNullOrWhiteSpace(command.ConversationId) && !hasGuidConvId;
 
-        // M0/M1 compatibility path when no caller principals are configured and conversationId is a legacy non-GUID string
-        if (principals.Length == 0 && !hasGuidConvId)
+        // M0/M1 compatibility path when conversationId is a legacy non-GUID string (e.g. "conv-1")
+        if (isLegacyNonGuidConversation)
         {
             return await StreamDirectAsync(
                 [new ChatMessage(ChatRole.System, command.SystemPrompt), new ChatMessage(ChatRole.User, command.Message)],
@@ -341,7 +342,7 @@ public sealed class StreamChatReplyHandler(
                 c.BboxTop,
                 c.QuoteSnippet)).ToArray();
 
-            conv.AppendAssistantMessage(
+            var assistantMessage = conv.AppendAssistantMessage(
                 ownerPrincipal,
                 Guid.NewGuid(),
                 assistantText,
@@ -349,6 +350,8 @@ public sealed class StreamChatReplyHandler(
                 verifiedChunkIds);
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (domainCitations.Length > 0)
+                await conversationRepository.SaveCitationsAsync(assistantMessage.Id, domainCitations, cancellationToken);
             await unitOfWork.CommitAsync(cancellationToken);
         }
         catch

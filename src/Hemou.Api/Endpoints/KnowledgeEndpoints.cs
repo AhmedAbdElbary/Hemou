@@ -89,6 +89,17 @@ public static class KnowledgeEndpoints
             return chunks is null ? Results.NotFound() : Results.Ok(chunks);
         });
 
+        group.MapGet("/{id:guid}/preview", async (
+            Guid id,
+            IMediator mediator,
+            IOptions<IngestionOptions> ingestionOptions,
+            CancellationToken ct) =>
+        {
+            var principals = ingestionOptions.Value.DevelopmentPrincipals;
+            var preview = await mediator.Send(new GetDocumentPreviewQuery(id, principals), ct);
+            return preview is null ? Results.NotFound() : Results.Ok(preview);
+        });
+
         group.MapGet("/{id:guid}/download", async (
             Guid id,
             IMediator mediator,

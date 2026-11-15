@@ -39,4 +39,10 @@ public sealed class Message
     public string Content { get; private set; }
     public DateTimeOffset CreatedAtUtc { get; private set; }
     public IReadOnlyList<Citation> Citations => _citations;
+
+    public void LoadCitations(IEnumerable<Citation> citations)
+    {
+        _citations.Clear();
+        _citations.AddRange(citations);
+    }
 }
