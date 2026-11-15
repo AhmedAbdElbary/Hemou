@@ -103,13 +103,24 @@ describe('M3 Chat Security, A11y & i18n', () => {
     chip.click();
     await fixture.whenStable();
 
-    const drawer = el.querySelector('[role="dialog"]');
+    const drawer = el.querySelector('[role="dialog"]')!;
     expect(drawer).not.toBeNull();
-    expect(drawer?.innerHTML).not.toContain('<script');
+    expect(drawer.innerHTML).not.toContain('<script');
 
-    drawer?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    // F6: Background is inert; Shift+Tab on first focusable wraps to last, Tab on last wraps to first
+    expect(el.querySelector('main.chat')?.hasAttribute('inert')).toBe(true);
+    const downloadLink = drawer.querySelector('.download-link') as HTMLAnchorElement;
+    const closeBtn = drawer.querySelector('.close-btn') as HTMLButtonElement;
+    downloadLink.focus();
+    drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true }));
+    expect(document.activeElement).toBe(closeBtn);
+    drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: false }));
+    expect(document.activeElement).toBe(downloadLink);
+
+    drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await fixture.whenStable();
     expect(el.querySelector('[role="dialog"]')).toBeNull();
+    expect(el.querySelector('main.chat')?.hasAttribute('inert')).toBe(false);
   });
 
   it('ignores stale abort when newChat() is clicked mid-stream (H4)', async () => {

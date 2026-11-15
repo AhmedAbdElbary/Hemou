@@ -16,7 +16,7 @@
 
 3. **RRF Fusion & Local ONNX Cross-Encoder Reranking:**
    - `RrfFusionRanker` uses 1-based ranks, `k=60`, configurable weights (supporting `0` for one branch), chunk deduplication, and deterministic tie-breaks (`RrfScore` desc → `VectorScore` desc → `FtsScore` desc → `ChunkId` asc).
-   - `OnnxCrossEncoderReranker` uses `Microsoft.ML.OnnxRuntime` (MIT) with quantized `cross-encoder/ms-marco-MiniLM-L6-v2` (Apache-2.0) provisioned into a read-only model volume, startup SHA-256 checksum validation (`model.onnx`, `tokenizer.json`, `config.json`), bounded candidates/sequence/threads/concurrency, and graceful timeout fallback to RRF order.
+   - `OnnxCrossEncoderReranker` uses `Microsoft.ML.OnnxRuntime` (MIT) with quantized `cross-encoder/ms-marco-MiniLM-L6-v2` (Apache-2.0) provisioned into a read-only model volume (`scripts/download-reranker-model.ps1` with pinned HuggingFace commit + SHA-256 manifest + `-VerifyOnly` offline mode), startup SHA-256 checksum validation (`model.onnx`, `tokenizer.json`, `config.json`), bounded candidates/sequence/threads/concurrency, and graceful timeout fallback to RRF order (`RunOptions.Terminate = true` + `WaitAsync` deadline race). Note: the CI benchmark uses a fake `ICrossEncoderScorer` and native ONNX CPU/RSS calibration was not measured against real model weights.
 
 4. **Abstention Semantics (Separate from RRF):**
    - `AbstentionPolicy` decides from the calibrated reranker score threshold (`Hemou:Chat:AbstentionRerankerThreshold`), or when the reranker is disabled/timed out, from minimum vector similarity AND keyword (FTS) hit — **never** from RRF scores.

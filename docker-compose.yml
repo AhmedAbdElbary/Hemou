@@ -48,6 +48,8 @@ services:
       Hemou__Persistence__RunMigrationsOnStartup: "true"
       Hemou__Ingestion__EnableAdminEndpoints: "false"
       Hemou__BlobStore__LocalRootPath: /app/data/blobs
+      Hemou__Retrieval__Reranker__ModelPath: /models/reranker
+      Hemou__Retrieval__Reranker__Enabled: "false"
       Hemou__Ai__Endpoint: http://ollama:11434
       Hemou__Ai__ChatModel: ${HEMOU_AI_CHAT_MODEL:?HEMOU_AI_CHAT_MODEL is required}
       Hemou__Ai__EmbeddingModel: ${HEMOU_AI_EMBEDDING_MODEL:?HEMOU_AI_EMBEDDING_MODEL is required}
@@ -57,6 +59,7 @@ services:
       - "127.0.0.1:${HEMOU_API_PORT:?HEMOU_API_PORT is required}:8080"
     volumes:
       - hemou_blob_data:/app/data/blobs
+      - ${HEMOU_RERANKER_MODELS_PATH:-./.data/models/reranker}:/models/reranker:ro
     depends_on:
       postgres:
         condition: service_healthy

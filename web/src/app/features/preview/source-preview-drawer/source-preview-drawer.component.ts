@@ -32,6 +32,7 @@ export class SourcePreviewDrawerComponent {
   readonly documentId = input<string | null>(null);
   readonly closed = output<void>();
 
+  protected readonly drawerEl = viewChild<ElementRef<HTMLElement>>('drawerEl');
   protected readonly closeBtn = viewChild<ElementRef<HTMLButtonElement>>('closeBtn');
   protected readonly preview = signal<DocumentPreviewDto | null>(null);
   protected readonly loading = signal(false);
@@ -120,6 +121,35 @@ export class SourcePreviewDrawerComponent {
     if (event.key === 'Escape') {
       event.stopPropagation();
       this.closed.emit();
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      const container = this.drawerEl()?.nativeElement;
+      if (!container) {
+        return;
+      }
+
+      const focusables = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true');
+
+      if (focusables.length === 0) {
+        return;
+      }
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
   }
 }

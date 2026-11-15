@@ -20,9 +20,22 @@
     "send": "Send",
     "stop": "Stop",
     "redactedNotice": "Access to a cited source was revoked; this response has been redacted.",
+    "errors": {
+      "assistantError": "The assistant reported an error.",
+      "requestFailedPrefix": "Request failed (HTTP",
+      "unreachable": "Could not reach the Hemou API. Check that the backend is running and try again.",
+      "streamGeneric": "Something went wrong while streaming the response.",
+      "noDetails": "No details provided."
+    },
     "filters": {
       "documentType": "Document type",
       "allTypes": "All types",
+      "types": {
+        "drawing": "Drawing",
+        "technicalSpecification": "TechnicalSpecification",
+        "certificate": "Certificate",
+        "generic": "Generic"
+      },
       "source": "Source",
       "sourcePlaceholder": "e.g. docs-dev",
       "includeSuperseded": "Include superseded revisions"

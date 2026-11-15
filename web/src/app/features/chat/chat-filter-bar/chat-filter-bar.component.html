@@ -3,10 +3,10 @@
     <span>{{ i18n.t('chat.filters.documentType') }}</span>
     <select [value]="filter().documentType ?? ''" (change)="onTypeChange($event)">
       <option value="">{{ i18n.t('chat.filters.allTypes') }}</option>
-      <option value="Drawing">Drawing</option>
-      <option value="TechnicalSpecification">TechnicalSpecification</option>
-      <option value="Certificate">Certificate</option>
-      <option value="Generic">Generic</option>
+      <option value="Drawing">{{ i18n.t('chat.filters.types.drawing') }}</option>
+      <option value="TechnicalSpecification">{{ i18n.t('chat.filters.types.technicalSpecification') }}</option>
+      <option value="Certificate">{{ i18n.t('chat.filters.types.certificate') }}</option>
+      <option value="Generic">{{ i18n.t('chat.filters.types.generic') }}</option>
     </select>
   </label>
 

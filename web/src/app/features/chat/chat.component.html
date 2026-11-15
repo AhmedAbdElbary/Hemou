@@ -1,5 +1,6 @@
 <div class="chat-shell">
   <app-conversation-sidebar
+    [attr.inert]="activeCitation() ? '' : null"
     [conversations]="conversations()"
     [activeId]="conversationId()"
     (newChat)="newChat()"
@@ -7,7 +8,7 @@
     (renameConversation)="renameConversation($event)"
     (deleteConversation)="deleteConversation($event)" />
 
-  <main class="chat">
+  <main class="chat" [attr.inert]="activeCitation() ? '' : null">
     <header class="chat-header">
       <h1>{{ i18n.t('app.title') }}</h1>
     </header>

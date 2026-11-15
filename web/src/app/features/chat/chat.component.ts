@@ -189,7 +189,7 @@ export class ChatComponent implements OnInit {
             citations: [...(m.citations ?? []), cit],
           }));
         } else if (event.type === 'error') {
-          const errMsg = event.content || 'The assistant reported an error.';
+          const errMsg = event.content || this.i18n.t('chat.errors.assistantError');
           this.markLastAsError(errMsg);
           this.liveAnnouncement.set(errMsg);
           break;
@@ -213,7 +213,7 @@ export class ChatComponent implements OnInit {
       if (controller.signal.aborted) {
         this.updateLastMessage((m) => ({ ...m, stopped: true }));
       } else {
-        const errText = ChatComponent.describeError(error);
+        const errText = this.describeError(error);
         this.markLastAsError(errText);
         this.liveAnnouncement.set(errText);
       }
@@ -246,18 +246,18 @@ export class ChatComponent implements OnInit {
     this.updateLastMessage((m) => ({ ...m, text: m.text ? `${m.text}\n\n${errorText}` : errorText, isError: true }));
   }
 
-  private static describeError(error: unknown): string {
+  private describeError(error: unknown): string {
     if (error instanceof ChatStreamHttpError) {
-      return `Request failed (HTTP ${error.status}): ${ChatComponent.readProblem(error.status, error.body)}`;
+      return `${this.i18n.t('chat.errors.requestFailedPrefix')} ${error.status}): ${this.readProblem(error.status, error.body)}`;
     }
     if (error instanceof TypeError) {
-      return 'Could not reach the Hemou API. Check that the backend is running and try again.';
+      return this.i18n.t('chat.errors.unreachable');
     }
-    return 'Something went wrong while streaming the response.';
+    return this.i18n.t('chat.errors.streamGeneric');
   }
 
   // The API returns ProblemDetails; validation failures (400) carry the message under errors.message.
-  private static readProblem(status: number, body: string): string {
+  private readProblem(status: number, body: string): string {
     let problem: { detail?: unknown; title?: unknown; errors?: { message?: unknown } } | null = null;
     try {
       const parsed: unknown = JSON.parse(body);
@@ -273,6 +273,6 @@ export class ChatComponent implements OnInit {
       problem?.title,
     ];
     const text = candidates.find((c): c is string => typeof c === 'string' && c.trim().length > 0);
-    return text ?? 'No details provided.';
+    return text ?? this.i18n.t('chat.errors.noDetails');
   }
 }
