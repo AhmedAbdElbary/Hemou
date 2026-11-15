@@ -214,6 +214,168 @@ public sealed class HybridSearchIntegrationTests(PostgresContainerFixture postgr
     }
 
     [Fact]
+    public async Task AcM3_2_NaturalHnswScan_AndTinyMaxScanTuplesExactFallback_ZeroLeaks()
+    {
+        // F4: Shape fixture (20k chunks, ~12.5% authorized, nearer restricted vectors) so Postgres picks ix_retrieval_chunks_docs_hnsw NATURALLY without planner flags.
+        const int totalChunks = 20_000;
+        const int authorizedCount = 2_500;
+        const int dims = 1024;
+        var restrictedDocId = Guid.NewGuid();
+        var authorizedDocId = Guid.NewGuid();
+
+        var queryVec = CreateUnitVector(dims, 0, 1.0f);
+        var restrictedVec = new Vector(CreateUnitVector(dims, 0, 1.0f));
+
+        var authorizedVectors = new List<float[]>(authorizedCount);
+        for (var i = 0; i < authorizedCount; i++)
+        {
+            var v = new float[dims];
+            v[0] = 0.90f - (i * 0.0001f);
+            v[1] = 0.43f + (i * 0.0001f);
+            NormalizeInPlace(v);
+            authorizedVectors.Add(v);
+        }
+
+        var dataSource = _provider.GetRequiredService<NpgsqlDataSource>();
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync("TRUNCATE TABLE retrieval.chunks, retrieval.document_metadata;");
+
+            await using (var writer = await conn.BeginBinaryImportAsync(
+                "COPY retrieval.chunks (id, document_id, ordinal, content, locator, embedding, embedding_model, allowed_principals, document_type, is_current_revision, index_profile, token_count) FROM STDIN (FORMAT BINARY)"))
+            {
+                var restrictedPrincipals = new[] { "group:restricted" };
+                var authorizedPrincipals = new[] { "group:engineering" };
+                const string locatorJson = """{"pageNumber":1}""";
+
+                for (var i = 0; i < totalChunks; i++)
+                {
+                    var isAuthorized = i < authorizedCount;
+                    await writer.StartRowAsync();
+                    await writer.WriteAsync(Guid.NewGuid(), NpgsqlTypes.NpgsqlDbType.Uuid);
+                    await writer.WriteAsync(isAuthorized ? authorizedDocId : restrictedDocId, NpgsqlTypes.NpgsqlDbType.Uuid);
+                    await writer.WriteAsync(i, NpgsqlTypes.NpgsqlDbType.Integer);
+                    await writer.WriteAsync(isAuthorized ? $"Authorized spec {i}" : $"Restricted spec {i}", NpgsqlTypes.NpgsqlDbType.Text);
+                    await writer.WriteAsync(locatorJson, NpgsqlTypes.NpgsqlDbType.Jsonb);
+                    await writer.WriteAsync(isAuthorized ? new Vector(authorizedVectors[i]) : restrictedVec, "vector");
+                    await writer.WriteAsync("qwen3-embedding:0.6b", NpgsqlTypes.NpgsqlDbType.Text);
+                    await writer.WriteAsync(isAuthorized ? authorizedPrincipals : restrictedPrincipals, NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text);
+                    await writer.WriteAsync("TechnicalSpecification", NpgsqlTypes.NpgsqlDbType.Text);
+                    await writer.WriteAsync(true, NpgsqlTypes.NpgsqlDbType.Boolean);
+                    await writer.WriteAsync("docs", NpgsqlTypes.NpgsqlDbType.Text);
+                    await writer.WriteAsync(10, NpgsqlTypes.NpgsqlDbType.Integer);
+                }
+
+                await writer.CompleteAsync();
+            }
+
+            await conn.ExecuteAsync("ANALYZE retrieval.chunks;");
+
+            // (a) Verify EXPLAIN naturally picks ix_retrieval_chunks_docs_hnsw with NO planner flags forced
+            await using var tx = await conn.BeginTransactionAsync();
+            await conn.ExecuteAsync("SET LOCAL hnsw.iterative_scan = strict_order; SET LOCAL hnsw.ef_search = 64; SET LOCAL hnsw.max_scan_tuples = 20000;", transaction: tx);
+            var explainLines = new List<string>();
+            await using (var explainCmd = new NpgsqlCommand(
+                """
+                EXPLAIN (FORMAT TEXT)
+                SELECT c.id
+                FROM retrieval.chunks c
+                LEFT JOIN retrieval.document_metadata m ON m.document_id = c.document_id
+                WHERE c.index_profile = 'docs'
+                  AND vector_dims(c.embedding) = 1024
+                  AND c.allowed_principals && @principals
+                  AND (m.document_id IS NULL OR m.allowed_principals && @principals)
+                  AND c.is_current_revision = true
+                ORDER BY c.embedding::vector(1024) <=> @qvec ASC
+                LIMIT 10;
+                """,
+                conn,
+                tx))
+            {
+                explainCmd.Parameters.Add(new NpgsqlParameter("principals", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text)
+                {
+                    Value = new[] { "group:engineering" }
+                });
+                explainCmd.Parameters.AddWithValue("qvec", new Vector(queryVec));
+                await using var reader = await explainCmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    explainLines.Add(reader.GetString(0));
+            }
+            await tx.CommitAsync();
+
+            var explainText = string.Join("\n", explainLines);
+            Assert.Contains("ix_retrieval_chunks_docs_hnsw", explainText, StringComparison.OrdinalIgnoreCase);
+        }
+
+        using var scope = _provider.CreateScope();
+        var readStore = scope.ServiceProvider.GetRequiredService<IHybridSearchReadStore>();
+
+        // (a) Natural HNSW iterative scan path
+        var hnswBatch = await readStore.SearchCandidatesAsync(
+            new HybridReadStoreRequest(
+                QueryText: "",
+                QueryEmbedding: queryVec,
+                IndexProfile: "docs",
+                CallerPrincipals: ["group:engineering"],
+                Filter: RetrievalFilter.Default,
+                CandidateLimit: 10,
+                HnswEfSearchOverride: 64,
+                HnswMaxScanTuplesOverride: 20000));
+
+        Assert.Equal(10, hnswBatch.VectorCandidates.Count);
+        Assert.All(hnswBatch.VectorCandidates, c => Assert.Equal(authorizedDocId, c.DocumentId));
+
+        // (b) Tiny HnswMaxScanTuples -> budget exhausted -> UsedExactFallback=true, exact authorized top-K, 0 leaks
+        var fallbackBatch = await readStore.SearchCandidatesAsync(
+            new HybridReadStoreRequest(
+                QueryText: "",
+                QueryEmbedding: queryVec,
+                IndexProfile: "docs",
+                CallerPrincipals: ["group:engineering"],
+                Filter: RetrievalFilter.Default,
+                CandidateLimit: 10,
+                HnswEfSearchOverride: 10,
+                HnswMaxScanTuplesOverride: 15));
+
+        Assert.True(fallbackBatch.UsedExactFallback);
+        Assert.Equal(10, fallbackBatch.VectorCandidates.Count);
+        Assert.All(fallbackBatch.VectorCandidates, c => Assert.Equal(authorizedDocId, c.DocumentId));
+
+        // Compare recall vs exact kNN
+        await using var verifyConn = await dataSource.OpenConnectionAsync();
+        await using var exactTx = await verifyConn.BeginTransactionAsync();
+        await verifyConn.ExecuteAsync("SET LOCAL enable_indexscan = off; SET LOCAL enable_bitmapscan = off;", transaction: exactTx);
+        var exactTop10 = new HashSet<Guid>();
+        await using (var exactCmd = new NpgsqlCommand(
+            """
+            SELECT c.id
+            FROM retrieval.chunks c
+            WHERE c.index_profile = 'docs'
+              AND vector_dims(c.embedding) = 1024
+              AND c.allowed_principals && @principals
+              AND c.is_current_revision = true
+            ORDER BY c.embedding::vector(1024) <=> @qvec ASC
+            LIMIT 10;
+            """,
+            verifyConn,
+            exactTx))
+        {
+            exactCmd.Parameters.Add(new NpgsqlParameter("principals", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text)
+            {
+                Value = new[] { "group:engineering" }
+            });
+            exactCmd.Parameters.AddWithValue("qvec", new Vector(queryVec));
+            await using var reader = await exactCmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                exactTop10.Add(reader.GetGuid(0));
+        }
+        await exactTx.CommitAsync();
+
+        Assert.Equal(10, fallbackBatch.VectorCandidates.Select(c => c.ChunkId).ToHashSet().Intersect(exactTop10).Count());
+        Assert.True(hnswBatch.VectorCandidates.Select(c => c.ChunkId).ToHashSet().Intersect(exactTop10).Count() >= 8);
+    }
+
+    [Fact]
     public async Task AcM3_3_Filters_CurrentOnlyDefault_IncludeSuperseded_TypeSourceAndMetadata()
     {
         await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
