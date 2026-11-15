@@ -31,20 +31,6 @@ public sealed class StreamChatReplyHandler(
     {
         var principals = command.CallerPrincipals?.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray() ?? [];
         var hasGuidConvId = Guid.TryParse(command.ConversationId, out var requestedConvId) && requestedConvId != Guid.Empty;
-        var isLegacyNonGuidConversation = !string.IsNullOrWhiteSpace(command.ConversationId) && !hasGuidConvId;
-
-        // M0/M1 compatibility path when conversationId is a legacy non-GUID string (e.g. "conv-1")
-        if (isLegacyNonGuidConversation)
-        {
-            return await StreamDirectAsync(
-                [new ChatMessage(ChatRole.System, command.SystemPrompt), new ChatMessage(ChatRole.User, command.Message)],
-                command.ModelId,
-                command.Temperature,
-                conversationId: null,
-                citations: null,
-                persistTurnAsync: null,
-                cancellationToken);
-        }
 
         // Deny-by-default when principals are empty
         if (principals.Length == 0)
@@ -89,6 +75,11 @@ public sealed class StreamChatReplyHandler(
             }
 
             structuredRowsText = FormatStructuredRows(structuredResult.Rows, packedChunks, citations, verifiedChunkIds);
+            if (packedChunks.Count == 0)
+            {
+                await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
+                return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+            }
         }
         else
         {
@@ -145,6 +136,12 @@ public sealed class StreamChatReplyHandler(
             structuredRowsText,
             ragSettings);
 
+        if (budget.IncludedChunks.Count == 0 && string.IsNullOrWhiteSpace(budget.TruncatedStructuredRowsText))
+        {
+            await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
+            return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+        }
+
         var builtPrompt = promptBuilder.Build(command.SystemPrompt, command.Message, budget);
 
         var chatMessages = new List<ChatMessage>(2 + builtPrompt.History.Count)
@@ -164,13 +161,14 @@ public sealed class StreamChatReplyHandler(
 
         var includedChunkIds = budget.IncludedChunks.Select(c => c.ChunkId).ToHashSet();
         var includedCitations = citations
-            .Where(c => includedChunkIds.Contains(c.ChunkId) || structuredRowsText is not null)
+            .Where(c => includedChunkIds.Contains(c.ChunkId))
             .ToArray();
 
         return await StreamDirectAsync(
             chatMessages,
             command.ModelId,
             command.Temperature,
+            ragSettings,
             convId,
             includedCitations,
             (assistantText, ct) => PersistTurnAsync(
@@ -215,38 +213,39 @@ public sealed class StreamChatReplyHandler(
         var sb = new StringBuilder();
         foreach (var row in rows)
         {
+            // G6: Drop rows without an authorized evidence chunk so uncited data never enters prompts/answers.
+            if (row.Evidence.Count == 0)
+                continue;
+
             var fieldsText = string.Join(", ", row.Metadata.Select(kv => $"{kv.Key}={kv.Value}"));
             sb.AppendLine(CultureInfo.InvariantCulture, $"- {row.Title} ({row.DocumentType}, Rev {row.RevisionLabel ?? "N/A"}): {fieldsText}");
 
-            if (row.Evidence.Count > 0)
-            {
-                var ev = row.Evidence[0];
-                verifiedChunkIds.Add(ev.ChunkId);
-                var header = BuildCitationHeader(row.Title, row.RevisionLabel, ev.Locator.SectionPath, ev.Locator.PageNumber);
-                packedChunks.Add(new PackedEvidenceChunk(
-                    ev.ChunkId,
-                    row.DocumentId,
-                    row.Title,
-                    row.RevisionLabel,
-                    ev.Locator.SectionPath,
-                    ev.Locator.PageNumber,
-                    ev.Content,
-                    header));
+            var ev = row.Evidence[0];
+            verifiedChunkIds.Add(ev.ChunkId);
+            var header = BuildCitationHeader(row.Title, row.RevisionLabel, ev.Locator.SectionPath, ev.Locator.PageNumber);
+            packedChunks.Add(new PackedEvidenceChunk(
+                ev.ChunkId,
+                row.DocumentId,
+                row.Title,
+                row.RevisionLabel,
+                ev.Locator.SectionPath,
+                ev.Locator.PageNumber,
+                ev.Content,
+                header));
 
-                citations.Add(new CitationEventDto(
-                    ev.ChunkId,
-                    row.DocumentId,
-                    row.Title,
-                    DocNumber: row.Metadata.TryGetValue("certificate_number", out var certNo) ? certNo : null,
-                    row.RevisionLabel,
-                    ev.Locator.SectionPath,
-                    ev.Locator.PageNumber,
-                    ev.Locator.BboxLeft,
-                    ev.Locator.BboxBottom,
-                    ev.Locator.BboxRight,
-                    ev.Locator.BboxTop,
-                    BuildSnippet(ev.Content)));
-            }
+            citations.Add(new CitationEventDto(
+                ev.ChunkId,
+                row.DocumentId,
+                row.Title,
+                DocNumber: row.Metadata.TryGetValue("certificate_number", out var certNo) ? certNo : null,
+                row.RevisionLabel,
+                ev.Locator.SectionPath,
+                ev.Locator.PageNumber,
+                ev.Locator.BboxLeft,
+                ev.Locator.BboxBottom,
+                ev.Locator.BboxRight,
+                ev.Locator.BboxTop,
+                BuildSnippet(ev.Content)));
         }
 
         return sb.ToString().TrimEnd();
@@ -365,12 +364,21 @@ public sealed class StreamChatReplyHandler(
         List<ChatMessage> messages,
         string modelId,
         float temperature,
+        ConversationRagSettings ragSettings,
         Guid? conversationId,
         IReadOnlyList<CitationEventDto>? citations,
         Func<string, CancellationToken, Task>? persistTurnAsync,
         CancellationToken cancellationToken)
     {
-        var options = new ChatOptions { Temperature = temperature };
+        var options = new ChatOptions
+        {
+            Temperature = temperature,
+            MaxOutputTokens = ragSettings.OutputReserveTokens,
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                ["num_ctx"] = ragSettings.ContextWindowTokens
+            }
+        };
         var updates = chatClient.GetStreamingResponseAsync(messages, options, cancellationToken)
             .GetAsyncEnumerator(cancellationToken);
 

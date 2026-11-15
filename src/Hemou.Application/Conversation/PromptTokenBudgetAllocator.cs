@@ -2,8 +2,6 @@ namespace Hemou.Application.Conversation;
 
 public sealed class PromptTokenBudgetAllocator(IConversationTokenEstimator tokenEstimator)
 {
-    private const int PromptFramingOverheadTokens = 96;
-
     public AllocatedPromptBudget Allocate(
         string systemPrompt,
         IReadOnlyList<ConversationTurnInput> history,
@@ -16,9 +14,10 @@ public sealed class PromptTokenBudgetAllocator(IConversationTokenEstimator token
         ArgumentNullException.ThrowIfNull(chunks);
         ArgumentNullException.ThrowIfNull(settings);
 
+        var framingTokens = tokenEstimator.EstimateTokens(RagPromptBuilder.FramingSample);
         var fixedTokens =
             settings.OutputReserveTokens +
-            PromptFramingOverheadTokens +
+            framingTokens +
             tokenEstimator.EstimateTokens(systemPrompt) +
             tokenEstimator.EstimateTokens(userQuestion);
 
