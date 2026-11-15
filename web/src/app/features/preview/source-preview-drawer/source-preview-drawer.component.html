@@ -1,0 +1,65 @@
+@if (isOpen()) {
+  <aside
+    class="preview-drawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="preview-drawer-title"
+    (keydown)="onKeydown($event)">
+    <header class="drawer-header">
+      <div>
+        <h2 id="preview-drawer-title">
+          {{ preview()?.title ?? citation()?.title ?? i18n.t('preview.title') }}
+        </h2>
+        @if (citation()?.clause || citation()?.page) {
+          <p class="drawer-meta">
+            @if (citation()?.revision) {
+              <span>{{ i18n.t('chat.citations.rev') }} {{ citation()!.revision }}</span>
+            }
+            @if (citation()?.clause) {
+              <span> · {{ citation()!.clause }}</span>
+            }
+            @if (citation()?.page) {
+              <span> · {{ i18n.t('chat.citations.page') }}{{ citation()!.page }}</span>
+            }
+          </p>
+        }
+      </div>
+      <div class="drawer-actions">
+        <a
+          class="download-link"
+          [href]="downloadUrl()"
+          target="_blank"
+          rel="noopener noreferrer">
+          {{ i18n.t('preview.download') }}
+        </a>
+        <button
+          #closeBtn
+          type="button"
+          class="close-btn"
+          [attr.aria-label]="i18n.t('preview.close')"
+          (click)="closed.emit()">
+          ✕
+        </button>
+      </div>
+    </header>
+
+    <div class="drawer-body">
+      @if (loading()) {
+        <p class="status">{{ i18n.t('preview.loading') }}</p>
+      } @else if (error()) {
+        <p class="error" role="alert">{{ error() }}</p>
+      } @else if (preview(); as doc) {
+        @if (doc.previewKind === 'pdf') {
+          <app-pdf-region-viewer
+            [pdfUrl]="pdfUrl()"
+            [pageNumber]="pageNumber()"
+            [highlightBox]="highlightBox()" />
+        } @else if (doc.previewKind === 'markdown') {
+          <div class="markdown-preview" [innerHTML]="sanitizedMarkdownHtml()"></div>
+        } @else {
+          <pre class="text-preview">{{ doc.textContent }}</pre>
+        }
+      }
+    </div>
+  </aside>
+}

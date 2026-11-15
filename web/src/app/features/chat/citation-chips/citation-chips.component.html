@@ -1,0 +1,16 @@
+@if (citations().length > 0) {
+  <div class="citations" role="region" [attr.aria-label]="i18n.t('chat.citations.heading')">
+    <span class="citations-label">{{ i18n.t('chat.citations.heading') }}:</span>
+    <div class="chips">
+      @for (c of citations(); track c.chunkId; let idx = $index) {
+        <button
+          type="button"
+          class="citation-chip"
+          [attr.aria-label]="i18n.t('chat.citations.openPreview') + ': ' + formatLabel(c, idx)"
+          (click)="citationSelected.emit(c)">
+          {{ formatLabel(c, idx) }}
+        </button>
+      }
+    </div>
+  </div>
+}

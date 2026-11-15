@@ -4,6 +4,12 @@ import { ChatStreamEvent } from './chat-stream-event';
 import { ChatStreamHttpError } from './chat-stream-http-error';
 import { SseParser } from './sse-parser';
 
+export interface ChatFilterOptions {
+  documentType?: string | null;
+  source?: string | null;
+  includeSuperseded?: boolean;
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -11,11 +17,22 @@ export class ChatStreamService {
   private readonly url = `${environment.apiBaseUrl}/api/chat/stream`;
 
   // fetch() instead of EventSource so we can POST a body and, later, send an Authorization header.
-  async *stream(conversationId: string, message: string, signal?: AbortSignal): AsyncIterable<ChatStreamEvent> {
+  async *stream(
+    conversationId: string,
+    message: string,
+    signal?: AbortSignal,
+    filter?: ChatFilterOptions,
+  ): AsyncIterable<ChatStreamEvent> {
     const response = await fetch(this.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ conversationId, message }),
+      body: JSON.stringify({
+        conversationId,
+        message,
+        documentType: filter?.documentType || null,
+        source: filter?.source || null,
+        includeSuperseded: filter?.includeSuperseded ?? false,
+      }),
       signal,
     });
 

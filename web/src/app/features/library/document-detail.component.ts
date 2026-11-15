@@ -7,10 +7,11 @@ import {
   DocumentDetail,
   mapKnowledgeHttpError,
 } from '../../core/knowledge/knowledge.models';
+import { SourcePreviewDrawerComponent } from '../preview/source-preview-drawer/source-preview-drawer.component';
 
 @Component({
   selector: 'app-document-detail',
-  imports: [DatePipe, DecimalPipe],
+  imports: [DatePipe, DecimalPipe, SourcePreviewDrawerComponent],
   templateUrl: './document-detail.component.html',
   styleUrl: './document-detail.component.css',
 })
@@ -23,6 +24,7 @@ export class DocumentDetailComponent {
   readonly downloadRequested = output<DocumentDetail>();
 
   protected readonly activeTab = signal<'overview' | 'chunks'>('overview');
+  protected readonly previewOpen = signal(false);
   protected readonly chunks = signal<DocumentChunkDto[]>([]);
   protected readonly chunksLoading = signal(false);
   protected readonly chunksError = signal<string | null>(null);

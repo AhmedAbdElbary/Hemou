@@ -1,20 +1,45 @@
-import { Component, ElementRef, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, OnInit, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ChatMessage } from '../../core/chat/chat-message';
+import { CitationEventDto } from '../../core/chat/chat-stream-event';
 import { ChatStreamHttpError } from '../../core/chat/chat-stream-http-error';
-import { ChatStreamService } from '../../core/chat/chat-stream.service';
+import { ChatFilterOptions, ChatStreamService } from '../../core/chat/chat-stream.service';
+import { ConversationService, ConversationSummaryDto } from '../../core/chat/conversation.service';
+import { I18nService } from '../../core/i18n/i18n.service';
+import { sanitizeMarkdownToHtml } from '../../core/security/markdown-sanitizer';
+import { SourcePreviewDrawerComponent } from '../preview/source-preview-drawer/source-preview-drawer.component';
+import { ChatFilterBarComponent } from './chat-filter-bar/chat-filter-bar.component';
+import { CitationChipsComponent } from './citation-chips/citation-chips.component';
+import { ConversationSidebarComponent } from './conversation-sidebar/conversation-sidebar.component';
+
+const REDACTED_MARKER = '[Content redacted: source access revoked]';
 
 @Component({
   selector: 'app-chat',
-  imports: [],
+  imports: [
+    ConversationSidebarComponent,
+    ChatFilterBarComponent,
+    CitationChipsComponent,
+    SourcePreviewDrawerComponent,
+  ],
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.css',
 })
-export class ChatComponent {
+export class ChatComponent implements OnInit {
   private readonly chatStream = inject(ChatStreamService);
-  private readonly conversationId = crypto.randomUUID();
+  private readonly conversationService = inject(ConversationService, { optional: true });
+  private readonly sanitizer = inject(DomSanitizer);
+  protected readonly i18n = inject(I18nService);
+
   private readonly messageList = viewChild.required<ElementRef<HTMLElement>>('messageList');
   private abortController: AbortController | null = null;
+  private lastFocusedElement: HTMLElement | null = null;
 
+  // G2: Start with empty conversationId on first turn and reuse server-assigned ID from SSE.
+  protected readonly conversationId = signal('');
+  protected readonly conversations = signal<ConversationSummaryDto[]>([]);
+  protected readonly filter = signal<ChatFilterOptions>({});
+  protected readonly activeCitation = signal<CitationEventDto | null>(null);
   protected readonly messages = signal<ChatMessage[]>([]);
   protected readonly isStreaming = signal(false);
   protected readonly draft = signal('');
@@ -26,6 +51,10 @@ export class ChatComponent {
       const list = this.messageList().nativeElement;
       list.scrollTop = list.scrollHeight;
     });
+  }
+
+  ngOnInit(): void {
+    this.refreshConversations();
   }
 
   protected onDraftInput(event: Event): void {
@@ -40,6 +69,73 @@ export class ChatComponent {
     void this.send();
   }
 
+  protected onFilterChange(next: ChatFilterOptions): void {
+    this.filter.set(next);
+  }
+
+  protected newChat(): void {
+    this.stop();
+    this.conversationId.set('');
+    this.messages.set([]);
+    this.activeCitation.set(null);
+  }
+
+  protected selectConversation(id: string): void {
+    if (!this.conversationService) {
+      return;
+    }
+    this.stop();
+    this.activeCitation.set(null);
+    this.conversationService.get(id).subscribe({
+      next: (detail) => {
+        this.conversationId.set(detail.id);
+        this.messages.set(
+          detail.messages.map((m) => ({
+            role: m.role,
+            text: m.content,
+            citations: m.citations,
+            isRedacted: m.content.includes(REDACTED_MARKER),
+          })),
+        );
+      },
+      error: () => undefined,
+    });
+  }
+
+  protected renameConversation(payload: { id: string; title: string }): void {
+    this.conversationService?.rename(payload.id, payload.title).subscribe({
+      next: () => this.refreshConversations(),
+      error: () => undefined,
+    });
+  }
+
+  protected deleteConversation(id: string): void {
+    this.conversationService?.delete(id).subscribe({
+      next: () => {
+        if (this.conversationId() === id) {
+          this.newChat();
+        }
+        this.refreshConversations();
+      },
+      error: () => undefined,
+    });
+  }
+
+  protected openCitation(citation: CitationEventDto): void {
+    this.lastFocusedElement = document.activeElement as HTMLElement | null;
+    this.activeCitation.set(citation);
+  }
+
+  protected closePreview(): void {
+    this.activeCitation.set(null);
+    this.lastFocusedElement?.focus();
+    this.lastFocusedElement = null;
+  }
+
+  protected renderMarkdown(text: string): SafeHtml {
+    return this.sanitizer.bypassSecurityTrustHtml(sanitizeMarkdownToHtml(text));
+  }
+
   protected async send(): Promise<void> {
     const text = this.draft().trim();
     if (!text || this.isStreaming()) {
@@ -47,19 +143,39 @@ export class ChatComponent {
     }
 
     this.draft.set('');
-    this.messages.update((messages) => [...messages, { role: 'user', text }, { role: 'assistant', text: '' }]);
+    this.messages.update((messages) => [
+      ...messages,
+      { role: 'user', text },
+      { role: 'assistant', text: '', citations: [] },
+    ]);
     this.isStreaming.set(true);
     const controller = new AbortController();
     this.abortController = controller;
 
     try {
-      for await (const event of this.chatStream.stream(this.conversationId, text, controller.signal)) {
+      for await (const event of this.chatStream.stream(
+        this.conversationId(),
+        text,
+        controller.signal,
+        this.filter(),
+      )) {
+        if (event.conversationId) {
+          this.conversationId.set(event.conversationId);
+        }
+
         if (event.type === 'delta') {
           this.updateLastMessage((m) => ({ ...m, text: m.text + (event.content ?? '') }));
+        } else if (event.type === 'citation' && event.citation) {
+          const cit = event.citation;
+          this.updateLastMessage((m) => ({
+            ...m,
+            citations: [...(m.citations ?? []), cit],
+          }));
         } else if (event.type === 'error') {
           this.markLastAsError(event.content || 'The assistant reported an error.');
           break;
         } else if (event.type === 'done') {
+          this.refreshConversations();
           break;
         }
       }
@@ -77,6 +193,13 @@ export class ChatComponent {
 
   protected stop(): void {
     this.abortController?.abort();
+  }
+
+  private refreshConversations(): void {
+    this.conversationService?.list().subscribe({
+      next: (list) => this.conversations.set(list),
+      error: () => undefined,
+    });
   }
 
   private updateLastMessage(change: (message: ChatMessage) => ChatMessage): void {

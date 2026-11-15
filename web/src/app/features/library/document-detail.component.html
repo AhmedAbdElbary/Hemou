@@ -13,10 +13,21 @@
         </span>
       </div>
     </div>
-    <button type="button" class="download-btn" (click)="downloadRequested.emit(detail())">
-      Download Original
-    </button>
+    <div class="header-actions">
+      <button type="button" class="preview-btn" (click)="previewOpen.set(true)">
+        Preview
+      </button>
+      <button type="button" class="download-btn" (click)="downloadRequested.emit(detail())">
+        Download Original
+      </button>
+    </div>
   </div>
+
+  @if (previewOpen()) {
+    <app-source-preview-drawer
+      [documentId]="detail().id"
+      (closed)="previewOpen.set(false)" />
+  }
 
   <div class="tabs" role="tablist">
     <button

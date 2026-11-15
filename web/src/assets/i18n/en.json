@@ -1,0 +1,44 @@
+{
+  "app": {
+    "title": "Hemou"
+  },
+  "chat": {
+    "newChat": "New chat",
+    "conversationsHeading": "Conversations",
+    "noConversations": "No saved conversations yet.",
+    "rename": "Rename",
+    "delete": "Delete",
+    "saveTitle": "Save",
+    "cancel": "Cancel",
+    "emptyState": "Ask Hemou a question to get started.",
+    "thinking": "Thinking…",
+    "stopped": "(stopped)",
+    "you": "You",
+    "assistant": "Hemou",
+    "composerPlaceholder": "Type a message. Enter to send, Shift+Enter for a new line.",
+    "composerLabel": "Message",
+    "send": "Send",
+    "stop": "Stop",
+    "redactedNotice": "Access to a cited source was revoked; this response has been redacted.",
+    "filters": {
+      "documentType": "Document type",
+      "allTypes": "All types",
+      "source": "Source",
+      "sourcePlaceholder": "e.g. docs-dev",
+      "includeSuperseded": "Include superseded revisions"
+    },
+    "citations": {
+      "heading": "Sources",
+      "page": "p.",
+      "rev": "Rev",
+      "openPreview": "Open source preview"
+    }
+  },
+  "preview": {
+    "title": "Source Preview",
+    "close": "Close preview",
+    "download": "Download original",
+    "loading": "Loading preview…",
+    "unavailable": "Preview is unavailable or access was denied."
+  }
+}

@@ -1,40 +1,76 @@
-<main class="chat">
-  <header class="chat-header">
-    <h1>Hemou</h1>
-  </header>
+<div class="chat-shell">
+  <app-conversation-sidebar
+    [conversations]="conversations()"
+    [activeId]="conversationId()"
+    (newChat)="newChat()"
+    (selectConversation)="selectConversation($event)"
+    (renameConversation)="renameConversation($event)"
+    (deleteConversation)="deleteConversation($event)" />
 
-  <section class="messages" #messageList aria-live="polite">
-    @for (message of messages(); track $index) {
-      <article class="message" [class.user]="message.role === 'user'" [class.assistant]="message.role === 'assistant'" [class.error]="message.isError">
-        <div class="speaker">{{ message.role === 'user' ? 'You' : 'Hemou' }}</div>
-        @if (message.text) {
-          <div class="text">{{ message.text }}</div>
-        } @else if (isStreaming() && $last) {
-          <div class="pending">Thinking…</div>
-        }
-        @if (message.stopped) {
-          <div class="stopped">(stopped)</div>
-        }
-      </article>
-    } @empty {
-      <p class="empty">Ask Hemou a question to get started.</p>
-    }
-  </section>
+  <main class="chat">
+    <header class="chat-header">
+      <h1>{{ i18n.t('app.title') }}</h1>
+    </header>
 
-  <div class="composer">
-    <textarea
-      rows="3"
-      placeholder="Type a message. Enter to send, Shift+Enter for a new line."
-      aria-label="Message"
-      [value]="draft()"
-      (input)="onDraftInput($event)"
-      (keydown)="onKeydown($event)"
-    ></textarea>
-    <div class="actions">
-      @if (isStreaming()) {
-        <button type="button" class="stop" (click)="stop()">Stop</button>
+    <app-chat-filter-bar [filter]="filter()" (filterChange)="onFilterChange($event)" />
+
+    <section class="messages" #messageList aria-live="polite" aria-atomic="false">
+      @for (message of messages(); track $index) {
+        <article
+          class="message"
+          [class.user]="message.role === 'user'"
+          [class.assistant]="message.role === 'assistant'"
+          [class.error]="message.isError"
+          [class.redacted]="message.isRedacted">
+          <div class="speaker">
+            {{ message.role === 'user' ? i18n.t('chat.you') : i18n.t('chat.assistant') }}
+          </div>
+          @if (message.isRedacted) {
+            <div class="redacted-banner" role="status">{{ i18n.t('chat.redactedNotice') }}</div>
+          } @else if (message.text) {
+            @if (message.role === 'assistant' && !message.isError) {
+              <div class="text markdown-body" [innerHTML]="renderMarkdown(message.text)"></div>
+            } @else {
+              <div class="text">{{ message.text }}</div>
+            }
+          } @else if (isStreaming() && $last) {
+            <div class="pending">{{ i18n.t('chat.thinking') }}</div>
+          }
+          @if (message.citations?.length) {
+            <app-citation-chips
+              [citations]="message.citations!"
+              (citationSelected)="openCitation($event)" />
+          }
+          @if (message.stopped) {
+            <div class="stopped">{{ i18n.t('chat.stopped') }}</div>
+          }
+        </article>
+      } @empty {
+        <p class="empty">{{ i18n.t('chat.emptyState') }}</p>
       }
-      <button type="button" class="send" [disabled]="!canSend()" (click)="send()">Send</button>
+    </section>
+
+    <div class="composer">
+      <textarea
+        rows="3"
+        [placeholder]="i18n.t('chat.composerPlaceholder')"
+        [attr.aria-label]="i18n.t('chat.composerLabel')"
+        [value]="draft()"
+        (input)="onDraftInput($event)"
+        (keydown)="onKeydown($event)"
+      ></textarea>
+      <div class="actions">
+        @if (isStreaming()) {
+          <button type="button" class="stop" (click)="stop()">{{ i18n.t('chat.stop') }}</button>
+        }
+        <button type="button" class="send" [disabled]="!canSend()" (click)="send()">
+          {{ i18n.t('chat.send') }}
+        </button>
+      </div>
     </div>
-  </div>
-</main>
+  </main>
+
+  <app-source-preview-drawer
+    [citation]="activeCitation()"
+    (closed)="closePreview()" />
+</div>

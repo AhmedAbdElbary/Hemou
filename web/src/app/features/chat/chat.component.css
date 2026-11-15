@@ -3,14 +3,29 @@
   height: 100%;
 }
 
+.chat-shell {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+}
+
 .chat {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
-  max-width: 800px;
-  margin: 0 auto;
   padding: 0 16px;
   box-sizing: border-box;
+}
+
+.redacted-banner {
+  font-size: 0.85rem;
+  color: #92400e;
+  background: #fef3c7;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #fcd34d;
 }
 
 .chat-header h1 {

@@ -1,0 +1,125 @@
+import {
+  Component,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { CitationEventDto } from '../../../core/chat/chat-stream-event';
+import { ConversationService, DocumentPreviewDto } from '../../../core/chat/conversation.service';
+import { I18nService } from '../../../core/i18n/i18n.service';
+import { BoundingBoxDto } from '../../../core/knowledge/knowledge.models';
+import { sanitizeMarkdownToHtml } from '../../../core/security/markdown-sanitizer';
+import { PdfRegionViewerComponent } from '../../../shared/pdf-region-viewer/pdf-region-viewer.component';
+
+@Component({
+  selector: 'app-source-preview-drawer',
+  imports: [PdfRegionViewerComponent],
+  templateUrl: './source-preview-drawer.component.html',
+  styleUrl: './source-preview-drawer.component.css',
+})
+export class SourcePreviewDrawerComponent {
+  private readonly conversationService = inject(ConversationService);
+  private readonly sanitizer = inject(DomSanitizer);
+  protected readonly i18n = inject(I18nService);
+
+  readonly citation = input<CitationEventDto | null>(null);
+  readonly documentId = input<string | null>(null);
+  readonly closed = output<void>();
+
+  protected readonly closeBtn = viewChild<ElementRef<HTMLButtonElement>>('closeBtn');
+  protected readonly preview = signal<DocumentPreviewDto | null>(null);
+  protected readonly loading = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  protected readonly activeDocumentId = computed(
+    () => this.citation()?.documentId ?? this.documentId() ?? null,
+  );
+
+  protected readonly isOpen = computed(() => this.activeDocumentId() !== null);
+
+  protected readonly pdfUrl = computed(() => {
+    const p = this.preview();
+    return p && p.previewKind === 'pdf'
+      ? this.conversationService.getDownloadUrl(p.id, true)
+      : null;
+  });
+
+  protected readonly downloadUrl = computed(() => {
+    const id = this.activeDocumentId();
+    return id ? this.conversationService.getDownloadUrl(id, false) : '#';
+  });
+
+  protected readonly pageNumber = computed(() => this.citation()?.page ?? 1);
+
+  protected readonly highlightBox = computed<BoundingBoxDto | null>(() => {
+    const c = this.citation();
+    if (
+      !c ||
+      c.bboxLeft == null ||
+      c.bboxBottom == null ||
+      c.bboxRight == null ||
+      c.bboxTop == null
+    ) {
+      return null;
+    }
+    return {
+      left: c.bboxLeft,
+      bottom: c.bboxBottom,
+      right: c.bboxRight,
+      top: c.bboxTop,
+      pageWidthPdfUnits: 1,
+      pageHeightPdfUnits: 1,
+    };
+  });
+
+  protected readonly sanitizedMarkdownHtml = computed<SafeHtml>(() => {
+    const p = this.preview();
+    if (!p || p.previewKind !== 'markdown' || !p.textContent) {
+      return '';
+    }
+    const cleanHtml = sanitizeMarkdownToHtml(p.textContent);
+    return this.sanitizer.bypassSecurityTrustHtml(cleanHtml);
+  });
+
+  constructor() {
+    effect((onCleanup) => {
+      const docId = this.activeDocumentId();
+      if (!docId) {
+        this.preview.set(null);
+        this.error.set(null);
+        return;
+      }
+
+      queueMicrotask(() => this.closeBtn()?.nativeElement.focus());
+
+      this.loading.set(true);
+      this.error.set(null);
+      const sub = this.conversationService.getDocumentPreview(docId).subscribe({
+        next: (dto) => {
+          this.preview.set(dto);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.preview.set(null);
+          this.error.set(this.i18n.t('preview.unavailable'));
+          this.loading.set(false);
+        },
+      });
+
+      onCleanup(() => sub.unsubscribe());
+    });
+  }
+
+  protected onKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      this.closed.emit();
+    }
+  }
+}
