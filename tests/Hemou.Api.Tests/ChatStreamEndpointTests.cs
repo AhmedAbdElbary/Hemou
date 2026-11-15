@@ -264,6 +264,68 @@ public sealed class ChatStreamEndpointTests
     }
 
     [Fact]
+    public async Task Stream_ClientCancelsOnFirstTurn_PersistsConversationAndUserMessage_FollowUpSucceeds()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = CreateChatFactory(baseFactory);
+        using var firstTokenRead = new ManualResetEventSlim(false);
+        using var cts = new CancellationTokenSource();
+
+        baseFactory.ChatClient.StreamHandler = (_, _, ct) => CancelableStreamAsync(firstTokenRead, ct);
+        using var client = factory.CreateClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat/stream")
+        {
+            Content = JsonContent.Create(new { conversationId = "", message = "First turn question" })
+        };
+
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+        using var reader = new StreamReader(stream);
+
+        string? dataLine = null;
+        while (await reader.ReadLineAsync(cts.Token) is { } line)
+        {
+            if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                dataLine = line["data: ".Length..];
+                break;
+            }
+        }
+
+        Assert.NotNull(dataLine);
+        using var doc = JsonDocument.Parse(dataLine!);
+        var convId = doc.RootElement.GetProperty("conversationId").GetString()!;
+        Assert.True(Guid.TryParse(convId, out var parsedConvId));
+
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            while (await reader.ReadLineAsync(cts.Token) is not null)
+            {
+            }
+        });
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var repo = scope.ServiceProvider.GetRequiredService<IConversationRepository>();
+            var saved = await repo.GetAsync(parsedConvId);
+            Assert.NotNull(saved);
+            Assert.Single(saved!.Messages);
+            Assert.Equal("user", saved.Messages[0].Role);
+            Assert.Equal("First turn question", saved.Messages[0].Content);
+        }
+
+        baseFactory.ChatClient.StreamHandler = null;
+        using var followUp = await client.PostAsJsonAsync(
+            "/api/chat/stream",
+            new { conversationId = convId, message = "Follow-up turn" });
+        Assert.Equal(HttpStatusCode.OK, followUp.StatusCode);
+    }
+
+    [Fact]
     public async Task Stream_ProviderFailures_NeverExposeInternalEndpointUrl()
     {
         const string internalHost = "internal-ollama.secret.corp";
