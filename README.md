@@ -40,7 +40,10 @@ Open `http://localhost:4200` in your browser.
 
 ---
 
-## Features (M0–M2)
+## Features (M0–M3)
+
+- **Hybrid Search & Local ONNX Reranking (M3):** SQL ACL-pre-filtered pgvector partial HNSW iterative scan (with exact fallback) + Postgres FTS (`ix_retrieval_chunks_tsv_gin`), RRF fusion (`k=60`), and CPU-bounded `Microsoft.ML.OnnxRuntime` cross-encoder reranking with SHA-256 startup verification.
+- **Parameterized Structured Queries & Cited Answers (M3):** Allow-listed `StructuredMetadataQuery` (`FR-RET-6`) with zero LLM SQL, `AbstentionPolicy`, 4096-token budget allocation, nonce-tagged untrusted-content delimiters, persisted conversations with ACL re-verification on history reads, and side-by-side PDF/Markdown/text source preview drawer.
 
 - **Open File-Type Model:** Content-addressed SHA-256 blob store (local filesystem or S3-compatible SeaweedFS) with magic-byte sniffing, configurable denylists, and L0 storage for unsupported formats.
 - **Pure Parsers & Guards:** PDF (`PdfPig` with header/footer band detection and `NeedsOcr` detection), Markdown (`Markdig` with hierarchical section paths), and plain text with Unicode/control-char sanitization, timeout, byte, and page limits.

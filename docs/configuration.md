@@ -18,6 +18,12 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Ai:Temperature` | `AiProviderOptions` | `0.2` | `[Range(0.0, 2.0)]` | Chat sampling temperature |
 | `Hemou:Chat:SystemPrompt` | `ChatSettings` | `"You are Hemou..."` | `[Required]` | System prompt for `/api/chat/stream` |
 | `Hemou:Chat:MaxMessageLength` | `ChatSettings` | `8000` | `[Range(1, 100000)]` | Max user chat message length |
+| `Hemou:Chat:ContextWindowTokens` | `ChatSettings` | `4096` | `[Range(512, 128000)]` | Total context budget (`num_ctx`) |
+| `Hemou:Chat:OutputReserveTokens` | `ChatSettings` | `512` | `[Range(64, 16000)]` | Output token reserve (`MaxOutputTokens`) |
+| `Hemou:Chat:MaxHistoryTokens` | `ChatSettings` | `1024` | `[Range(0, 32000)]` | Max tokens allocated to prior conversation turns |
+| `Hemou:Chat:AbstentionRerankerThreshold` | `ChatSettings` | `0.0` | `double` | Minimum calibrated reranker logit to answer |
+| `Hemou:Chat:AbstentionFallbackMinVectorScore` | `ChatSettings` | `0.35` | `[Range(0.0, 1.0)]` | Minimum cosine similarity when reranker is disabled/timed out |
+| `Hemou:Chat:AbstentionFallbackRequireKeywordHit` | `ChatSettings` | `true` | `bool` | Require an FTS hit alongside vector score in fallback mode |
 | `Hemou:Cors:AllowedOrigins` | `CorsSettings` | `["http://localhost:4200"]` | `[MinLength(1)]` | Allowed CORS origins |
 | `Hemou:BlobStore:Provider` | `BlobStoreOptions` | `"LocalFileSystem"` | `[Required]`, `LocalFileSystem` \| `S3` | Blob storage backend |
 | `Hemou:BlobStore:LocalRootPath` | `BlobStoreOptions` | `".data/blobs"` (`"../../.data/blobs"` in Dev) | Required when `LocalFileSystem` | Root directory for local blob store |
@@ -64,6 +70,11 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:DocumentIntelligence:Extraction:LabelSynonyms` | `ExtractionOptions` | Built-in drawing/spec/cert synonyms | `Dictionary<string, string[]>` | Label synonyms used by `LabelPositionExtractor` |
 | `Hemou:DocumentIntelligence:Revisions:IdentityKeyRules` | `RevisionOptions` | `Drawing->drawing_number`, `TechnicalSpecification->spec_number`, `Certificate->certificate_number` | `Dictionary<string, string>` | Maps document type to the metadata field forming its revision identity key |
 | `Hemou:DocumentIntelligence:Revisions:Schemes` | `RevisionOptions` | `[["P01","P02","C01","C02"]]` | `string[][]` | Ordered prefix lifecycle revision schemes |
+| `Hemou:Knowledge:IndexProfiles:{name}:Retrieval` | `IndexProfileRetrievalOptions` | `VectorWeight=1.0, FtsWeight=1.0, RrfK=60, CandidateLimit=40, FinalTopK=10, HnswIterativeScanMode=strict_order, HnswMaxScanTuples=20000` | Non-negative weights (not both 0) | Per-profile hybrid search & RRF parameters |
+| `Hemou:Retrieval:HnswEfSearch` | `RetrievalOptions` | `64` | `[Range(1, 1000)]` | Transaction-local `hnsw.ef_search` |
+| `Hemou:Retrieval:HnswIterativeScanMaxTuples` | `RetrievalOptions` | `20000` | `[Range(1, 1000000)]` | Default `hnsw.max_scan_tuples` budget |
+| `Hemou:Retrieval:StructuredQuery:MaxRows` | `StructuredQueryOptions` | `50` | `[Range(1, 500)]` | Max rows returned by `StructuredMetadataQuery` |
+| `Hemou:Retrieval:Reranker:{Enabled,ModelPath,Expected*Sha256,MaxCandidates,MaxSequenceLength,IntraOpThreads,MaxConcurrency,TopN,TimeoutSeconds}` | `RerankerOptions` | `Enabled=false`, `MaxCandidates=16`, `MaxSequenceLength=256`, `IntraOpThreads=2`, `MaxConcurrency=1`, `TopN=10`, `TimeoutSeconds=2.0` | Validated on startup; SHA-256 required when `Enabled=true` | Local CPU ONNX cross-encoder reranker (provision via `scripts/download-reranker-model.ps1`) |
 
 ## Docker Compose Environment Variables (`.env`)
 

@@ -282,3 +282,47 @@ sequenceDiagram
 4. **Deferred M6 compliance features:** Hash-chained tamper-evident audit logging (`NFR-SEC-4`) and automated PII redaction (`NFR-PRIV-1`, using M2's `IsPersonalData` flags) are deferred to M6.
 5. **Playwright smoke test:** The US-4 Playwright smoke test (`web/e2e/us4-pump-skid.spec.ts`) executes against a mocked API (`page.route`) in headless Chromium; live Compose full-stack browser e2e is unverified/deferred.
 
+---
+
+## Milestone M3: Assumptions and Decisions
+
+Authoritative spec: [docs/milestones/M3-hybrid-search-cited-answers.md](milestones/M3-hybrid-search-cited-answers.md) · ADR: [docs/adr/0007-hybrid-retrieval-and-cited-answers.md](adr/0007-hybrid-retrieval-and-cited-answers.md).
+Note: The persistent Neon ERD session will sync `docs/db/erd.md` with migration `0006` after M3.
+
+| ID | Assumption | Context | Rationale | Impact / Reversal |
+| :--- | :--- | :--- | :--- | :--- |
+| `A-M3-01` | Migration `0006` performs a one-time `INSERT ... SELECT` backfill from `knowledge.documents` into `retrieval.document_metadata`. | Pre-M3 documents already exist in `knowledge.documents`. | Migrations are infrastructure-level; runtime Retrieval still has zero `knowledge.*` joins. | Safe to re-run (`ON CONFLICT DO NOTHING`); reversible by truncating `retrieval.document_metadata`. |
+| `A-M3-02` | `ix_retrieval_chunks_docs_hnsw` includes `vector_dims(embedding) = 1024` in its partial predicate. | `retrieval.chunks.embedding` is untyped `vector`; some M1 tests insert 4-dim vectors into `docs`. | Prevents HNSW expression-cast failures on non-1024-dim test rows while matching 1024-dim queries in `PostgresHybridSearchReadStore`. | Reversible in a future migration if `embedding` becomes profile-typed. |
+| `A-M3-03` | `OnnxCrossEncoderRerankerTests` use a fake `ICrossEncoderScorer` and temp-file SHA-256 fixtures; `Reranker:Enabled` defaults to `false`. | CI/unit tests should not download HuggingFace weights. | Keeps test runs fast, deterministic, and offline-capable; production mounts read-only weights via `scripts/download-reranker-model.ps1`. | Enable in Compose/prod via `Hemou__Retrieval__Reranker__Enabled=true`. |
+| `A-M3-04` | `AcM3_2` `EXPLAIN` check disables seq/bitmap scan locally to verify `ix_retrieval_chunks_docs_hnsw` eligibility. | At `<0.5%` ACL selectivity, Postgres otherwise prefers the `allowed_principals` GIN bitmap scan. | Proves the partial expression HNSW index predicate matches production queries. | Test-only `SET LOCAL`. |
+| `A-M3-05` | `IRetrievalProjectionWriter` is extended for Decision X1 metadata sync (`UpsertDocumentMetadataAsync`, `DeleteDocumentMetadataAsync`). | Lead decision L1: public contract change justified by Decision X1. | Ensures `retrieval.document_metadata` commits atomically with `knowledge.documents` in the same UoW. | Interface extension; all Knowledge mutation paths wired. |
+| `A-M3-06` | `conversation` schema tables live in migration `0006` alongside `retrieval.document_metadata`. | Lead decision L2. | Single cohesive M3 migration for DbUp. | Additive schema; reversible via new migration. |
+| `A-M3-07` | CPU reranker benchmark is an opt-in/tagged test (`[Trait("Category", "Benchmark")]`). | Lead decision L3. | Avoids timing flakiness in standard CI while remaining runnable on demand. | Run with `--filter Category=Benchmark`. |
+| `A-M3-08` | `Message.Citations` are persisted via `IConversationRepository.SaveCitationsAsync` in the shared UoW transaction. | `PersistenceSchemaConventionTests` requires every EF entity type to have `IEntityTypeConfiguration<T>`. | Keeps `Citation` as a pure Domain VO without EF shadow-key workarounds. | Reversible if `Citation` is later mapped as a separate EF entity. |
+| `A-M3-09` | `MetadataQueryAllowList` excludes personal-data fields (`drawn_by`, `checked_by`, `approved_by`, `inspector_name`). | `FR-RET-6` structured queries. | Reduces PII exposure in structured query outputs prior to M6 PII redaction. | Reversible by adding fields to `MetadataQueryAllowList`. |
+| `A-M3-10` | M3 Playwright smoke tests (`web/e2e/m3-cited-chat.spec.ts`) run against stubbed API routes (`page.route`). | Live Ollama/Postgres stack is not started during `web/` unit/e2e CI. | Verifies US-1/US-2/US-3 UI flows, citations, and preview drawer deterministically. | Full-stack live Compose e2e deferred. |
+
+```mermaid
+flowchart LR
+    Q[Query + Principals] --> RTR[IQueryRouter: docs]
+    RTR --> ACL[SQL ACL Pre-Filter]
+    ACL --> HNSW[HNSW Iterative Scan / Exact Fallback]
+    ACL --> FTS[Postgres FTS GIN]
+    HNSW --> RRF[RRF Fusion: 1-based, k=60]
+    FTS --> RRF
+    RRF --> RNK[ONNX Rerank: timeout -> RRF]
+    RNK --> ABS{AbstentionPolicy}
+    ABS -->|Pass| BUD[Token Budget 4096]
+    BUD --> PRM[Nonce Untrusted Delimiters]
+    PRM --> SSE[SSE delta + citation + done]
+    X1[Knowledge Mutations] -->|Same UoW X1| META[retrieval.document_metadata]
+    REV[ACL Revoked] -->|IChunkAclVerifier| HIST[History Read / Prompt Assembly Redacted]
+```
+
+### Known Gaps & Follow-Ups (M3)
+
+1. **ONNX model volume provisioning:** `scripts/download-reranker-model.ps1` provisions quantized `cross-encoder/ms-marco-MiniLM-L6-v2`; operators must mount it read-only and set `Expected*Sha256` before enabling `Reranker:Enabled`.
+2. **Pre-M4 caller identity:** Chat, conversation, and preview endpoints still resolve caller principals from `Hemou:Ingestion:DevelopmentPrincipals` until OIDC/JWT arrives in M4.
+3. **Structured question detection:** `StructuredQuestionDetector` uses deterministic intent rules for certificate-expiry queries; broader multi-index routing arrives in M9.
+4. **Live Compose e2e:** US-1/US-2/US-3 Playwright tests use stubbed routes (`A-M3-10`).
+
