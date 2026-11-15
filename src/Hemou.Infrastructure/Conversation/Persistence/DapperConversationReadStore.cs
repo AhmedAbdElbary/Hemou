@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Dapper;
 using Hemou.Application.Conversation;
 using Npgsql;
 using NpgsqlTypes;
@@ -18,20 +17,28 @@ public sealed class DapperConversationReadStore(NpgsqlDataSource dataSource) : I
             return [];
 
         await using var conn = await dataSource.OpenConnectionAsync(cancellationToken);
-        var rows = await conn.QueryAsync<ConversationSummaryDto>(
+        await using var cmd = new NpgsqlCommand(
             """
-            SELECT
-                id AS Id,
-                title AS Title,
-                created_at AS CreatedAtUtc,
-                updated_at AS UpdatedAtUtc
+            SELECT id, title, created_at, updated_at
             FROM conversation.conversations
             WHERE owner_principal = @owner
             ORDER BY updated_at DESC, id ASC;
             """,
-            new { owner = ownerPrincipal.Trim() });
+            conn);
+        cmd.Parameters.AddWithValue("owner", ownerPrincipal.Trim());
 
-        return rows.ToArray();
+        var rows = new List<ConversationSummaryDto>();
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new ConversationSummaryDto(
+                reader.GetGuid(0),
+                reader.GetString(1),
+                reader.GetFieldValue<DateTimeOffset>(2),
+                reader.GetFieldValue<DateTimeOffset>(3)));
+        }
+
+        return rows;
     }
 
     public async Task<ConversationDetailDto?> GetAsync(
@@ -44,30 +51,54 @@ public sealed class DapperConversationReadStore(NpgsqlDataSource dataSource) : I
 
         await using var conn = await dataSource.OpenConnectionAsync(cancellationToken);
 
-        var header = await conn.QuerySingleOrDefaultAsync<ConversationSummaryDto>(
+        ConversationSummaryDto? header = null;
+        await using (var headerCmd = new NpgsqlCommand(
             """
-            SELECT
-                id AS Id,
-                title AS Title,
-                created_at AS CreatedAtUtc,
-                updated_at AS UpdatedAtUtc
+            SELECT id, title, created_at, updated_at
             FROM conversation.conversations
             WHERE id = @id
               AND owner_principal = @owner;
             """,
-            new { id = conversationId, owner = ownerPrincipal.Trim() });
+            conn))
+        {
+            headerCmd.Parameters.AddWithValue("id", conversationId);
+            headerCmd.Parameters.AddWithValue("owner", ownerPrincipal.Trim());
+
+            await using var reader = await headerCmd.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                header = new ConversationSummaryDto(
+                    reader.GetGuid(0),
+                    reader.GetString(1),
+                    reader.GetFieldValue<DateTimeOffset>(2),
+                    reader.GetFieldValue<DateTimeOffset>(3));
+            }
+        }
 
         if (header is null)
             return null;
 
-        var msgRows = (await conn.QueryAsync<(Guid Id, string Role, string Content, DateTimeOffset CreatedAtUtc)>(
+        var msgRows = new List<(Guid Id, string Role, string Content, DateTimeOffset CreatedAtUtc)>();
+        await using (var msgCmd = new NpgsqlCommand(
             """
             SELECT id, role, content, created_at
             FROM conversation.messages
             WHERE conversation_id = @id
             ORDER BY created_at ASC, id ASC;
             """,
-            new { id = conversationId })).ToList();
+            conn))
+        {
+            msgCmd.Parameters.AddWithValue("id", conversationId);
+            await using var reader = await msgCmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                msgRows.Add((
+                    reader.GetGuid(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetFieldValue<DateTimeOffset>(3)));
+            }
+        }
 
         var citationsByMessage = new Dictionary<Guid, List<CitationEventDto>>();
         if (msgRows.Count > 0)
