@@ -24,6 +24,11 @@ public static class RetrievalServiceRegistration
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<StructuredQueryOptions>()
+            .Bind(configuration.GetSection(StructuredQueryOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddOptions<RerankerOptions>()
             .Bind(configuration.GetSection(RerankerOptions.SectionName))
             .ValidateDataAnnotations()
@@ -43,6 +48,7 @@ public static class RetrievalServiceRegistration
         services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
         services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();
+        services.AddScoped<IMetadataQueryReadStore, PostgresMetadataQueryReadStore>();
 
         return services;
     }

@@ -5,8 +5,10 @@ namespace Hemou.Infrastructure.Retrieval;
 
 public sealed class ConfiguredRetrievalSettingsProvider(
     IOptions<IndexProfileOptions> profileOptions,
-    IOptions<RetrievalOptions> retrievalOptions) : IRetrievalSettingsProvider
+    IOptions<RetrievalOptions> retrievalOptions,
+    IOptions<StructuredQueryOptions> structuredOptions) : IRetrievalSettingsProvider
 {
+    public int GetStructuredMaxRows() => structuredOptions.Value.MaxRows;
     public ProfileRetrievalSettings GetForProfile(string profileName)
     {
         if (string.IsNullOrWhiteSpace(profileName))
