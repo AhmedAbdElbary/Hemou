@@ -165,6 +165,85 @@ public sealed class OnnxCrossEncoderRerankerTests
     }
 
     [Fact]
+    public async Task RerankAsync_OnSynchronousBlockingStartup_TimesOutAtDeadline()
+    {
+        var c1 = MakeCandidate("first RRF", 0.032);
+        var c2 = MakeCandidate("second RRF", 0.031);
+        var finished = new ManualResetEventSlim(false);
+
+        // Synchronous blocking BEFORE returning Task (simulates synchronous cold initialization)
+        var syncBlockingScorer = new FakeCrossEncoderScorer((_, _, _) =>
+        {
+            Thread.Sleep(350);
+            finished.Set();
+            return Task.FromResult(new[] { 0.1f, 0.9f });
+        });
+
+        using var reranker = new OnnxCrossEncoderReranker(
+            syncBlockingScorer,
+            Options.Create(new RerankerOptions { Enabled = true, MaxCandidates = 16, TopN = 2, TimeoutSeconds = 0.1 }),
+            NullLogger<OnnxCrossEncoderReranker>.Instance);
+
+        var sw = Stopwatch.StartNew();
+        var outcome = await reranker.RerankAsync("weld inspection", [c1, c2], topN: 2);
+        sw.Stop();
+
+        Assert.False(outcome.Reranked);
+        Assert.True(outcome.TimedOut);
+        Assert.Equal([c1.ChunkId, c2.ChunkId], outcome.Candidates.Select(c => c.ChunkId).ToArray());
+        Assert.True(sw.ElapsedMilliseconds < 300, $"Expected fast timeout near 100ms, took {sw.ElapsedMilliseconds}ms.");
+        Assert.True(finished.Wait(TimeSpan.FromSeconds(2)));
+    }
+
+    [Fact]
+    public async Task RerankAsync_OnCallerCancellation_RetainsSemaphoreUntilBackgroundWorkExits()
+    {
+        var c1 = MakeCandidate("first RRF", 0.032);
+        var enteredCall1 = new ManualResetEventSlim(false);
+        var releaseCall1 = new ManualResetEventSlim(false);
+        var call2EnteredWhileCall1Running = false;
+        var callCount = 0;
+
+        var gatedScorer = new FakeCrossEncoderScorer((_, _, _) =>
+        {
+            var idx = Interlocked.Increment(ref callCount);
+            if (idx == 1)
+            {
+                enteredCall1.Set();
+                releaseCall1.Wait(TimeSpan.FromSeconds(5));
+                return Task.FromResult(new[] { 0.5f });
+            }
+
+            if (!releaseCall1.IsSet)
+                call2EnteredWhileCall1Running = true;
+
+            return Task.FromResult(new[] { 0.9f });
+        });
+
+        using var reranker = new OnnxCrossEncoderReranker(
+            gatedScorer,
+            Options.Create(new RerankerOptions { Enabled = true, MaxCandidates = 16, TopN = 1, MaxConcurrency = 1, TimeoutSeconds = 5.0 }),
+            NullLogger<OnnxCrossEncoderReranker>.Instance);
+
+        using var cts1 = new CancellationTokenSource();
+        var task1 = reranker.RerankAsync("q1", [c1], 1, cts1.Token);
+        Assert.True(enteredCall1.Wait(TimeSpan.FromSeconds(2)));
+
+        cts1.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task1);
+
+        var task2 = reranker.RerankAsync("q2", [c1], 1, CancellationToken.None);
+        await Task.Delay(50);
+        Assert.False(task2.IsCompleted);
+        Assert.False(call2EnteredWhileCall1Running);
+
+        releaseCall1.Set();
+        var outcome2 = await task2;
+        Assert.True(outcome2.Reranked);
+        Assert.False(call2EnteredWhileCall1Running);
+    }
+
+    [Fact]
     [Trait("Category", "Benchmark")]
     public async Task CpuBenchmark_RrfAndReranker_StaysWithinResourceBudget()
     {

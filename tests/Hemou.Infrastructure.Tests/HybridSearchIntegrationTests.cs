@@ -372,7 +372,7 @@ public sealed class HybridSearchIntegrationTests(PostgresContainerFixture postgr
         await exactTx.CommitAsync();
 
         Assert.Equal(10, fallbackBatch.VectorCandidates.Select(c => c.ChunkId).ToHashSet().Intersect(exactTop10).Count());
-        Assert.True(hnswBatch.VectorCandidates.Select(c => c.ChunkId).ToHashSet().Intersect(exactTop10).Count() >= 8);
+        Assert.True(hnswBatch.VectorCandidates.Select(c => c.ChunkId).ToHashSet().Intersect(exactTop10).Count() >= 9);
     }
 
     [Fact]

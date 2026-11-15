@@ -1,6 +1,6 @@
 param(
     [string]$TargetDir = ".data/models/reranker",
-    [string]$Revision = "c5ee24cb16019beea0893ab7796b16966081762a",
+    [string]$Revision = "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
     [switch]$VerifyOnly
 )
 

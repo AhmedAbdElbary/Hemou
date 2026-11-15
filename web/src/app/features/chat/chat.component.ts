@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnInit, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnInit, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ChatMessage } from '../../core/chat/chat-message';
 import { CitationEventDto } from '../../core/chat/chat-stream-event';
@@ -29,6 +29,7 @@ export class ChatComponent implements OnInit {
   private readonly chatStream = inject(ChatStreamService);
   private readonly conversationService = inject(ConversationService, { optional: true });
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly cdr = inject(ChangeDetectorRef);
   protected readonly i18n = inject(I18nService);
 
   private readonly messageList = viewChild.required<ElementRef<HTMLElement>>('messageList');
@@ -138,9 +139,11 @@ export class ChatComponent implements OnInit {
   }
 
   protected closePreview(): void {
-    this.activeCitation.set(null);
-    this.lastFocusedElement?.focus();
+    const opener = this.lastFocusedElement;
     this.lastFocusedElement = null;
+    this.activeCitation.set(null);
+    this.cdr.detectChanges();
+    setTimeout(() => opener?.focus(), 0);
   }
 
   protected renderMarkdown(text: string): SafeHtml {

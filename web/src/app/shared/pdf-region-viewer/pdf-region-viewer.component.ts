@@ -3,10 +3,12 @@ import {
   ElementRef,
   computed,
   effect,
+  inject,
   input,
   signal,
   viewChild,
 } from '@angular/core';
+import { I18nService } from '../../core/i18n/i18n.service';
 import { BoundingBoxDto } from '../../core/knowledge/knowledge.models';
 
 @Component({
@@ -15,6 +17,7 @@ import { BoundingBoxDto } from '../../core/knowledge/knowledge.models';
   styleUrl: './pdf-region-viewer.component.css',
 })
 export class PdfRegionViewerComponent {
+  protected readonly i18n = inject(I18nService);
   readonly pdfUrl = input<string | null>(null);
   readonly pageNumber = input<number>(1);
   readonly highlightBox = input<BoundingBoxDto | null>(null);
@@ -78,13 +81,13 @@ export class PdfRegionViewerComponent {
 
       const context = canvas.getContext('2d');
       if (!context) {
-        this.renderError.set('Canvas 2D context unavailable.');
+        this.renderError.set(this.i18n.t('preview.pdfCanvasUnavailable'));
         return;
       }
 
       await page.render({ canvas, canvasContext: context, viewport }).promise;
     } catch {
-      this.renderError.set('Unable to render PDF preview in this environment.');
+      this.renderError.set(this.i18n.t('preview.pdfRenderFailed'));
     } finally {
       this.isRendering.set(false);
     }

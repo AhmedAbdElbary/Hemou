@@ -1,9 +1,9 @@
 <div class="pdf-viewer-frame">
   @if (!pdfUrl()) {
-    <p class="viewer-placeholder">Select a document to preview.</p>
+    <p class="viewer-placeholder">{{ i18n.t('preview.pdfPlaceholder') }}</p>
   } @else {
     @if (isRendering()) {
-      <p class="viewer-status">Rendering PDF page {{ pageNumber() }}...</p>
+      <p class="viewer-status">{{ i18n.t('preview.pdfRenderingPage') }} {{ pageNumber() }}...</p>
     }
     @if (renderError(); as err) {
       <p class="viewer-error">{{ err }}</p>

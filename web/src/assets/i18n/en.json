@@ -52,6 +52,10 @@
     "close": "Close preview",
     "download": "Download original",
     "loading": "Loading preview…",
-    "unavailable": "Preview is unavailable or access was denied."
+    "unavailable": "Preview is unavailable or access was denied.",
+    "pdfPlaceholder": "Select a document to preview.",
+    "pdfRenderingPage": "Rendering PDF page",
+    "pdfCanvasUnavailable": "Canvas 2D context unavailable.",
+    "pdfRenderFailed": "Unable to render PDF preview in this environment."
   }
 }

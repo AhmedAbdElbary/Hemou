@@ -35,10 +35,9 @@ public sealed class OnnxCrossEncoderScorer(IOptions<RerankerOptions> options)
         if (documents.Count == 0)
             return Task.FromResult(Array.Empty<float>());
 
-        EnsureInitialized();
-
         return Task.Run(() =>
         {
+            EnsureInitialized();
             var scores = new float[documents.Count];
             var session = _session!;
             var tokenizer = _tokenizer!;

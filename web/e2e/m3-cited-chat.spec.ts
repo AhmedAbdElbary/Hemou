@@ -158,10 +158,18 @@ test('US-1, US-2, US-3: cited chat answers and source preview drawer with stubbe
   await expect(page.getByRole('dialog')).toContainText('Expiry Date: 2026-12-10');
   await page.getByRole('button', { name: 'Close preview' }).click();
 
-  // US-3
+  // US-3 + R3 keyboard focus trap & Escape focus restoration
   await composer.fill('What does the piping specification require for weld inspection?');
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(messages.getByText('Piping spec requires 100% RT per Clause 4.2')).toBeVisible();
-  await page.getByRole('button', { name: /Piping Specification SP-200/ }).first().click();
+  const spChip = page.getByRole('button', { name: /Piping Specification SP-200/ }).first();
+  await spChip.focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toContainText('100% radiographic testing (RT) required.');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('[role="dialog"] .close-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(spChip).toBeFocused();
 });
