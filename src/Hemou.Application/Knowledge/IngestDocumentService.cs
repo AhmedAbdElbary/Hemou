@@ -141,7 +141,6 @@ public sealed class IngestDocumentService(
         var aclPrincipals = source.AllowedPrincipals.Select(Principal.Parse).ToArray();
         var acl = AccessControlList.Create(aclPrincipals);
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
-        doc.UpdateAcl(acl);
 
         var profile = indexProfileProvider.Get(source.IndexProfile);
 
@@ -161,7 +160,8 @@ public sealed class IngestDocumentService(
             profile,
             aclStrings,
             warnings,
-            cancellationToken);
+            cancellationToken,
+            pendingAcl: acl);
     }
 
     public async Task DeleteMissingDocumentAsync(
@@ -203,7 +203,8 @@ public sealed class IngestDocumentService(
         IndexProfileDescriptor profile,
         IReadOnlyCollection<string> aclStrings,
         string[] initialWarnings,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AccessControlList? pendingAcl = null)
     {
         if (!decision.IsSupported || decision.Definition is null)
         {
@@ -282,6 +283,9 @@ public sealed class IngestDocumentService(
         // Lock hierarchy: advisory locks FIRST, reload fresh DB state, then mutate & write rows (A1)
         await revisionGroupingService.AcquireRevisionLocksAsync(doc, candidateIdentityKey, cancellationToken);
         await documentRepository.ReloadIfPersistedAsync(doc, cancellationToken);
+
+        if (pendingAcl is not null)
+            doc.UpdateAcl(pendingAcl);
 
         doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
         doc.ApplyClassification(classification);

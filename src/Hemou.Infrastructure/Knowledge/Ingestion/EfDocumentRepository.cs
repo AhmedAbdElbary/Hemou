@@ -73,7 +73,7 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
     public async Task ReloadIfPersistedAsync(Document document, CancellationToken cancellationToken = default)
     {
         var entry = dbContext.Entry(document);
-        if (entry.State == EntityState.Detached || entry.State == EntityState.Added)
+        if (entry.State != EntityState.Unchanged)
             return;
 
         await entry.ReloadAsync(cancellationToken);
