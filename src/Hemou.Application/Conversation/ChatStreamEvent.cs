@@ -7,4 +7,5 @@ public sealed record ChatStreamEvent(
     string? Content = null,
     string? ModelId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CitationEventDto? Citation = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConversationId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConversationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ToolCallEventDto? ToolCall = null);

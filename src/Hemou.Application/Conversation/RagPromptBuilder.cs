@@ -70,7 +70,7 @@ public sealed class RagPromptBuilder
             nonce);
     }
 
-    private static string EscapeDelimiters(string text, string nonce)
+    internal static string EscapeDelimiters(string text, string nonce)
     {
         if (string.IsNullOrEmpty(text))
             return string.Empty;

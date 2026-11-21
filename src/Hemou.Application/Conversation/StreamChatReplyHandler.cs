@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Conversation;
 using Mediator;
 using Microsoft.Extensions.AI;
@@ -21,7 +23,8 @@ public sealed class StreamChatReplyHandler(
     RagPromptBuilder promptBuilder,
     AbstentionPolicy abstentionPolicy,
     IUnitOfWork unitOfWork,
-    ILogger<StreamChatReplyHandler> logger)
+    ILogger<StreamChatReplyHandler> logger,
+    IReadToolCatalog? readToolCatalog = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
     private const string RedactedNotice = "[Content redacted: source access revoked]";
@@ -209,6 +212,7 @@ public sealed class StreamChatReplyHandler(
 
         return await StreamDirectAsync(
             chatMessages,
+            builtPrompt.Nonce,
             command.ModelId,
             command.Temperature,
             ragSettings,
@@ -496,6 +500,7 @@ public sealed class StreamChatReplyHandler(
 
     private async Task<StreamChatReplyResult> StreamDirectAsync(
         List<ChatMessage> messages,
+        string promptNonce,
         string modelId,
         float temperature,
         ConversationRagSettings ragSettings,
@@ -505,6 +510,10 @@ public sealed class StreamChatReplyHandler(
         Func<string, CancellationToken, Task>? persistAssistantTurnAsync,
         CancellationToken cancellationToken)
     {
+        var enabledTools = ragSettings.MaxToolCallsPerTurn > 0 && readToolCatalog is not null
+            ? readToolCatalog.ListEnabledReadTools()
+            : [];
+
         var options = new ChatOptions
         {
             Temperature = temperature,
@@ -512,16 +521,29 @@ public sealed class StreamChatReplyHandler(
             AdditionalProperties = new AdditionalPropertiesDictionary
             {
                 ["num_ctx"] = ragSettings.ContextWindowTokens
-            }
+            },
+            Tools = enabledTools.Count > 0
+                ? enabledTools
+                    .Select(t => AIFunctionFactory.CreateDeclaration(
+                        t.Name,
+                        t.Description,
+                        JsonDocument.Parse(t.ParametersSchemaJson).RootElement))
+                    .ToList<AITool>()
+                : null
         };
+
         var updates = chatClient.GetStreamingResponseAsync(messages, options, cancellationToken)
             .GetAsyncEnumerator(cancellationToken);
 
         string? firstToken = null;
+        var proposedToolCalls = new List<FunctionCallContent>();
         try
         {
             while (firstToken is null && await updates.MoveNextAsync())
             {
+                foreach (var call in updates.Current.Contents.OfType<FunctionCallContent>())
+                    proposedToolCalls.Add(call);
+
                 if (!string.IsNullOrEmpty(updates.Current.Text))
                     firstToken = updates.Current.Text;
             }
@@ -538,10 +560,83 @@ public sealed class StreamChatReplyHandler(
             return StreamChatReplyResult.FailedBeforeFirstToken(ex);
         }
 
+        var toolCallEvents = new List<ToolCallEventDto>();
+        if (proposedToolCalls.Count > 0)
+        {
+            await updates.DisposeAsync();
+
+            var maxCalls = Math.Max(0, ragSettings.MaxToolCallsPerTurn);
+            foreach (var call in proposedToolCalls.Take(maxCalls))
+            {
+                var argsJson = call.Arguments is null
+                    ? "{}"
+                    : JsonSerializer.Serialize(call.Arguments);
+
+                var toolResult = await sender.Send(new InvokeReadToolCommand(call.Name, argsJson), cancellationToken);
+                if (toolResult.IsSuccess)
+                {
+                    toolCallEvents.Add(new ToolCallEventDto(
+                        call.Name,
+                        $"Executed read tool '{call.Name}'.",
+                        toolResult.Value.Status));
+
+                    var wrapped = new StringBuilder();
+                    wrapped.AppendLine($"<untrusted_source nonce=\"{promptNonce}\" kind=\"tool_output\" tool=\"{RagPromptBuilder.EscapeDelimiters(call.Name, promptNonce)}\">");
+                    wrapped.AppendLine(RagPromptBuilder.EscapeDelimiters(toolResult.Value.Content, promptNonce));
+                    wrapped.AppendLine($"</untrusted_source nonce=\"{promptNonce}\">");
+                    messages.Add(new ChatMessage(ChatRole.User, wrapped.ToString()));
+                }
+                else
+                {
+                    toolCallEvents.Add(new ToolCallEventDto(
+                        call.Name,
+                        $"Tool '{call.Name}' rejected ({toolResult.Error.Code}).",
+                        toolResult.Error.Code));
+
+                    var wrapped = new StringBuilder();
+                    wrapped.AppendLine($"<untrusted_source nonce=\"{promptNonce}\" kind=\"tool_error\" tool=\"{RagPromptBuilder.EscapeDelimiters(call.Name, promptNonce)}\">");
+                    wrapped.AppendLine(RagPromptBuilder.EscapeDelimiters(toolResult.Error.Message, promptNonce));
+                    wrapped.AppendLine($"</untrusted_source nonce=\"{promptNonce}\">");
+                    messages.Add(new ChatMessage(ChatRole.User, wrapped.ToString()));
+                }
+            }
+
+            var finalOptions = new ChatOptions
+            {
+                Temperature = temperature,
+                MaxOutputTokens = ragSettings.OutputReserveTokens,
+                AdditionalProperties = options.AdditionalProperties
+            };
+
+            updates = chatClient.GetStreamingResponseAsync(messages, finalOptions, cancellationToken)
+                .GetAsyncEnumerator(cancellationToken);
+
+            firstToken = null;
+            try
+            {
+                while (firstToken is null && await updates.MoveNextAsync())
+                {
+                    if (!string.IsNullOrEmpty(updates.Current.Text))
+                        firstToken = updates.Current.Text;
+                }
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Cancelled();
+            }
+            catch (Exception ex)
+            {
+                await updates.DisposeAsync();
+                logger.LogError(ex, "AI provider failed after tool execution.");
+                return StreamChatReplyResult.FailedBeforeFirstToken(ex);
+            }
+        }
+
         // H3: Persist conversation + user message before streaming starts so Stop/mid-stream errors never leave an unsaved ID.
         if (persistUserTurnAsync is not null)
             await persistUserTurnAsync(cancellationToken);
 
-        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync);
+        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents);
     }
 }

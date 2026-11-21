@@ -15,6 +15,7 @@ public sealed class ConfiguredConversationRagSettingsProvider(IOptions<ChatSetti
             s.MaxHistoryTokens,
             s.AbstentionRerankerThreshold,
             s.AbstentionFallbackMinVectorScore,
-            s.AbstentionFallbackRequireKeywordHit);
+            s.AbstentionFallbackRequireKeywordHit,
+            s.MaxToolCallsPerTurn);
     }
 }

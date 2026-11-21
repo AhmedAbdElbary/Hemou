@@ -16,11 +16,21 @@ public static class AiServiceRegistration
             .Bind(configuration.GetSection(AiProviderOptions.SectionName))
             .ValidateDataAnnotations()
             .Validate(o => o.Provider == "Ollama", $"Unsupported {AiProviderOptions.SectionName}:Provider.")
+            .Validate(o => o.ChatProvider is "Ollama" or "GitHubCopilot", $"Unsupported {AiProviderOptions.SectionName}:ChatProvider.")
             .ValidateOnStart();
 
+        services.AddSingleton<ICopilotSdkChatBridge, NotConfiguredCopilotChatBridge>();
+        services.AddScoped<GitHubCopilotChatAdapter>();
+
         services.AddChatClient(sp =>
-                CreateChatClient(sp.GetRequiredService<IOptions<AiProviderOptions>>().Value))
-            .UseLogging();
+        {
+            var opts = sp.GetRequiredService<IOptions<AiProviderOptions>>().Value;
+            return opts.ChatProvider switch
+            {
+                "GitHubCopilot" => sp.GetRequiredService<GitHubCopilotChatAdapter>(),
+                _ => CreateChatClient(opts)
+            };
+        }).UseLogging();
 
         services.AddEmbeddingGenerator(sp =>
                 CreateEmbeddingGenerator(sp.GetRequiredService<IOptions<AiProviderOptions>>().Value))

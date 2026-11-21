@@ -6,4 +6,5 @@ public sealed record ConversationRagSettings(
     int MaxHistoryTokens = 1024,
     double AbstentionRerankerThreshold = 0.0,
     double AbstentionFallbackMinVectorScore = 0.35,
-    bool AbstentionFallbackRequireKeywordHit = true);
+    bool AbstentionFallbackRequireKeywordHit = true,
+    int MaxToolCallsPerTurn = 3);

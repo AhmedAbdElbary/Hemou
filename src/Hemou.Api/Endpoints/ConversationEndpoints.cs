@@ -70,6 +70,7 @@ public static class ConversationEndpoints
                     result.FirstToken,
                     result.ModelId,
                     result.PersistedConversationId,
+                    result.ToolCalls,
                     result.Citations,
                     result.PersistTurnAsync,
                     logger,
@@ -156,6 +157,7 @@ public static class ConversationEndpoints
         string? firstToken,
         string modelId,
         Guid? conversationId,
+        IReadOnlyList<ToolCallEventDto> toolCalls,
         IReadOnlyList<CitationEventDto> citations,
         Func<string, CancellationToken, Task>? persistTurnAsync,
         ILogger logger,
@@ -166,6 +168,12 @@ public static class ConversationEndpoints
 
         try
         {
+            foreach (var toolCall in toolCalls)
+            {
+                yield return new SseItem<ChatStreamEvent>(
+                    new ChatStreamEvent("tool_call", ModelId: modelId, ConversationId: convIdStr, ToolCall: toolCall),
+                    eventType: "tool_call");
+            }
             if (firstToken is not null)
             {
                 fullText.Append(firstToken);
