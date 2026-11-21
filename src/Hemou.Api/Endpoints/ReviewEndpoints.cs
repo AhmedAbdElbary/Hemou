@@ -1,5 +1,5 @@
 using Hemou.Application.Common;
-using Hemou.Application.Identity;
+using Hemou.Application.Identity.Contracts;
 using Hemou.Application.Knowledge.Review;
 using Hemou.Infrastructure.Identity;
 using Mediator;

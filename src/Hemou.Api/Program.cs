@@ -6,6 +6,7 @@ using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Conversation;
 using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Identity;
+using Hemou.Infrastructure.Workflow;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Classification;
 using Hemou.Infrastructure.Knowledge.Extraction;
@@ -46,6 +47,7 @@ builder.Services.AddHemouRetrieval(builder.Configuration);
 builder.Services.AddHemouConversation();
 builder.Services.AddHemouHealth(builder.Configuration);
 builder.Services.AddHemouIdentity(builder.Configuration);
+builder.Services.AddHemouWorkflow(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
     .Bind(builder.Configuration.GetSection(ChatSettings.SectionName))

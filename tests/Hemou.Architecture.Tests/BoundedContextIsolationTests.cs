@@ -70,6 +70,48 @@ public sealed class BoundedContextIsolationTests
         Assert.True(result.IsSuccessful, $"Retrieval depends on BlockLocator: {string.Join(", ", result.FailingTypeNames ?? [])}");
     }
 
+    [Fact]
+    public void Conversation_ShouldNeverDependOnWorkflowDomainOrInfrastructure()
+    {
+        var allTypes = Types.InAssemblies(EnforcedAssemblies);
+        var result = allTypes
+            .That()
+            .ResideInNamespace("Hemou.Domain.Conversation")
+            .Or()
+            .ResideInNamespace("Hemou.Application.Conversation")
+            .Or()
+            .ResideInNamespace("Hemou.Infrastructure.Conversation")
+            .ShouldNot()
+            .HaveDependencyOnAny("Hemou.Domain.Workflow", "Hemou.Infrastructure.Workflow")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"Conversation depends on Workflow Domain/Infrastructure: {string.Join(", ", result.FailingTypeNames ?? [])}");
+    }
+
+    [Fact]
+    public void Workflow_ShouldNeverDependOnKnowledgeOrRetrieval()
+    {
+        var allTypes = Types.InAssemblies(EnforcedAssemblies);
+        var result = allTypes
+            .That()
+            .ResideInNamespace("Hemou.Domain.Workflow")
+            .Or()
+            .ResideInNamespace("Hemou.Application.Workflow")
+            .Or()
+            .ResideInNamespace("Hemou.Infrastructure.Workflow")
+            .ShouldNot()
+            .HaveDependencyOnAny(
+                "Hemou.Domain.Knowledge",
+                "Hemou.Application.Knowledge",
+                "Hemou.Infrastructure.Knowledge",
+                "Hemou.Domain.Retrieval",
+                "Hemou.Application.Retrieval",
+                "Hemou.Infrastructure.Retrieval")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"Workflow depends on Knowledge/Retrieval: {string.Join(", ", result.FailingTypeNames ?? [])}");
+    }
+
     public static IEnumerable<object[]> GetContextPairs()
     {
         foreach (var source in BoundedContexts)

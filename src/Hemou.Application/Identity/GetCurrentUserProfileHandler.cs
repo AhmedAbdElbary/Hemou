@@ -1,3 +1,4 @@
+using Hemou.Application.Identity.Contracts;
 using Mediator;
 
 namespace Hemou.Application.Identity;

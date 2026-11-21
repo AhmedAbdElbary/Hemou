@@ -1,0 +1,70 @@
+using Hemou.Application.Workflow;
+using Hemou.Application.Workflow.Contracts;
+using Hemou.Domain.Workflow;
+
+namespace Hemou.Infrastructure.Workflow;
+
+public sealed class InMemoryToolRegistry : IToolRegistry, IReadToolCatalog
+{
+    private readonly Dictionary<string, ToolDefinition> _tools;
+    private readonly IToolsSettingsProvider _settingsProvider;
+
+    public InMemoryToolRegistry(
+        IToolsSettingsProvider settingsProvider,
+        IEnumerable<ToolDefinition>? additionalDefinitions = null)
+    {
+        _settingsProvider = settingsProvider;
+
+        var defaults = new ToolDefinition[]
+        {
+            new(
+                "get_asset_details",
+                "Fetch enterprise asset details by equipment tag (e.g., P-101).",
+                """{"type":"object","properties":{"tag":{"type":"string","minLength":1}},"required":["tag"],"additionalProperties":false}""",
+                ToolClassification.Read,
+                ["assets:read"]),
+            new(
+                "list_work_orders",
+                "List maintenance work orders for an asset tag (e.g., P-101).",
+                """{"type":"object","properties":{"assetTag":{"type":"string","minLength":1}},"required":["assetTag"],"additionalProperties":false}""",
+                ToolClassification.Read,
+                ["workorders:read"]),
+            new(
+                "get_change_request",
+                "Fetch an engineering change request by ID (e.g., CR-501).",
+                """{"type":"object","properties":{"id":{"type":"string","minLength":1}},"required":["id"],"additionalProperties":false}""",
+                ToolClassification.Read,
+                ["changerequests:read"]),
+            new(
+                "create_work_order",
+                "Create a maintenance work order (M5 write tool; blocked in M4).",
+                """{"type":"object","properties":{"assetTag":{"type":"string","minLength":1},"title":{"type":"string","minLength":1}},"required":["assetTag","title"],"additionalProperties":false}""",
+                ToolClassification.Write,
+                ["workorders:write"])
+        };
+
+        _tools = new Dictionary<string, ToolDefinition>(StringComparer.OrdinalIgnoreCase);
+        foreach (var def in defaults)
+            _tools[def.Name] = def;
+
+        if (additionalDefinitions is not null)
+        {
+            foreach (var def in additionalDefinitions)
+                _tools[def.Name] = def;
+        }
+    }
+
+    public ToolDefinition? Get(string name) =>
+        string.IsNullOrWhiteSpace(name) ? null : _tools.GetValueOrDefault(name.Trim());
+
+    public IReadOnlyList<ToolDefinition> ListAll() => _tools.Values.ToArray();
+
+    public IReadOnlyList<ToolDescriptorDto> ListEnabledReadTools()
+    {
+        var settings = _settingsProvider.GetSettings();
+        return _tools.Values
+            .Where(t => t.Classification == ToolClassification.Read && settings.IsEnabled(t.Name))
+            .Select(t => new ToolDescriptorDto(t.Name, t.Description, t.ParametersSchemaJson))
+            .ToArray();
+    }
+}

@@ -4,7 +4,7 @@ using System.Text;
 using Hemou.Api.Configuration;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
-using Hemou.Application.Identity;
+using Hemou.Application.Identity.Contracts;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Identity;
 using Mediator;

@@ -1,4 +1,4 @@
-using Hemou.Application.Identity;
+using Hemou.Application.Identity.Contracts;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 

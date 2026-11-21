@@ -1,4 +1,4 @@
-using Hemou.Application.Identity;
+using Hemou.Application.Identity.Contracts;
 using Hemou.Domain.Identity;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;

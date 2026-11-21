@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using Hemou.Application.Identity;
+using Hemou.Application.Identity.Contracts;
 using Hemou.Domain.Identity;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
@@ -10,6 +10,8 @@ public sealed class HttpContextCurrentUserAccessor(
     IHttpContextAccessor httpContextAccessor,
     IOptions<AuthOptions> authOptions) : ICurrentUserAccessor
 {
+    public string? GetCurrentUserSubject() => GetCurrentUser()?.Subject;
+
     public AuthenticatedUser? GetCurrentUser()
     {
         var principal = httpContextAccessor.HttpContext?.User;

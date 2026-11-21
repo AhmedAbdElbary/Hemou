@@ -1,4 +1,4 @@
-namespace Hemou.Application.Identity;
+namespace Hemou.Application.Identity.Contracts;
 
 public interface IUserTokenAccessor
 {

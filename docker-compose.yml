@@ -72,6 +72,7 @@ services:
       Hemou__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
       Hemou__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
       Hemou__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
+      Hemou__Tools__InternalApiBaseUrl: http://mock-internal-api:8080
       Hemou__BlobStore__LocalRootPath: /app/data/blobs
       Hemou__Retrieval__Reranker__ModelPath: /models/reranker
       Hemou__Retrieval__Reranker__Enabled: "false"
