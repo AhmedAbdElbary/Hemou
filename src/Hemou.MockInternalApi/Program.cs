@@ -103,5 +103,3 @@ static bool HasScope(ClaimsPrincipal user, string requiredScope)
 
     return false;
 }
-
-public partial class Program;

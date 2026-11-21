@@ -19,6 +19,7 @@
     <Project Path="tests/Hemou.Domain.Tests/Hemou.Domain.Tests.csproj" />
     <Project Path="tests/Hemou.Infrastructure.Tests/Hemou.Infrastructure.Tests.csproj" />
     <Project Path="tests/Hemou.MockInternalApi.Tests/Hemou.MockInternalApi.Tests.csproj" />
+    <Project Path="tests/Hemou.Security.Tests/Hemou.Security.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/Hemou.CorpusGenerator/Hemou.CorpusGenerator.csproj" />
