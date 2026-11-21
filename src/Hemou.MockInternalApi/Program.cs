@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Hemou.MockInternalApi;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,13 +15,13 @@ builder.Services.AddOptions<MockInternalApiAuthOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
-var authOptions = builder.Configuration
-    .GetSection(MockInternalApiAuthOptions.SectionName)
-    .Get<MockInternalApiAuthOptions>() ?? new MockInternalApiAuthOptions();
-
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+    .AddJwtBearer();
+
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<MockInternalApiAuthOptions>>((options, authOptionsAccessor) =>
     {
+        var authOptions = authOptionsAccessor.Value;
         options.MapInboundClaims = false;
         options.RequireHttpsMetadata = authOptions.RequireHttpsMetadata;
         if (!string.IsNullOrWhiteSpace(authOptions.Authority))

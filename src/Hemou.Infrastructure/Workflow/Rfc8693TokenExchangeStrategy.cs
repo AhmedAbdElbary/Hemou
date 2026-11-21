@@ -50,30 +50,47 @@ public sealed class Rfc8693TokenExchangeStrategy(
             Content = new FormUrlEncodedContent(formFields)
         };
 
-        using var response = await httpClient.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+        try
         {
-            logger.LogWarning(
-                "RFC 8693 token exchange failed with HTTP {StatusCode} for audience {Audience}.",
-                (int)response.StatusCode,
-                targetAudience);
+            using var response = await httpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning(
+                    "RFC 8693 token exchange failed with HTTP {StatusCode} for audience {Audience}.",
+                    (int)response.StatusCode,
+                    targetAudience);
 
-            return Result.Failure<string>(new DomainError(
-                "workflow.token_exchange_failed",
-                $"Token exchange failed with status {(int)response.StatusCode}."));
+                return Result.Failure<string>(new DomainError(
+                    "workflow.upstream_error",
+                    $"Token exchange failed with status {(int)response.StatusCode}."));
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            if (!doc.RootElement.TryGetProperty("access_token", out var tokenElement) ||
+                tokenElement.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(tokenElement.GetString()))
+            {
+                return Result.Failure<string>(new DomainError(
+                    "workflow.upstream_error",
+                    "Token exchange response did not contain an access_token."));
+            }
+
+            return Result.Success(tokenElement.GetString()!);
         }
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-        if (!doc.RootElement.TryGetProperty("access_token", out var tokenElement) ||
-            tokenElement.ValueKind != JsonValueKind.String ||
-            string.IsNullOrWhiteSpace(tokenElement.GetString()))
+        catch (HttpRequestException)
         {
+            logger.LogWarning("RFC 8693 token exchange HTTP request failed for audience {Audience}.", targetAudience);
             return Result.Failure<string>(new DomainError(
-                "workflow.token_exchange_invalid_response",
-                "Token exchange response did not contain an access_token."));
+                "workflow.upstream_error",
+                "Token exchange HTTP request failed."));
         }
-
-        return Result.Success(tokenElement.GetString()!);
+        catch (JsonException)
+        {
+            logger.LogWarning("RFC 8693 token exchange returned invalid JSON for audience {Audience}.", targetAudience);
+            return Result.Failure<string>(new DomainError(
+                "workflow.upstream_error",
+                "Token exchange returned invalid JSON."));
+        }
     }
 }

@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
@@ -64,9 +65,9 @@ public sealed class MockInternalApiAuthTests
     [InlineData("/change-requests/CR-501")]
     public async Task Endpoints_WithWrongAudience_Return401(string path)
     {
-        using var factory = CreateFactory();
+        using var factory = CreateFactory(["hemou-internal-api"]);
         using var client = factory.CreateClient();
-        var token = IssueToken("engineer-1", "some-other-api", "assets:read workorders:read changerequests:read");
+        var token = IssueToken("engineer-1", "hemou-api", "assets:read workorders:read changerequests:read");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
         using var resp = await client.GetAsync(path);
@@ -108,16 +109,25 @@ public sealed class MockInternalApiAuthTests
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
     }
 
-    private static WebApplicationFactory<MockInternalApiMarker> CreateFactory() =>
+    private static WebApplicationFactory<MockInternalApiMarker> CreateFactory(string[]? validAudiences = null) =>
         new WebApplicationFactory<MockInternalApiMarker>().WithWebHostBuilder(b =>
         {
+            var audiences = validAudiences ?? ["hemou-api", "hemou-internal-api"];
             b.UseEnvironment("Production");
             b.UseSetting("MockInternalApi:Auth:Authority", string.Empty);
             b.UseSetting("MockInternalApi:Auth:ValidIssuers:0", Issuer);
-            b.UseSetting("MockInternalApi:Auth:ValidAudiences:0", "hemou-api");
-            b.UseSetting("MockInternalApi:Auth:ValidAudiences:1", "hemou-internal-api");
             b.UseSetting("MockInternalApi:Auth:RequireHttpsMetadata", "false");
             b.UseSetting("MockInternalApi:Auth:ClockSkewSeconds", "5");
+            b.ConfigureAppConfiguration((_, cfg) =>
+            {
+                var fallback = audiences.Length > 0 ? audiences[0] : string.Empty;
+                var dict = new Dictionary<string, string?>
+                {
+                    ["MockInternalApi:Auth:ValidAudiences:0"] = fallback,
+                    ["MockInternalApi:Auth:ValidAudiences:1"] = audiences.Length > 1 ? audiences[1] : fallback
+                };
+                cfg.AddInMemoryCollection(dict);
+            });
             b.ConfigureServices(services =>
             {
                 services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

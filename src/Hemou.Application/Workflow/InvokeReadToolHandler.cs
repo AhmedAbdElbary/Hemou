@@ -59,16 +59,16 @@ public sealed class InvokeReadToolHandler(
         if (executor is null)
             return await FailAndAuditAsync(definition.Name, userSub, "workflow.executor_missing", $"No executor registered for tool '{definition.Name}'.", sw, cancellationToken);
 
-        var tokenResult = await tokenExchangeStrategy.ResolveTokenAsync(userToken, settings.TargetAudience, cancellationToken);
-        if (tokenResult.IsFailure)
-            return await FailAndAuditAsync(definition.Name, userSub, tokenResult.Error.Code, tokenResult.Error.Message, sw, cancellationToken);
-
-        // 6. Enforce timeout around upstream execution
+        // 6. Enforce timeout around both token exchange and upstream execution
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
 
         try
         {
+            var tokenResult = await tokenExchangeStrategy.ResolveTokenAsync(userToken, settings.TargetAudience, timeoutCts.Token);
+            if (tokenResult.IsFailure)
+                return await FailAndAuditAsync(definition.Name, userSub, tokenResult.Error.Code, tokenResult.Error.Message, sw, cancellationToken);
+
             var execResult = await executor.ExecuteAsync(command.ArgumentsJson, tokenResult.Value, timeoutCts.Token);
             if (execResult.IsFailure)
                 return await FailAndAuditAsync(definition.Name, userSub, execResult.Error.Code, execResult.Error.Message, sw, cancellationToken);
@@ -87,6 +87,14 @@ public sealed class InvokeReadToolHandler(
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return await FailAndAuditAsync(definition.Name, userSub, "workflow.timeout", $"Tool '{definition.Name}' timed out after {settings.TimeoutSeconds}s.", sw, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            return await FailAndAuditAsync(definition.Name, userSub, "workflow.upstream_error", $"Tool '{definition.Name}' failed due to an upstream HTTP error.", sw, cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return await FailAndAuditAsync(definition.Name, userSub, "workflow.upstream_error", $"Tool '{definition.Name}' received an invalid upstream JSON response.", sw, cancellationToken);
         }
     }
 

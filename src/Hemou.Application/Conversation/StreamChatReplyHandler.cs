@@ -590,8 +590,8 @@ public sealed class StreamChatReplyHandler(
                 {
                     toolCallEvents.Add(new ToolCallEventDto(
                         call.Name,
-                        $"Tool '{call.Name}' rejected ({toolResult.Error.Code}).",
-                        toolResult.Error.Code));
+                        $"Tool '{call.Name}' failed ({toolResult.Error.Code}).",
+                        "failed"));
 
                     var wrapped = new StringBuilder();
                     wrapped.AppendLine($"<untrusted_source nonce=\"{promptNonce}\" kind=\"tool_error\" tool=\"{RagPromptBuilder.EscapeDelimiters(call.Name, promptNonce)}\">");

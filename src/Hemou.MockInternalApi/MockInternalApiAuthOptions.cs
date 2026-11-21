@@ -9,7 +9,7 @@ public sealed class MockInternalApiAuthOptions
     public string Authority { get; init; } = string.Empty;
 
     [MinLength(1)]
-    public string[] ValidAudiences { get; init; } = ["hemou-api", "hemou-internal-api"];
+    public string[] ValidAudiences { get; init; } = [];
 
     public string[] ValidIssuers { get; init; } = [];
 

@@ -21,36 +21,45 @@ public sealed class MockInternalApiClient(HttpClient httpClient)
         using var request = new HttpRequestMessage(HttpMethod.Get, relativePath);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", resolvedBearerToken);
 
-        using var response = await httpClient.SendAsync(request, cancellationToken);
-        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        try
         {
-            return Result.Failure<string>(new DomainError(
-                "workflow.upstream_unauthorized",
-                "Internal API rejected the user token (401 Unauthorized)."));
-        }
+            using var response = await httpClient.SendAsync(request, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                return Result.Failure<string>(new DomainError(
+                    "workflow.upstream_unauthorized",
+                    "Internal API rejected the user token (401 Unauthorized)."));
+            }
 
-        if (response.StatusCode == HttpStatusCode.Forbidden)
-        {
-            return Result.Failure<string>(new DomainError(
-                "workflow.upstream_forbidden",
-                "User lacks required scope in Internal API (403 Forbidden)."));
-        }
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return Result.Failure<string>(new DomainError(
+                    "workflow.upstream_forbidden",
+                    "User lacks required scope in Internal API (403 Forbidden)."));
+            }
 
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            return Result.Failure<string>(new DomainError(
-                "workflow.upstream_not_found",
-                "Requested enterprise record was not found."));
-        }
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return Result.Failure<string>(new DomainError(
+                    "workflow.upstream_not_found",
+                    "Requested enterprise record was not found."));
+            }
 
-        if (!response.IsSuccessStatusCode)
+            if (!response.IsSuccessStatusCode)
+            {
+                return Result.Failure<string>(new DomainError(
+                    "workflow.upstream_error",
+                    $"Internal API returned HTTP {(int)response.StatusCode}."));
+            }
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            return Result.Success(body);
+        }
+        catch (HttpRequestException)
         {
             return Result.Failure<string>(new DomainError(
                 "workflow.upstream_error",
-                $"Internal API returned HTTP {(int)response.StatusCode}."));
+                "Internal API request failed."));
         }
-
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        return Result.Success(body);
     }
 }
