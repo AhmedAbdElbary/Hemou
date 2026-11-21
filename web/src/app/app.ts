@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from './core/auth/auth.service';
 import { I18nService } from './core/i18n/i18n.service';
@@ -9,7 +9,7 @@ import { I18nService } from './core/i18n/i18n.service';
   templateUrl: './app.html',
   styleUrl: './app.css'
 })
-export class App implements OnInit {
+export class App {
   protected readonly auth = inject(AuthService);
   protected readonly i18n = inject(I18nService);
 
@@ -20,8 +20,4 @@ export class App implements OnInit {
   protected readonly canAccessJobs = computed(() =>
     this.auth.hasAnyRole(['Admin']),
   );
-
-  ngOnInit(): void {
-    void this.auth.initialize();
-  }
 }

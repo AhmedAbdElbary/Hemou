@@ -20,6 +20,7 @@ describe('authInterceptor & roleGuard', () => {
         {
           provide: AuthService,
           useValue: {
+            initialize: vi.fn().mockResolvedValue(undefined),
             isAuthenticated: vi.fn().mockReturnValue(true),
             hasAnyRole: vi.fn((roles: string[]) => roles.includes('Reader')),
             login: vi.fn(),
@@ -52,28 +53,51 @@ describe('authInterceptor & roleGuard', () => {
     extReq.flush({});
   });
 
-  it('roleGuard allows authorized roles and redirects unauthorized roles', () => {
+  it('roleGuard allows authorized roles and redirects unauthorized roles', async () => {
     const allowedGuard = roleGuard(['Reader', 'Admin']);
-    const allowedResult = TestBed.runInInjectionContext(() =>
-      allowedGuard({} as ActivatedRouteSnapshot, {} as RouterStateSnapshot),
+    const allowedResult = await TestBed.runInInjectionContext(() =>
+      allowedGuard({} as ActivatedRouteSnapshot, { url: '/library' } as RouterStateSnapshot),
     );
     expect(allowedResult).toBe(true);
 
     const deniedGuard = roleGuard(['Admin']);
-    const deniedResult = TestBed.runInInjectionContext(() =>
-      deniedGuard({} as ActivatedRouteSnapshot, {} as RouterStateSnapshot),
+    const deniedResult = await TestBed.runInInjectionContext(() =>
+      deniedGuard({} as ActivatedRouteSnapshot, { url: '/jobs' } as RouterStateSnapshot),
     );
     expect(deniedResult).toBeInstanceOf(UrlTree);
     expect(router.serializeUrl(deniedResult as UrlTree)).toBe('/');
   });
 
-  it('roleGuard triggers login when unauthenticated', () => {
+  it('roleGuard triggers login with target URL when unauthenticated', async () => {
     vi.mocked(auth.isAuthenticated).mockReturnValue(false);
     const guard = roleGuard(['Reader']);
-    const result = TestBed.runInInjectionContext(() =>
-      guard({} as ActivatedRouteSnapshot, {} as RouterStateSnapshot),
+    const result = await TestBed.runInInjectionContext(() =>
+      guard({} as ActivatedRouteSnapshot, { url: '/library' } as RouterStateSnapshot),
     );
     expect(result).toBe(false);
-    expect(auth.login).toHaveBeenCalledTimes(1);
+    expect(auth.login).toHaveBeenCalledWith('/library');
+  });
+
+  it('roleGuard waits for unresolved initialize() before checking auth and allowing', async () => {
+    let resolveInit!: () => void;
+    const pendingInit = new Promise<void>((res) => {
+      resolveInit = res;
+    });
+    let authed = false;
+    vi.mocked(auth.initialize).mockReturnValue(pendingInit);
+    vi.mocked(auth.isAuthenticated).mockImplementation(() => authed);
+
+    const guard = roleGuard(['Reader']);
+    const guardPromise = TestBed.runInInjectionContext(() =>
+      guard({} as ActivatedRouteSnapshot, { url: '/library' } as RouterStateSnapshot),
+    );
+
+    await Promise.resolve();
+    expect(auth.login).not.toHaveBeenCalled();
+
+    authed = true;
+    resolveInit();
+    await expect(guardPromise).resolves.toBe(true);
+    expect(auth.login).not.toHaveBeenCalled();
   });
 });

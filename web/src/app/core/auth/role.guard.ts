@@ -4,12 +4,14 @@ import { HemouRole } from './auth.models';
 import { AuthService } from './auth.service';
 
 export function roleGuard(requiredRoles: readonly HemouRole[] = []): CanActivateFn {
-  return () => {
+  return async (_route, state) => {
     const auth = inject(AuthService);
     const router = inject(Router);
 
+    await auth.initialize();
+
     if (!auth.isAuthenticated()) {
-      auth.login();
+      auth.login(state.url);
       return false;
     }
 

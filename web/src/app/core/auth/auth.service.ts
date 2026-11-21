@@ -1,7 +1,10 @@
 import { Injectable, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { OidcSecurityService } from 'angular-auth-oidc-client';
 import { firstValueFrom } from 'rxjs';
 import { HemouRole } from './auth.models';
+
+const POST_LOGIN_REDIRECT_KEY = 'hemou.post_login_redirect';
 
 const KNOWN_ROLES = new Set<HemouRole>([
   'Reader',
@@ -16,6 +19,8 @@ const KNOWN_ROLES = new Set<HemouRole>([
 })
 export class AuthService {
   private readonly oidc = inject(OidcSecurityService, { optional: true });
+  private readonly router = inject(Router, { optional: true });
+  private initPromise: Promise<void> | null = null;
 
   readonly isAuthenticated = signal(false);
   readonly roles = signal<HemouRole[]>([]);
@@ -23,7 +28,12 @@ export class AuthService {
   readonly displayName = signal<string | null>(null);
   readonly requiresRelogin = signal(false);
 
-  async initialize(): Promise<void> {
+  initialize(): Promise<void> {
+    this.initPromise ??= this.runInitialize();
+    return this.initPromise;
+  }
+
+  private async runInitialize(): Promise<void> {
     if (!this.oidc) {
       return;
     }
@@ -35,13 +45,29 @@ export class AuthService {
         loginResponse.accessToken,
         loginResponse.userData as Record<string, unknown> | undefined,
       );
+
+      if (loginResponse.isAuthenticated && typeof sessionStorage !== 'undefined') {
+        const redirectTarget = sessionStorage.getItem(POST_LOGIN_REDIRECT_KEY);
+        sessionStorage.removeItem(POST_LOGIN_REDIRECT_KEY);
+        if (redirectTarget && redirectTarget.startsWith('/') && !redirectTarget.startsWith('//')) {
+          void this.router?.navigateByUrl(redirectTarget);
+        }
+      }
     } catch {
       this.clearState();
     }
   }
 
-  login(): void {
+  login(redirectUrl?: string): void {
     this.requiresRelogin.set(false);
+    if (
+      redirectUrl &&
+      redirectUrl.startsWith('/') &&
+      !redirectUrl.startsWith('//') &&
+      typeof sessionStorage !== 'undefined'
+    ) {
+      sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, redirectUrl);
+    }
     this.oidc?.authorize();
   }
 
