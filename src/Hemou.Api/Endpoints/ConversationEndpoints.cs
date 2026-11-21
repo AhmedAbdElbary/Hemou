@@ -4,8 +4,9 @@ using System.Text;
 using Hemou.Api.Configuration;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
+using Hemou.Application.Identity;
 using Hemou.Infrastructure.Ai;
-using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Identity;
 using Mediator;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
@@ -21,17 +22,13 @@ public static class ConversationEndpoints
             IMediator mediator,
             IOptions<AiProviderOptions> aiOptions,
             IOptions<ChatSettings> chatSettings,
-            IOptions<IngestionOptions> ingestionOptions,
-            IHostEnvironment hostEnvironment,
+            ICurrentUserAccessor currentUserAccessor,
             ILogger<Program> logger,
             CancellationToken ct) =>
         {
-            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
-                return Results.NotFound();
-
             var chat = chatSettings.Value;
             var ai = aiOptions.Value;
-            var principals = ingestionOptions.Value.DevelopmentPrincipals;
+            var principals = GetCallerPrincipals(currentUserAccessor);
 
             StreamChatReplyResult result;
             try
@@ -77,34 +74,27 @@ public static class ConversationEndpoints
                     result.PersistTurnAsync,
                     logger,
                     ct));
-        });
+        }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
 
-        var convGroup = app.MapGroup("/api/chat/conversations");
+        var convGroup = app.MapGroup("/api/chat/conversations")
+            .RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
 
         convGroup.MapGet(string.Empty, async (
             IMediator mediator,
-            IOptions<IngestionOptions> ingestionOptions,
-            IHostEnvironment hostEnvironment,
+            ICurrentUserAccessor currentUserAccessor,
             CancellationToken ct) =>
         {
-            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
-                return Results.NotFound();
-
-            var list = await mediator.Send(new ListConversationsQuery(ingestionOptions.Value.DevelopmentPrincipals), ct);
+            var list = await mediator.Send(new ListConversationsQuery(GetCallerPrincipals(currentUserAccessor)), ct);
             return Results.Ok(list);
         });
 
         convGroup.MapGet("/{id:guid}", async (
             Guid id,
             IMediator mediator,
-            IOptions<IngestionOptions> ingestionOptions,
-            IHostEnvironment hostEnvironment,
+            ICurrentUserAccessor currentUserAccessor,
             CancellationToken ct) =>
         {
-            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
-                return Results.NotFound();
-
-            var detail = await mediator.Send(new GetConversationQuery(id, ingestionOptions.Value.DevelopmentPrincipals), ct);
+            var detail = await mediator.Send(new GetConversationQuery(id, GetCallerPrincipals(currentUserAccessor)), ct);
             return detail is null ? Results.NotFound() : Results.Ok(detail);
         });
 
@@ -112,17 +102,13 @@ public static class ConversationEndpoints
             Guid id,
             RenameConversationRequest request,
             IMediator mediator,
-            IOptions<IngestionOptions> ingestionOptions,
-            IHostEnvironment hostEnvironment,
+            ICurrentUserAccessor currentUserAccessor,
             CancellationToken ct) =>
         {
-            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
-                return Results.NotFound();
-
             try
             {
                 var result = await mediator.Send(
-                    new RenameConversationCommand(id, request.Title, ingestionOptions.Value.DevelopmentPrincipals),
+                    new RenameConversationCommand(id, request.Title, GetCallerPrincipals(currentUserAccessor)),
                     ct);
 
                 return result.IsFailure ? Results.NotFound() : Results.NoContent();
@@ -136,20 +122,19 @@ public static class ConversationEndpoints
         convGroup.MapDelete("/{id:guid}", async (
             Guid id,
             IMediator mediator,
-            IOptions<IngestionOptions> ingestionOptions,
-            IHostEnvironment hostEnvironment,
+            ICurrentUserAccessor currentUserAccessor,
             CancellationToken ct) =>
         {
-            if (!hostEnvironment.IsDevelopment() || !ingestionOptions.Value.EnableAdminEndpoints)
-                return Results.NotFound();
-
             var result = await mediator.Send(
-                new DeleteConversationCommand(id, ingestionOptions.Value.DevelopmentPrincipals),
+                new DeleteConversationCommand(id, GetCallerPrincipals(currentUserAccessor)),
                 ct);
 
             return result.IsFailure ? Results.NotFound() : Results.NoContent();
         });
     }
+
+    private static string[] GetCallerPrincipals(ICurrentUserAccessor currentUserAccessor) =>
+        currentUserAccessor.GetRequiredUser().AllPrincipals.Select(p => p.ToString()).ToArray();
 
     private static async IAsyncEnumerable<SseItem<ChatStreamEvent>> StreamAbstentionAsync(
         string message,

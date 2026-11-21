@@ -17,7 +17,7 @@ public static class HealthEndpoints
             return string.Equals(report.Status, "Unhealthy", StringComparison.Ordinal)
                 ? Results.Json(report, statusCode: StatusCodes.Status503ServiceUnavailable)
                 : Results.Ok(report);
-        });
+        }).AllowAnonymous();
 
         app.MapGet("/api/health/ai", async (
             IEmbeddingGenerator<string, Embedding<float>> embedder,
@@ -52,6 +52,6 @@ public static class HealthEndpoints
             return actualDims != ai.EmbeddingDimensions
                 ? Results.Problem($"Embedding dimension mismatch: configured {ai.EmbeddingDimensions}, model returned {actualDims}.")
                 : Results.Ok(new { Service = "Hemou", ai.Provider, ai.ChatModel, ai.EmbeddingModel, Dimensions = actualDims });
-        });
+        }).AllowAnonymous();
     }
 }

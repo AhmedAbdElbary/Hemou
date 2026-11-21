@@ -1,9 +1,8 @@
 using Hemou.Application.Common;
+using Hemou.Application.Identity;
 using Hemou.Application.Knowledge.Review;
-using Hemou.Infrastructure.Knowledge.Ingestion;
-using Hemou.SharedKernel;
+using Hemou.Infrastructure.Identity;
 using Mediator;
-using Microsoft.Extensions.Options;
 
 namespace Hemou.Api.Endpoints;
 
@@ -11,17 +10,18 @@ public static class ReviewEndpoints
 {
     public static void MapReviewEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/review/items");
+        var group = app.MapGroup("/api/review/items")
+            .RequireAuthorization(HemouAuthorizationPolicies.RequireDocumentController);
 
         group.MapGet(string.Empty, async (
             IMediator mediator,
-            IOptions<IngestionOptions> ingestionOptions,
+            ICurrentUserAccessor currentUserAccessor,
             int page = 1,
             int pageSize = 20,
             string? status = null,
             CancellationToken ct = default) =>
         {
-            var principals = ingestionOptions.Value.DevelopmentPrincipals;
+            var principals = currentUserAccessor.GetRequiredUser().AllPrincipals.Select(p => p.ToString()).ToArray();
             var result = await mediator.Send(new ListReviewItemsQuery(page, pageSize, status, principals), ct);
             return Results.Ok(result);
         });
@@ -30,11 +30,12 @@ public static class ReviewEndpoints
             Guid id,
             SubmitReviewDecisionRequest request,
             IMediator mediator,
-            IOptions<IngestionOptions> ingestionOptions,
+            ICurrentUserAccessor currentUserAccessor,
             CancellationToken ct) =>
         {
-            var principals = ingestionOptions.Value.DevelopmentPrincipals;
-            var reviewer = ResolveReviewerPrincipal(principals);
+            var user = currentUserAccessor.GetRequiredUser();
+            var principals = user.AllPrincipals.Select(p => p.ToString()).ToArray();
+            var reviewer = user.UserPrincipal.ToString();
 
             try
             {
@@ -67,7 +68,4 @@ public static class ReviewEndpoints
             }
         });
     }
-
-    private static string ResolveReviewerPrincipal(IReadOnlyCollection<string> principals) =>
-        principals.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p))?.Trim() ?? string.Empty;
 }

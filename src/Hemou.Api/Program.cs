@@ -5,6 +5,7 @@ using Hemou.Application.Conversation;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Conversation;
 using Hemou.Infrastructure.Health;
+using Hemou.Infrastructure.Identity;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Classification;
 using Hemou.Infrastructure.Knowledge.Extraction;
@@ -44,6 +45,7 @@ builder.Services.AddHemouKnowledgeQueries(builder.Configuration);
 builder.Services.AddHemouRetrieval(builder.Configuration);
 builder.Services.AddHemouConversation();
 builder.Services.AddHemouHealth(builder.Configuration);
+builder.Services.AddHemouIdentity(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
     .Bind(builder.Configuration.GetSection(ChatSettings.SectionName))
@@ -60,7 +62,9 @@ builder.Services.AddOptions<CorsSettings>()
 builder.Services.AddCors();
 builder.Services.AddOptions<CorsOptions>()
     .Configure<IOptions<CorsSettings>>((o, cors) => o.AddDefaultPolicy(p =>
-        p.WithOrigins(cors.Value.AllowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+        p.WithOrigins(cors.Value.AllowedOrigins)
+            .WithHeaders("Authorization", "Content-Type", "Accept")
+            .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")));
 
 var app = builder.Build();
 
@@ -69,19 +73,14 @@ if (!app.Environment.IsDevelopment())
 
 app.UseStatusCodePages();
 app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
 
-var ingestionOptions = app.Services.GetRequiredService<IOptions<IngestionOptions>>().Value;
-if (ingestionOptions.EnableAdminEndpoints)
-{
-    if (!app.Environment.IsDevelopment())
-        throw new InvalidOperationException("Hemou:Ingestion:EnableAdminEndpoints cannot be enabled outside the Development environment.");
-
-    app.MapIngestionEndpoints();
-    app.MapKnowledgeEndpoints();
-    app.MapReviewEndpoints();
-    app.MapConversationEndpoints();
-}
-
+app.MapIdentityEndpoints();
+app.MapIngestionEndpoints();
+app.MapKnowledgeEndpoints();
+app.MapReviewEndpoints();
+app.MapConversationEndpoints();
 app.MapHealthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)

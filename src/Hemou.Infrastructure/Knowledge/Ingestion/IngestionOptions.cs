@@ -6,10 +6,6 @@ public sealed class IngestionOptions
 {
     public const string SectionName = "Hemou:Ingestion";
 
-    public bool EnableAdminEndpoints { get; init; }
-
-    public string[] DevelopmentPrincipals { get; init; } = [];
-
     public bool EnableWorker { get; init; } = true;
 
     [Range(1, 3600)]

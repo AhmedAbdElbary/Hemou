@@ -1,5 +1,6 @@
 using Hemou.Application.Knowledge;
 using Hemou.Application.Knowledge.Queries;
+using Hemou.Infrastructure.Identity;
 using Mediator;
 
 namespace Hemou.Api.Endpoints;
@@ -33,7 +34,7 @@ public static class IngestionEndpoints
             }
 
             return Results.Accepted($"/api/ingestion/jobs/{result.Value}", new { id = result.Value });
-        });
+        }).RequireAuthorization(HemouAuthorizationPolicies.RequireAdmin);
 
         group.MapGet(string.Empty, async (
             IMediator mediator,
@@ -44,7 +45,7 @@ public static class IngestionEndpoints
         {
             var result = await mediator.Send(new ListIngestionJobsQuery(page, pageSize, source), ct);
             return Results.Ok(result);
-        });
+        }).RequireAuthorization(HemouAuthorizationPolicies.RequireAdmin);
 
         group.MapGet("/{id:guid}", async (
             Guid id,
@@ -53,6 +54,6 @@ public static class IngestionEndpoints
         {
             var job = await mediator.Send(new GetIngestionJobQuery(id), ct);
             return job is null ? Results.NotFound() : Results.Ok(job);
-        });
+        }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
     }
 }
