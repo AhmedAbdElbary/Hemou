@@ -99,6 +99,31 @@ services:
       retries: 5
     mem_limit: 512m
 
+  mock-internal-api:
+    build:
+      context: .
+      dockerfile: src/Hemou.MockInternalApi/Dockerfile
+    container_name: hemou-mock-internal-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      MockInternalApi__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
+      MockInternalApi__Auth__ValidAudiences__0: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
+      MockInternalApi__Auth__ValidAudiences__1: hemou-internal-api
+      MockInternalApi__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
+      MockInternalApi__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
+      MockInternalApi__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
+    ports:
+      - "127.0.0.1:${HEMOU_MOCK_API_PORT:-5050}:8080"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 256m
+
   web:
     build:
       context: ./web

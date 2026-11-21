@@ -1,0 +1,157 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Hemou.MockInternalApi.Tests;
+
+public sealed class MockInternalApiAuthTests
+{
+    private const string Issuer = "https://hemou-test-idp.local/realms/hemou";
+    private static readonly RSA TestRsa = RSA.Create(2048);
+    private static readonly RsaSecurityKey TestKey = new(TestRsa) { KeyId = "mock-test-key-1" };
+
+    [Fact]
+    public async Task Endpoints_WithValidTokenAndScopes_Return200WithSeededData()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var token = IssueToken("engineer-1", "hemou-api", "assets:read workorders:read changerequests:read");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var assetResp = await client.GetAsync("/assets/P-101");
+        Assert.Equal(HttpStatusCode.OK, assetResp.StatusCode);
+        using var assetJson = JsonDocument.Parse(await assetResp.Content.ReadAsStringAsync());
+        Assert.Equal("P-101", assetJson.RootElement.GetProperty("tag").GetString());
+
+        using var woResp = await client.GetAsync("/work-orders?assetTag=P-101");
+        Assert.Equal(HttpStatusCode.OK, woResp.StatusCode);
+        using var woJson = JsonDocument.Parse(await woResp.Content.ReadAsStringAsync());
+        Assert.True(woJson.RootElement.GetArrayLength() >= 2);
+
+        using var crResp = await client.GetAsync("/change-requests/CR-501");
+        Assert.Equal(HttpStatusCode.OK, crResp.StatusCode);
+        using var crJson = JsonDocument.Parse(await crResp.Content.ReadAsStringAsync());
+        Assert.Equal("CR-501", crJson.RootElement.GetProperty("id").GetString());
+    }
+
+    [Theory]
+    [InlineData("/assets/P-101")]
+    [InlineData("/work-orders?assetTag=P-101")]
+    [InlineData("/change-requests/CR-501")]
+    public async Task Endpoints_WithMissingScope_Return403(string path)
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var token = IssueToken("reader-1", "hemou-api", "openid profile");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var resp = await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/assets/P-101")]
+    [InlineData("/work-orders?assetTag=P-101")]
+    [InlineData("/change-requests/CR-501")]
+    public async Task Endpoints_WithWrongAudience_Return401(string path)
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var token = IssueToken("engineer-1", "some-other-api", "assets:read workorders:read changerequests:read");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var resp = await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/assets/P-101")]
+    [InlineData("/work-orders?assetTag=P-101")]
+    [InlineData("/change-requests/CR-501")]
+    public async Task Endpoints_WithoutToken_Return401(string path)
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        using var resp = await client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Endpoints_WithExpiredToken_Return401()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var token = IssueToken("engineer-1", "hemou-api", "assets:read", TimeSpan.FromMinutes(-10));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var resp = await client.GetAsync("/assets/P-101");
+        Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_IsAnonymous()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        using var resp = await client.GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+    }
+
+    private static WebApplicationFactory<MockInternalApiMarker> CreateFactory() =>
+        new WebApplicationFactory<MockInternalApiMarker>().WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Production");
+            b.UseSetting("MockInternalApi:Auth:Authority", string.Empty);
+            b.UseSetting("MockInternalApi:Auth:ValidIssuers:0", Issuer);
+            b.UseSetting("MockInternalApi:Auth:ValidAudiences:0", "hemou-api");
+            b.UseSetting("MockInternalApi:Auth:ValidAudiences:1", "hemou-internal-api");
+            b.UseSetting("MockInternalApi:Auth:RequireHttpsMetadata", "false");
+            b.UseSetting("MockInternalApi:Auth:ClockSkewSeconds", "5");
+            b.ConfigureServices(services =>
+            {
+                services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+                {
+                    options.Authority = null;
+                    options.Configuration = new OpenIdConnectConfiguration();
+                    options.TokenValidationParameters.IssuerSigningKey = TestKey;
+                });
+            });
+        });
+
+    private static string IssueToken(
+        string sub,
+        string audience,
+        string scope,
+        TimeSpan? lifetime = null)
+    {
+        var now = DateTime.UtcNow;
+        var effectiveLifetime = lifetime ?? TimeSpan.FromMinutes(15);
+        var notBefore = effectiveLifetime < TimeSpan.Zero ? now.AddMinutes(-30) : now.AddMinutes(-1);
+        var expires = now.Add(effectiveLifetime);
+
+        var token = new JwtSecurityToken(
+            issuer: Issuer,
+            audience: audience,
+            claims:
+            [
+                new Claim("sub", sub),
+                new Claim("scope", scope)
+            ],
+            notBefore: notBefore,
+            expires: expires,
+            signingCredentials: new SigningCredentials(TestKey, SecurityAlgorithms.RsaSha256));
+
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+}
