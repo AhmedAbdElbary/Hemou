@@ -17,4 +17,5 @@ internal sealed class IngestionJobRow
     public DateTime? HeartbeatAtUtc { get; init; }
     public DateTime? CompletedAtUtc { get; init; }
     public string? ErrorMessage { get; init; }
+    public string? CreatedBy { get; init; }
 }

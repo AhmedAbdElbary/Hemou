@@ -1,5 +1,7 @@
+using Hemou.Application.Identity;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Knowledge.Queries;
+using Hemou.Domain.Identity;
 using Hemou.Infrastructure.Identity;
 using Mediator;
 
@@ -9,6 +11,45 @@ public static class IngestionEndpoints
 {
     public static void MapIngestionEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapPost("/api/ingestion/uploads", async (
+            IFormFile file,
+            IMediator mediator,
+            ICurrentUserAccessor currentUserAccessor,
+            CancellationToken ct) =>
+        {
+            var user = currentUserAccessor.GetRequiredUser();
+            await using var stream = file.OpenReadStream();
+
+            var result = await mediator.Send(
+                new UploadDocumentCommand(
+                    file.FileName,
+                    file.ContentType,
+                    file.Length,
+                    stream,
+                    user.Subject),
+                ct);
+
+            if (result.IsFailure)
+            {
+                return result.Error.Code switch
+                {
+                    "ingestion.upload_too_large" => Results.Problem(
+                        detail: result.Error.Message,
+                        statusCode: StatusCodes.Status413PayloadTooLarge),
+                    "ingestion.upload_spoofed_extension" or "ingestion.upload_unsupported_format" => Results.Problem(
+                        detail: result.Error.Message,
+                        statusCode: StatusCodes.Status415UnsupportedMediaType),
+                    _ => Results.Problem(
+                        detail: result.Error.Message,
+                        statusCode: StatusCodes.Status400BadRequest)
+                };
+            }
+
+            return Results.Accepted($"/api/ingestion/jobs/{result.Value.JobId}", result.Value);
+        })
+        .RequireAuthorization(HemouAuthorizationPolicies.RequireDocumentController)
+        .DisableAntiforgery();
+
         var group = app.MapGroup("/api/ingestion/jobs");
 
         group.MapPost(string.Empty, async (
@@ -50,10 +91,23 @@ public static class IngestionEndpoints
         group.MapGet("/{id:guid}", async (
             Guid id,
             IMediator mediator,
+            ICurrentUserAccessor currentUserAccessor,
             CancellationToken ct) =>
         {
+            var user = currentUserAccessor.GetRequiredUser();
             var job = await mediator.Send(new GetIngestionJobQuery(id), ct);
-            return job is null ? Results.NotFound() : Results.Ok(job);
+            if (job is null)
+            {
+                return user.HasRole(HemouRole.Admin) ? Results.NotFound() : Results.Forbid();
+            }
+
+            if (!user.HasRole(HemouRole.Admin) &&
+                !string.Equals(job.CreatedBy, user.Subject, StringComparison.Ordinal))
+            {
+                return Results.Forbid();
+            }
+
+            return Results.Ok(job);
         }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
     }
 }

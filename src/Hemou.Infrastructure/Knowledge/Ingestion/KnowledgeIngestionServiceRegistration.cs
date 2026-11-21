@@ -23,6 +23,7 @@ public static class KnowledgeIngestionServiceRegistration
         services.AddScoped<IIngestionJobRepository, EfIngestionJobRepository>();
 
         services.AddSingleton<IIngestionSourceRegistry, ConfiguredIngestionSourceRegistry>();
+        services.AddSingleton<IUploadSettingsProvider, ConfiguredUploadSettingsProvider>();
         services.AddSingleton<LocalFolderConnector>();
         services.AddSingleton<IKnowledgeSourceConnector>(sp => sp.GetRequiredService<LocalFolderConnector>());
         services.AddSingleton<IngestionWakeupChannel>();

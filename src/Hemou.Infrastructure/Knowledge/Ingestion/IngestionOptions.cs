@@ -23,5 +23,10 @@ public sealed class IngestionOptions
     [Range(1, 512)]
     public int EmbeddingBatchSize { get; init; } = 16;
 
+    [Range(1, 524_288_000)]
+    public long MaxUploadBytes { get; init; } = 52_428_800;
+
+    public string[] UploadDefaultPrincipals { get; init; } = [];
+
     public IngestionSourceOptions[] Sources { get; init; } = [];
 }

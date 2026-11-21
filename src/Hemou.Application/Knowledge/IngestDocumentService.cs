@@ -166,6 +166,35 @@ public sealed class IngestDocumentService(
             cancellationToken);
     }
 
+    public async Task<FileIngestionResult> ProcessUploadedDocumentAsync(
+        Document doc,
+        string indexProfile = "docs",
+        CancellationToken cancellationToken = default)
+    {
+        var acl = doc.Acl;
+        var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+        var profile = indexProfileProvider.Get(indexProfile);
+
+        Domain.Knowledge.Formats.SniffResult sniff;
+        await using (var sniffStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
+        {
+            sniff = await contentSniffer.SniffAsync(sniffStream, doc.FileName, cancellationToken);
+        }
+
+        var decision = formatRegistry.Resolve(sniff.DeclaredExtension, sniff.DetectedMimeType, doc.Size.Value);
+        var warnings = sniff.Warning is not null ? new[] { sniff.Warning } : Array.Empty<string>();
+
+        return await ProcessContentAsync(
+            doc,
+            () => blobStore.OpenReadAsync(doc.BlobHash, cancellationToken),
+            decision,
+            profile,
+            acl,
+            aclStrings,
+            warnings,
+            cancellationToken);
+    }
+
     public async Task DeleteMissingDocumentAsync(
         Document doc,
         CancellationToken cancellationToken = default)

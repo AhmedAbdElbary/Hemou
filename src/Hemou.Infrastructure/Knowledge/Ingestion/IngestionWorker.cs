@@ -86,11 +86,15 @@ public sealed class IngestionWorker(
         if (claimedJob is null || claimedJob.LeaseToken is not { } leaseToken)
             return false;
 
-        var source = sourceRegistry.Get(claimedJob.Source);
-        if (source is null)
+        IngestionSourceDescriptor? source = null;
+        if (claimedJob.Kind != IngestionJobKind.SingleDocument)
         {
-            await TryFailJobAsync(claimedJob.Id, leaseToken, $"Configured source '{claimedJob.Source}' was not found.", cancellationToken);
-            return true;
+            source = sourceRegistry.Get(claimedJob.Source);
+            if (source is null)
+            {
+                await TryFailJobAsync(claimedJob.Id, leaseToken, $"Configured source '{claimedJob.Source}' was not found.", cancellationToken);
+                return true;
+            }
         }
 
         using var jobCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -99,10 +103,12 @@ public sealed class IngestionWorker(
 
         try
         {
-            if (claimedJob.Kind == IngestionJobKind.FullSync)
-                await ExecuteFullSyncAsync(claimedJob.Id, leaseToken, source, jobCts.Token);
+            if (claimedJob.Kind == IngestionJobKind.SingleDocument)
+                await ExecuteSingleDocumentAsync(claimedJob.Id, leaseToken, claimedJob.TargetDocumentId, jobCts.Token);
+            else if (claimedJob.Kind == IngestionJobKind.FullSync)
+                await ExecuteFullSyncAsync(claimedJob.Id, leaseToken, source!, jobCts.Token);
             else
-                await ExecuteReprocessAsync(claimedJob.Id, leaseToken, source, jobCts.Token);
+                await ExecuteReprocessAsync(claimedJob.Id, leaseToken, source!, jobCts.Token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -290,6 +296,53 @@ public sealed class IngestionWorker(
             if (!updated)
                 throw new OperationCanceledException("Lease lost during reprocess progress update.");
         }
+
+        await TryCompleteJobAsync(jobId, leaseToken, cancellationToken);
+    }
+
+    private async Task ExecuteSingleDocumentAsync(
+        Guid jobId,
+        Guid leaseToken,
+        Guid? targetDocumentId,
+        CancellationToken cancellationToken)
+    {
+        if (!targetDocumentId.HasValue || targetDocumentId.Value == Guid.Empty)
+        {
+            await TryFailJobAsync(jobId, leaseToken, "Single-document job is missing target document ID.", cancellationToken);
+            return;
+        }
+
+        if (!await TryUpdateProgressAsync(jobId, leaseToken, discovered: 1, cancellationToken: cancellationToken))
+            throw new OperationCanceledException("Lease lost before recording single-document discovered count.");
+
+        var result = await ExecuteInDocumentScopeAsync(
+            jobId,
+            leaseToken,
+            async sp =>
+            {
+                var repo = sp.GetRequiredService<IDocumentRepository>();
+                var doc = await repo.GetAsync(targetDocumentId.Value, cancellationToken);
+                if (doc is null || doc.Status == DocumentStatus.Deleted)
+                    return new FileIngestionResult(FileIngestionOutcome.Skipped, 0);
+
+                var service = sp.GetRequiredService<IngestDocumentService>();
+                return await service.ProcessUploadedDocumentAsync(doc, cancellationToken: cancellationToken);
+            },
+            cancellationToken);
+
+        var updated = result.Outcome switch
+        {
+            FileIngestionOutcome.Processed => await TryUpdateProgressAsync(
+                jobId, leaseToken, processed: 1, embeddingCalls: result.EmbeddingCalls, cancellationToken: cancellationToken),
+            FileIngestionOutcome.Skipped => await TryUpdateProgressAsync(
+                jobId, leaseToken, skipped: 1, cancellationToken: cancellationToken),
+            FileIngestionOutcome.Failed => await TryUpdateProgressAsync(
+                jobId, leaseToken, failed: 1, cancellationToken: cancellationToken),
+            _ => true
+        };
+
+        if (!updated)
+            throw new OperationCanceledException("Lease lost during single-document progress update.");
 
         await TryCompleteJobAsync(jobId, leaseToken, cancellationToken);
     }
