@@ -99,6 +99,9 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
                     acl => AccessControlList.Create(acl.AllowedPrincipals)))
             .IsRequired();
 
+        builder.Property(x => x.IsAclOverridden).HasColumnName("acl_overridden").IsRequired();
+        builder.Property(x => x.AclOverriddenBy).HasColumnName("acl_overridden_by");
+        builder.Property(x => x.AclOverriddenAtUtc).HasColumnName("acl_overridden_at");
         builder.Property(x => x.ParserName).HasColumnName("parser_name");
         builder.Property(x => x.ParserVersion).HasColumnName("parser_version");
         builder.Property(x => x.ClassificationConfidence).HasColumnName("classification_confidence");

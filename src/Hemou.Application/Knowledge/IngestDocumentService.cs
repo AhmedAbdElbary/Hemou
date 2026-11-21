@@ -51,6 +51,12 @@ public sealed class IngestDocumentService(
             item.ExternalId,
             cancellationToken);
 
+        if (existing is not null && existing.IsAclOverridden)
+        {
+            acl = existing.Acl;
+            aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+        }
+
         if (existing is not null &&
             existing.Status != DocumentStatus.Deleted &&
             existing.ContentHash == contentHash &&
@@ -61,7 +67,7 @@ public sealed class IngestDocumentService(
             IsClassifierCurrent(existing) &&
             IsExtractorCurrent(existing))
         {
-            if (existing.UpdateAcl(acl))
+            if (!existing.IsAclOverridden && existing.UpdateAcl(acl))
             {
                 if (existing.RevisionGroupId.HasValue)
                     await revisionGroupingService.AcquireRevisionLocksAsync(existing, null, cancellationToken);
@@ -140,8 +146,9 @@ public sealed class IngestDocumentService(
         IngestionSourceDescriptor source,
         CancellationToken cancellationToken = default)
     {
-        var aclPrincipals = source.AllowedPrincipals.Select(Principal.Parse).ToArray();
-        var acl = AccessControlList.Create(aclPrincipals);
+        var acl = doc.IsAclOverridden
+            ? doc.Acl
+            : AccessControlList.Create(source.AllowedPrincipals.Select(Principal.Parse).ToArray());
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
 
         var profile = indexProfileProvider.Get(source.IndexProfile);

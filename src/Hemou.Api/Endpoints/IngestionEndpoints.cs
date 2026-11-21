@@ -3,14 +3,22 @@ using Hemou.Application.Knowledge;
 using Hemou.Application.Knowledge.Queries;
 using Hemou.Domain.Identity;
 using Hemou.Infrastructure.Identity;
+using Hemou.Infrastructure.Knowledge.Ingestion;
 using Mediator;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Hemou.Api.Endpoints;
 
 public static class IngestionEndpoints
 {
+    private const long MultipartOverheadBytes = 65_536;
+
     public static void MapIngestionEndpoints(this IEndpointRouteBuilder app)
     {
+        var maxUploadBytes = app.ServiceProvider.GetRequiredService<IOptions<IngestionOptions>>().Value.MaxUploadBytes;
+        var requestBodyLimit = maxUploadBytes + MultipartOverheadBytes;
+
         app.MapPost("/api/ingestion/uploads", async (
             IFormFile file,
             IMediator mediator,
@@ -48,7 +56,9 @@ public static class IngestionEndpoints
             return Results.Accepted($"/api/ingestion/jobs/{result.Value.JobId}", result.Value);
         })
         .RequireAuthorization(HemouAuthorizationPolicies.RequireDocumentController)
-        .DisableAntiforgery();
+        .DisableAntiforgery()
+        .WithMetadata(new RequestSizeLimitAttribute(requestBodyLimit))
+        .WithMetadata(new RequestFormLimitsAttribute { MultipartBodyLengthLimit = requestBodyLimit });
 
         var group = app.MapGroup("/api/ingestion/jobs");
 

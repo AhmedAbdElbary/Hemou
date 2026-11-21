@@ -85,6 +85,9 @@ public sealed class Document : AggregateRoot<Guid>
     public IReadOnlyList<string> Warnings => _warnings;
     public IReadOnlyList<ExtractedField> ExtractedFields => _extractedFields;
     public AccessControlList Acl { get; private set; }
+    public bool IsAclOverridden { get; private set; }
+    public string? AclOverriddenBy { get; private set; }
+    public DateTimeOffset? AclOverriddenAtUtc { get; private set; }
     public string? ParserName { get; private set; }
     public string? ParserVersion { get; private set; }
     public double? ClassificationConfidence { get; private set; }
@@ -292,6 +295,31 @@ public sealed class Document : AggregateRoot<Guid>
 
         Acl = newAcl;
         var timestamp = Touch(nowUtc);
+        RaiseDomainEvent(new DocumentAclUpdated(Id, timestamp));
+        return true;
+    }
+
+    public bool ApplyAclOverride(AccessControlList newAcl, string updatedBySubject, DateTimeOffset? nowUtc = null)
+    {
+        EnsureNotDeleted();
+        ArgumentNullException.ThrowIfNull(newAcl);
+        ArgumentException.ThrowIfNullOrWhiteSpace(updatedBySubject);
+
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        IsAclOverridden = true;
+        AclOverriddenBy = updatedBySubject.Trim();
+        AclOverriddenAtUtc = now;
+
+        var currentSet = Acl.AllowedPrincipals.ToHashSet();
+        var nextSet = newAcl.AllowedPrincipals.ToHashSet();
+        if (currentSet.SetEquals(nextSet))
+        {
+            Touch(now);
+            return false;
+        }
+
+        Acl = newAcl;
+        var timestamp = Touch(now);
         RaiseDomainEvent(new DocumentAclUpdated(Id, timestamp));
         return true;
     }

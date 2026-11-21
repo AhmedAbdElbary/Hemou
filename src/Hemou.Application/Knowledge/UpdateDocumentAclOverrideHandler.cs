@@ -55,7 +55,7 @@ public sealed class UpdateDocumentAclOverrideHandler(
 
         var newAcl = AccessControlList.Create(principals);
         var now = DateTimeOffset.UtcNow;
-        var changed = document.UpdateAcl(newAcl, now);
+        var changed = document.ApplyAclOverride(newAcl, command.UpdatedBySubject, now);
 
         if (changed)
         {

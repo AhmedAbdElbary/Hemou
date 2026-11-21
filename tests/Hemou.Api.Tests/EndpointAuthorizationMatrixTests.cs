@@ -221,6 +221,20 @@ public sealed class EndpointAuthorizationMatrixTests(ApiPostgresFixture postgres
         Assert.Equal(HttpStatusCode.NotFound, (await otherClient.PostAsJsonAsync("/api/chat/stream", new { conversationId = convId.ToString(), message = "Hi" })).StatusCode);
     }
 
+    [Fact]
+    public void AuthStartup_WithEmptyAuthorityAndValidIssuers_FailsFast()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Auth:Authority", string.Empty);
+            b.UseSetting("Hemou:Auth:ValidIssuers:0", string.Empty);
+        });
+
+        var ex = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => factory.CreateClient());
+        Assert.Contains("Authority", ex.Message, StringComparison.Ordinal);
+    }
+
     private WebApplicationFactory<Program> ConfigureMatrixFactory(HemouApiFactory baseFactory)
     {
         var blobDir = Path.Combine(_tempRoot, "blobs");
