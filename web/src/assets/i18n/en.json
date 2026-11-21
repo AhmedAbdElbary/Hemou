@@ -56,6 +56,33 @@
     "pdfPlaceholder": "Select a document to preview.",
     "pdfRenderingPage": "Rendering PDF page",
     "pdfCanvasUnavailable": "Canvas 2D context unavailable.",
-    "pdfRenderFailed": "Unable to render PDF preview in this environment."
+    "pdfRenderFailed": "Unable to render PDF preview in this environment.",
+    "highlightRegionLabel": "Highlighted extraction region"
+  },
+  "nav": {
+    "chat": "Chat",
+    "library": "Library",
+    "review": "Review",
+    "jobs": "Jobs"
+  },
+  "auth": {
+    "signIn": "Sign in",
+    "signOut": "Sign out",
+    "signedInAs": "Signed in as",
+    "reloginPrompt": "Your session expired. Please sign in again to continue."
+  },
+  "upload": {
+    "heading": "Upload document",
+    "dropHint": "Drag and drop a PDF, Markdown, or text file here, or choose a file.",
+    "chooseFile": "Choose file",
+    "uploading": "Uploading…",
+    "detectedType": "Detected format",
+    "jobStatus": "Ingestion job status",
+    "failed": "Upload failed."
+  },
+  "toolCall": {
+    "prefix": "Tool",
+    "statusSucceeded": "Succeeded",
+    "statusFailed": "Failed"
   }
 }

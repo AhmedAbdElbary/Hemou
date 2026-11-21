@@ -13,10 +13,17 @@ export interface CitationEventDto {
   quoteSnippet: string;
 }
 
+export interface ToolCallEventDto {
+  toolName: string;
+  summary: string;
+  status: string;
+}
+
 export interface ChatStreamEvent {
-  type: 'delta' | 'citation' | 'done' | 'error';
+  type: 'delta' | 'citation' | 'tool_call' | 'done' | 'error';
   content?: string;
   modelId?: string;
   citation?: CitationEventDto;
+  toolCall?: ToolCallEventDto;
   conversationId?: string;
 }

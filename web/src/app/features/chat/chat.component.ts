@@ -11,6 +11,7 @@ import { SourcePreviewDrawerComponent } from '../preview/source-preview-drawer/s
 import { ChatFilterBarComponent } from './chat-filter-bar/chat-filter-bar.component';
 import { CitationChipsComponent } from './citation-chips/citation-chips.component';
 import { ConversationSidebarComponent } from './conversation-sidebar/conversation-sidebar.component';
+import { ToolCallBadgeComponent } from './tool-call-badge/tool-call-badge.component';
 
 const REDACTED_MARKER = '[Content redacted: source access revoked]';
 
@@ -21,6 +22,7 @@ const REDACTED_MARKER = '[Content redacted: source access revoked]';
     ChatFilterBarComponent,
     CitationChipsComponent,
     SourcePreviewDrawerComponent,
+    ToolCallBadgeComponent,
   ],
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.css',
@@ -185,6 +187,12 @@ export class ChatComponent implements OnInit {
 
         if (event.type === 'delta') {
           this.updateLastMessage((m) => ({ ...m, text: m.text + (event.content ?? '') }));
+        } else if (event.type === 'tool_call' && event.toolCall) {
+          const tc = event.toolCall;
+          this.updateLastMessage((m) => ({
+            ...m,
+            toolCalls: [...(m.toolCalls ?? []), tc],
+          }));
         } else if (event.type === 'citation' && event.citation) {
           const cit = event.citation;
           this.updateLastMessage((m) => ({

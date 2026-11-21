@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { App } from './app';
 import { routes } from './app.routes';
+import { AuthService } from './core/auth/auth.service';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -11,13 +12,19 @@ describe('App', () => {
     }).compileComponents();
   });
 
-  it('should create the app and render navigation links', () => {
+  it('should create the app and render role-gated navigation links', () => {
+    const auth = TestBed.inject(AuthService);
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
-    const app = fixture.componentInstance;
-    expect(app).toBeTruthy();
+    expect(fixture.componentInstance).toBeTruthy();
 
-    const links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
+    let links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library']);
+
+    auth.setTestSession('admin-1', ['Admin']);
+    fixture.detectChanges();
+
+    links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
     expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Review', 'Jobs']);
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/library', '/review', '/jobs']);
   });

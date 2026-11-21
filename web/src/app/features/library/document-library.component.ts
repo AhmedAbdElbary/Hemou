@@ -1,6 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { AuthService } from '../../core/auth/auth.service';
 import { DocumentLibraryService } from '../../core/knowledge/document-library.service';
 import {
   DocumentDetail,
@@ -8,17 +9,23 @@ import {
   mapKnowledgeHttpError,
 } from '../../core/knowledge/knowledge.models';
 import { DocumentDetailComponent } from './document-detail.component';
+import { DocumentUploadComponent } from './document-upload/document-upload.component';
 
 @Component({
   selector: 'app-document-library',
-  imports: [DatePipe, DocumentDetailComponent],
+  imports: [DatePipe, DocumentDetailComponent, DocumentUploadComponent],
   templateUrl: './document-library.component.html',
   styleUrl: './document-library.component.css',
 })
 export class DocumentLibraryComponent implements OnInit {
   private readonly library = inject(DocumentLibraryService);
+  private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  protected readonly canUpload = computed(() =>
+    this.auth.hasAnyRole(['DocumentController', 'Admin']),
+  );
 
   protected readonly documents = signal<DocumentSummary[]>([]);
   protected readonly totalCount = signal(0);

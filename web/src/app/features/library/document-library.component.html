@@ -4,6 +4,10 @@
     <button type="button" class="refresh-btn" (click)="loadDocuments()">Refresh</button>
   </header>
 
+  @if (canUpload()) {
+    <app-document-upload (uploaded)="loadDocuments()" />
+  }
+
   <div class="filters">
     <input
       type="search"

@@ -1,20 +1,24 @@
 import { Routes } from '@angular/router';
+import { roleGuard } from './core/auth/role.guard';
 import { ChatComponent } from './features/chat/chat.component';
 
 export const routes: Routes = [
   { path: '', component: ChatComponent },
   {
     path: 'library',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
     loadComponent: () =>
       import('./features/library/document-library.component').then((m) => m.DocumentLibraryComponent),
   },
   {
     path: 'review',
+    canActivate: [roleGuard(['DocumentController', 'Admin'])],
     loadComponent: () =>
       import('./features/review/review-queue.component').then((m) => m.ReviewQueueComponent),
   },
   {
     path: 'jobs',
+    canActivate: [roleGuard(['Admin'])],
     loadComponent: () =>
       import('./features/jobs/ingestion-jobs.component').then((m) => m.IngestionJobsComponent),
   },
