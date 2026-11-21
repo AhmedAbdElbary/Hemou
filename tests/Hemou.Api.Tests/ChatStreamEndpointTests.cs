@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -28,8 +29,6 @@ public sealed class ChatStreamEndpointTests
 
         return baseFactory.WithWebHostBuilder(b =>
         {
-            b.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "true");
-            b.UseSetting("Hemou:Ingestion:DevelopmentPrincipals:0", "group:engineering");
             if (!string.IsNullOrWhiteSpace(aiEndpoint))
                 b.UseSetting("Hemou:Ai:Endpoint", aiEndpoint);
 
@@ -50,12 +49,21 @@ public sealed class ChatStreamEndpointTests
         });
     }
 
+    private static HttpClient CreateAuthenticatedClient(WebApplicationFactory<Program> factory)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("reader-1", ["Reader"], ["engineering"]));
+        return client;
+    }
+
     [Fact]
     public async Task Stream_ValidRequest_ReturnsExpectedSseSequenceAndExactJson()
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = CreateChatFactory(baseFactory);
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/chat/stream",
@@ -87,7 +95,7 @@ public sealed class ChatStreamEndpointTests
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = CreateChatFactory(baseFactory);
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/chat/stream",
@@ -101,40 +109,6 @@ public sealed class ChatStreamEndpointTests
         Assert.True(doc.RootElement.GetProperty("errors").TryGetProperty("conversationId", out _));
     }
 
-    [Fact]
-    public async Task Endpoints_WhenAdminDisabled_Return404()
-    {
-        using var baseFactory = new HemouApiFactory();
-        using var factory = baseFactory.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "false"));
-        using var client = factory.CreateClient();
-
-        using var streamResp = await client.PostAsJsonAsync("/api/chat/stream", new { conversationId = "", message = "Hi" });
-        using var listResp = await client.GetAsync("/api/chat/conversations");
-
-        Assert.Equal(HttpStatusCode.NotFound, streamResp.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, listResp.StatusCode);
-    }
-
-    [Fact]
-    public async Task Endpoints_InProductionWithPrincipalsConfigured_Return404()
-    {
-        using var baseFactory = new HemouApiFactory();
-        using var factory = baseFactory.WithWebHostBuilder(b =>
-        {
-            b.UseEnvironment("Production");
-            b.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "false");
-            b.UseSetting("Hemou:Ingestion:DevelopmentPrincipals:0", "group:engineering");
-        });
-        using var client = factory.CreateClient();
-
-        using var streamResp = await client.PostAsJsonAsync("/api/chat/stream", new { conversationId = "", message = "Hi" });
-        using var listResp = await client.GetAsync("/api/chat/conversations");
-
-        Assert.Equal(HttpStatusCode.NotFound, streamResp.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, listResp.StatusCode);
-    }
-
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
@@ -142,7 +116,7 @@ public sealed class ChatStreamEndpointTests
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = CreateChatFactory(baseFactory);
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/chat/stream",
@@ -165,7 +139,7 @@ public sealed class ChatStreamEndpointTests
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = CreateChatFactory(baseFactory);
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/chat/stream",
@@ -185,7 +159,7 @@ public sealed class ChatStreamEndpointTests
         using var baseFactory = new HemouApiFactory();
         using var factory = CreateChatFactory(baseFactory);
         baseFactory.ChatClient.StreamHandler = (_, _, _) => ThrowBeforeFirstTokenAsync();
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/chat/stream",
@@ -205,7 +179,7 @@ public sealed class ChatStreamEndpointTests
         using var baseFactory = new HemouApiFactory();
         using var factory = CreateChatFactory(baseFactory);
         baseFactory.ChatClient.StreamHandler = (_, _, _) => ThrowMidStreamAsync();
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/chat/stream",
@@ -237,7 +211,7 @@ public sealed class ChatStreamEndpointTests
         using var cts = new CancellationTokenSource();
 
         baseFactory.ChatClient.StreamHandler = (_, _, ct) => CancelableStreamAsync(firstTokenRead, ct);
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat/stream")
         {
@@ -272,7 +246,7 @@ public sealed class ChatStreamEndpointTests
         using var cts = new CancellationTokenSource();
 
         baseFactory.ChatClient.StreamHandler = (_, _, ct) => CancelableStreamAsync(firstTokenRead, ct);
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat/stream")
         {
@@ -334,7 +308,7 @@ public sealed class ChatStreamEndpointTests
         using var baseFactory = new HemouApiFactory();
         using var factory = CreateChatFactory(baseFactory, internalUrl);
         baseFactory.ChatClient.StreamHandler = (_, _, _) => ThrowBeforeFirstTokenAsync();
-        using var client = factory.CreateClient();
+        using var client = CreateAuthenticatedClient(factory);
 
         using var response = await client.PostAsJsonAsync(
             "/api/chat/stream",

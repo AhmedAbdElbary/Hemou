@@ -1,17 +1,21 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Dapper;
+using Hemou.Api.Tests.Fakes;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Npgsql;
 
 namespace Hemou.Api.Tests;
@@ -39,11 +43,14 @@ public sealed class GroundedChatAndAclRevocationTests : IAsyncLifetime
         using var factory = new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
+                builder.UseEnvironment("Production");
                 builder.UseSetting("ConnectionStrings:Hemou", _pg.GetConnectionString());
                 builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
                 builder.UseSetting("Hemou:Ingestion:EnableWorker", "false");
-                builder.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "true");
-                builder.UseSetting("Hemou:Ingestion:DevelopmentPrincipals:0", "group:engineering");
+                builder.UseSetting("Hemou:Auth:Authority", string.Empty);
+                builder.UseSetting("Hemou:Auth:Audience", TestJwtTokenIssuer.Audience);
+                builder.UseSetting("Hemou:Auth:ValidIssuers:0", TestJwtTokenIssuer.Issuer);
+                builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "false");
                 builder.UseSetting("Hemou:Ai:EmbeddingDimensions", "1024");
                 builder.UseSetting("Hemou:Knowledge:IndexProfiles:docs:EmbeddingDimensions", "1024");
                 builder.ConfigureServices(services =>
@@ -52,10 +59,19 @@ public sealed class GroundedChatAndAclRevocationTests : IAsyncLifetime
                     services.RemoveAll<IEmbeddingGenerator<string, Embedding<float>>>();
                     services.AddSingleton<IChatClient>(fakeChat);
                     services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fakeEmbed);
+                    services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+                    {
+                        options.Authority = null;
+                        options.Configuration = new OpenIdConnectConfiguration();
+                        options.TokenValidationParameters.IssuerSigningKey = TestJwtTokenIssuer.SecurityKey;
+                    });
                 });
             });
 
         using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("engineer-1", ["Engineer"], ["engineering"]));
 
         // Seed 1 authorized document with spoofed untrusted-content delimiter
         var docId = Guid.NewGuid();

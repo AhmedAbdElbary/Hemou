@@ -10,7 +10,6 @@ namespace Hemou.Application.Knowledge;
 public sealed class UpdateDocumentAclOverrideHandler(
     IDocumentRepository documentRepository,
     IRetrievalProjectionWriter projectionWriter,
-    IUnitOfWork unitOfWork,
     ILogger<UpdateDocumentAclOverrideHandler> logger)
     : ICommandHandler<UpdateDocumentAclOverrideCommand, Result>
 {
@@ -62,7 +61,6 @@ public sealed class UpdateDocumentAclOverrideHandler(
         {
             var principalStrings = newAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
             await projectionWriter.UpdateDocumentAclAsync(document.Id, principalStrings, cancellationToken);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
         logger.LogInformation(

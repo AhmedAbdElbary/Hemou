@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Dapper;
@@ -32,25 +33,6 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
             Directory.Delete(_tempRoot, recursive: true);
     }
 
-    [Theory]
-    [InlineData("GET", "/api/review/items")]
-    [InlineData("POST", "/api/review/items/00000000-0000-0000-0000-000000000001/decision")]
-    [InlineData("GET", "/api/knowledge/documents/00000000-0000-0000-0000-000000000001/chunks")]
-    public async Task GatedReviewAndChunkEndpoints_WhenFlagFalse_Return404(string method, string path)
-    {
-        using var baseFactory = new HemouApiFactory();
-        using var factory = baseFactory.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Ingestion:EnableAdminEndpoints", "false"));
-        using var client = factory.CreateClient();
-
-        using var request = new HttpRequestMessage(new HttpMethod(method), path);
-        if (method == "POST")
-            request.Content = JsonContent.Create(new { decision = 0, reviewer = "user:dev" });
-
-        using var response = await client.SendAsync(request);
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
-
     [Fact]
     public async Task MixedAcl_ReviewQueueDecisionChunksAndRevisionHistory_HideRestrictedDocuments()
     {
@@ -80,7 +62,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         using var factory = CreateConfiguredFactory(
             principals: ["group:engineering"],
             extraConfig: new Dictionary<string, string?>());
-        using var client = factory.CreateClient();
+        using var client = CreateDocControllerClient(factory);
 
         Guid docAId;
         Guid docBId;
@@ -169,7 +151,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
                 ["Hemou:Ingestion:Sources:0:IndexProfile"] = "docs",
                 ["Hemou:Ingestion:Sources:0:AllowedPrincipals:0"] = "group:engineering"
             });
-        using var client = factory.CreateClient();
+        using var client = CreateDocControllerClient(factory);
 
         Guid docId;
         Guid reviewId;
@@ -199,7 +181,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
 
         var decidedItem = await resp.Content.ReadFromJsonAsync<ReviewItemDto>();
         Assert.NotNull(decidedItem);
-        Assert.Equal("group:engineering", decidedItem.Reviewer);
+        Assert.Equal("user:doccontrol-1", decidedItem.Reviewer);
 
         // Verify other pending review item keeps document NeedsReview until all pending items are resolved (H8)
         var detailBeforeAll = await client.GetFromJsonAsync<DocumentDetailDto>($"/api/knowledge/documents/{docId}");
@@ -235,7 +217,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         Assert.Equal("B", detail.Metadata["revision"]);
         var revField = detail.ExtractedFields.Single(f => f.FieldName == "revision");
         Assert.True(revField.IsHumanCorrected);
-        Assert.Equal("group:engineering", revField.CorrectedBy);
+        Assert.Equal("user:doccontrol-1", revField.CorrectedBy);
         Assert.True(revField.Version >= 2);
 
         // Reprocess from blob store and verify human correction survives
@@ -265,7 +247,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
 
         var sourceName = $"src-{Guid.NewGuid():N}";
         using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
-        using var client = factory.CreateClient();
+        using var client = CreateDocControllerClient(factory);
 
         using (var scope = factory.Services.CreateScope())
         {
@@ -307,7 +289,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
 
         var sourceName = $"src-{Guid.NewGuid():N}";
         using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
-        using var client = factory.CreateClient();
+        using var client = CreateDocControllerClient(factory);
 
         Guid reviewId;
         using (var scope = factory.Services.CreateScope())
@@ -365,7 +347,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
 
         var sourceName = $"src-{Guid.NewGuid():N}";
         using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
-        using var client = factory.CreateClient();
+        using var client = CreateDocControllerClient(factory);
 
         Guid docAId;
         Guid docBId;
@@ -452,7 +434,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
 
         // Now send decision against a factory whose IRetrievalProjectionWriter throws
         using var throwingFactory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>(), throwOnProjectionWrite: true);
-        using var client = throwingFactory.CreateClient();
+        using var client = CreateDocControllerClient(throwingFactory);
 
         using var resp = await client.PostAsJsonAsync(
             $"/api/review/items/{reviewId}/decision",
@@ -491,7 +473,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
 
         var sourceName = $"src-acl-{Guid.NewGuid():N}";
         using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
-        using var client = factory.CreateClient();
+        using var client = CreateDocControllerClient(factory);
 
         Guid unsupportedId;
         Guid needsOcrId;
@@ -552,6 +534,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         Dictionary<string, string?> extraConfig,
         bool throwOnProjectionWrite = false)
     {
+        _ = principals;
         var blobDir = Path.Combine(_tempRoot, "blobs");
         Directory.CreateDirectory(blobDir);
 
@@ -560,12 +543,8 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
             ["ConnectionStrings:Hemou"] = postgres.ConnectionString,
             ["Hemou:Persistence:RunMigrationsOnStartup"] = "true",
             ["Hemou:BlobStore:LocalRootPath"] = blobDir,
-            ["Hemou:Ingestion:EnableAdminEndpoints"] = "true",
             ["Hemou:Ingestion:EnableWorker"] = "false"
         };
-
-        for (var i = 0; i < principals.Length; i++)
-            settings[$"Hemou:Ingestion:DevelopmentPrincipals:{i}"] = principals[i];
 
         var baseFactory = new HemouApiFactory();
         var unitVector = Enumerable.Repeat(0.1f, 1024).ToArray();
@@ -574,7 +553,7 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
                 vals.Select(_ => new Embedding<float>(unitVector)).ToList()));
         return baseFactory.WithWebHostBuilder(b =>
         {
-            b.UseEnvironment("Development");
+            b.UseEnvironment("Production");
             b.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(settings));
             if (throwOnProjectionWrite)
             {
@@ -585,6 +564,15 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
                 });
             }
         });
+    }
+
+    private static HttpClient CreateDocControllerClient(WebApplicationFactory<Program> factory)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("doccontrol-1", ["DocumentController"], ["engineering"]));
+        return client;
     }
 
     private sealed class ThrowingProjectionWriter : IRetrievalProjectionWriter
