@@ -41,6 +41,7 @@ public sealed class KeycloakRealmJsonTests
 
         Assert.True(clients.TryGetValue("hemou-web", out var webClient));
         Assert.True(webClient.GetProperty("publicClient").GetBoolean());
+        Assert.False(webClient.GetProperty("fullScopeAllowed").GetBoolean());
         Assert.True(webClient.GetProperty("standardFlowEnabled").GetBoolean());
         Assert.Equal("S256", webClient.GetProperty("attributes").GetProperty("pkce.code.challenge.method").GetString());
 
@@ -51,6 +52,42 @@ public sealed class KeycloakRealmJsonTests
         Assert.Contains("basic", webDefaultScopes);
         Assert.Contains("roles", webDefaultScopes);
         Assert.Contains("hemou-api-audience", webDefaultScopes);
+
+        // Resolve user -> realmRoles -> scopeMappings
+        var scopeRoleRequirements = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        if (root.TryGetProperty("scopeMappings", out var scopeMappingsEl))
+        {
+            foreach (var mapping in scopeMappingsEl.EnumerateArray())
+            {
+                if (!mapping.TryGetProperty("clientScope", out var csEl))
+                    continue;
+                var scopeName = csEl.GetString()!;
+                var roles = mapping.GetProperty("roles").EnumerateArray().Select(r => r.GetString()!).ToHashSet(StringComparer.Ordinal);
+                scopeRoleRequirements[scopeName] = roles;
+            }
+        }
+
+        var users = root.GetProperty("users")
+            .EnumerateArray()
+            .ToDictionary(u => u.GetProperty("username").GetString()!, u => u, StringComparer.Ordinal);
+
+        IReadOnlySet<string> ResolveEffectiveScopes(string username)
+        {
+            var userRoles = users[username].GetProperty("realmRoles").EnumerateArray().Select(r => r.GetString()!).ToHashSet(StringComparer.Ordinal);
+            return webDefaultScopes
+                .Where(scope => !scopeRoleRequirements.TryGetValue(scope, out var reqRoles) || userRoles.Overlaps(reqRoles))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
+        var readerScopes = ResolveEffectiveScopes("reader");
+        Assert.Contains("assets:read", readerScopes);
+        Assert.DoesNotContain("workorders:read", readerScopes);
+        Assert.DoesNotContain("changerequests:read", readerScopes);
+
+        var engineerScopes = ResolveEffectiveScopes("engineer");
+        Assert.Contains("assets:read", engineerScopes);
+        Assert.Contains("workorders:read", engineerScopes);
+        Assert.Contains("changerequests:read", engineerScopes);
 
         foreach (var (_, client) in clients)
         {

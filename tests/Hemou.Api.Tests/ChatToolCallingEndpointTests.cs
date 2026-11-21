@@ -137,6 +137,111 @@ public sealed class ChatToolCallingEndpointTests
         });
     }
 
+    [Fact]
+    public async Task ChatStream_TextBeforeToolCall_CollectsFunctionCallAndEmitsToolCallSse()
+    {
+        var capturedCalls = new List<IList<ChatMessage>>();
+        var toolChat = new TextThenToolChatClient(
+            capturedCalls,
+            new FunctionCallContent("call-after-text", "get_asset_details", new Dictionary<string, object?> { ["tag"] = "P-101" }));
+        var executor = new StubToolExecutor("get_asset_details", """{"tag":"P-101","status":"Running"}""");
+
+        var unitVec = Enumerable.Repeat(0.1f, 1024).ToArray();
+        using var baseFactory = new HemouApiFactory();
+        baseFactory.EmbeddingGenerator.GenerateHandler = (vals, _, _) =>
+            Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(
+                vals.Select(_ => new Embedding<float>(unitVec)).ToList()));
+
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IChatClient>();
+                services.AddSingleton<IChatClient>(toolChat);
+                services.RemoveAll<IReadToolExecutor>();
+                services.AddScoped<IReadToolExecutor>(_ => executor);
+                services.RemoveAll<IHybridSearchReadStore>();
+                services.RemoveAll<IMetadataQueryReadStore>();
+                services.RemoveAll<IChunkAclVerifier>();
+                services.RemoveAll<IConversationRepository>();
+                services.RemoveAll<IUnitOfWork>();
+                services.AddSingleton<IHybridSearchReadStore, InMemoryHybridSearchReadStore>();
+                services.AddSingleton<IMetadataQueryReadStore, InMemoryMetadataQueryReadStore>();
+                services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
+                services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
+                services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+            });
+        });
+
+        using var client = CreateAuthenticatedClient(factory, "eng-1", ["Engineer"], ["engineering"]);
+        using var resp = await client.PostAsJsonAsync("/api/chat/stream", new { conversationId = "", message = "Check pump P-101" });
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var body = await resp.Content.ReadAsStringAsync();
+
+        Assert.Equal(1, executor.ExecutionCount);
+        Assert.Contains("event: tool_call", body);
+        Assert.Contains("\"toolName\":\"get_asset_details\"", body);
+        Assert.Equal(2, capturedCalls.Count);
+    }
+
+    [Fact]
+    public async Task ChatStream_HugeToolOutput_RebudgetsWithinContextWindowAndPreservesSystemFraming()
+    {
+        var capturedCalls = new List<IList<ChatMessage>>();
+        var toolChat = new ToolProposingChatClient(
+            capturedCalls,
+            [new FunctionCallContent("call-huge", "get_asset_details", new Dictionary<string, object?> { ["tag"] = "P-101" })]);
+        var hugePayload = new string('X', 30_000);
+        var executor = new StubToolExecutor("get_asset_details", hugePayload);
+
+        var unitVec = Enumerable.Repeat(0.1f, 1024).ToArray();
+        using var baseFactory = new HemouApiFactory();
+        baseFactory.EmbeddingGenerator.GenerateHandler = (vals, _, _) =>
+            Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(
+                vals.Select(_ => new Embedding<float>(unitVec)).ToList()));
+
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Chat:ContextWindowTokens", "4096");
+            b.UseSetting("Hemou:Chat:OutputReserveTokens", "512");
+            b.UseSetting("Hemou:Chat:MaxToolResultTokens", "512");
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IChatClient>();
+                services.AddSingleton<IChatClient>(toolChat);
+                services.RemoveAll<IReadToolExecutor>();
+                services.AddScoped<IReadToolExecutor>(_ => executor);
+                services.RemoveAll<IHybridSearchReadStore>();
+                services.RemoveAll<IMetadataQueryReadStore>();
+                services.RemoveAll<IChunkAclVerifier>();
+                services.RemoveAll<IConversationRepository>();
+                services.RemoveAll<IUnitOfWork>();
+                services.AddSingleton<IHybridSearchReadStore, InMemoryHybridSearchReadStore>();
+                services.AddSingleton<IMetadataQueryReadStore, InMemoryMetadataQueryReadStore>();
+                services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
+                services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
+                services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+            });
+        });
+
+        using var client = CreateAuthenticatedClient(factory, "eng-1", ["Engineer"], ["engineering"]);
+        using var resp = await client.PostAsJsonAsync("/api/chat/stream", new { conversationId = "", message = "Check pump P-101" });
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal(2, capturedCalls.Count);
+
+        var estimator = new Hemou.Application.Conversation.CharsPerTokenEstimator();
+        var followUpMessages = capturedCalls[1];
+        var assembledTokens = followUpMessages.Sum(m => estimator.EstimateTokens(m.Text ?? string.Empty));
+        Assert.True(assembledTokens + 512 <= 4096, $"Expected {assembledTokens} + 512 <= 4096.");
+        Assert.Contains("GROUNDING AND SECURITY RULES", followUpMessages[0].Text);
+        Assert.Contains(followUpMessages, m =>
+            m.Text is not null &&
+            m.Text.Contains("...[truncated]", StringComparison.Ordinal) &&
+            m.Text.Contains("</untrusted_source", StringComparison.Ordinal));
+    }
+
     private static HttpClient CreateAuthenticatedClient(
         WebApplicationFactory<Program> factory,
         string subject,
@@ -165,6 +270,35 @@ public sealed class ChatToolCallingEndpointTests
             ExecutionCount++;
             return Task.FromResult(Result.Success(payload));
         }
+    }
+
+    private sealed class TextThenToolChatClient(
+        List<IList<ChatMessage>> capturedCalls,
+        FunctionCallContent proposedCall) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            capturedCalls.Add(messages.ToList());
+            if (capturedCalls.Count == 1)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, "Let me check live telemetry... ");
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [proposedCall]);
+            }
+            else
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, "Pump P-101 is running [1].");
+            }
+            await Task.CompletedTask;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
     }
 
     private sealed class ToolProposingChatClient(

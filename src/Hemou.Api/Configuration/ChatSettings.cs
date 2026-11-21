@@ -15,4 +15,5 @@ public sealed class ChatSettings
     [Range(0.0, 1.0)] public double AbstentionFallbackMinVectorScore { get; init; } = 0.35;
     public bool AbstentionFallbackRequireKeywordHit { get; init; } = true;
     [Range(0, 10)] public int MaxToolCallsPerTurn { get; init; } = 3;
+    [Range(64, 16_000)] public int MaxToolResultTokens { get; init; } = 1024;
 }

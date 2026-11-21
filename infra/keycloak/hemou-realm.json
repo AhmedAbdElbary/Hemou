@@ -265,6 +265,7 @@
       "name": "Hemou Web App",
       "enabled": true,
       "publicClient": true,
+      "fullScopeAllowed": false,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
       "implicitFlowEnabled": false,
@@ -451,6 +452,16 @@
       ],
       "realmRoles": ["Engineer", "DocumentController", "Approver"],
       "groups": ["/engineering", "/restricted-docs"]
+    }
+  ],
+  "scopeMappings": [
+    {
+      "clientScope": "workorders:read",
+      "roles": ["Engineer", "Approver", "Admin"]
+    },
+    {
+      "clientScope": "changerequests:read",
+      "roles": ["Engineer", "Approver", "Admin"]
     }
   ]
 }

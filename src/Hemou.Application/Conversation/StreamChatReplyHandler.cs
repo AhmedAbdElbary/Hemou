@@ -537,34 +537,61 @@ public sealed class StreamChatReplyHandler(
 
         string? firstToken = null;
         var proposedToolCalls = new List<FunctionCallContent>();
-        try
-        {
-            while (firstToken is null && await updates.MoveNextAsync())
-            {
-                foreach (var call in updates.Current.Contents.OfType<FunctionCallContent>())
-                    proposedToolCalls.Add(call);
-
-                if (!string.IsNullOrEmpty(updates.Current.Text))
-                    firstToken = updates.Current.Text;
-            }
-        }
-        catch (Exception) when (cancellationToken.IsCancellationRequested)
-        {
-            await updates.DisposeAsync();
-            return StreamChatReplyResult.Cancelled();
-        }
-        catch (Exception ex)
-        {
-            await updates.DisposeAsync();
-            logger.LogError(ex, "AI provider failed before the first token was streamed.");
-            return StreamChatReplyResult.FailedBeforeFirstToken(ex);
-        }
-
         var toolCallEvents = new List<ToolCallEventDto>();
-        if (proposedToolCalls.Count > 0)
+
+        if (enabledTools.Count > 0)
         {
+            var bufferedUpdates = new List<ChatResponseUpdate>();
+            try
+            {
+                // Drain the full tool-selection response so FunctionCallContent emitted after text is never missed.
+                while (await updates.MoveNextAsync())
+                {
+                    var current = updates.Current;
+                    bufferedUpdates.Add(current);
+                    foreach (var call in current.Contents.OfType<FunctionCallContent>())
+                        proposedToolCalls.Add(call);
+                }
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Cancelled();
+            }
+            catch (Exception ex)
+            {
+                await updates.DisposeAsync();
+                logger.LogError(ex, "AI provider failed before the first token was streamed.");
+                return StreamChatReplyResult.FailedBeforeFirstToken(ex);
+            }
+
             await updates.DisposeAsync();
 
+            if (proposedToolCalls.Count == 0)
+            {
+                var remaining = new List<ChatResponseUpdate>();
+                foreach (var u in bufferedUpdates)
+                {
+                    if (firstToken is null && !string.IsNullOrEmpty(u.Text))
+                        firstToken = u.Text;
+                    else
+                        remaining.Add(u);
+                }
+
+                if (persistUserTurnAsync is not null)
+                    await persistUserTurnAsync(cancellationToken);
+
+                return StreamChatReplyResult.Started(
+                    new BufferedAsyncEnumerator(remaining),
+                    firstToken,
+                    modelId,
+                    conversationId,
+                    citations,
+                    persistAssistantTurnAsync,
+                    toolCallEvents);
+            }
+
+            var toolPayloads = new List<(string ToolName, string Kind, string Payload)>();
             var maxCalls = Math.Max(0, ragSettings.MaxToolCallsPerTurn);
             foreach (var call in proposedToolCalls.Take(maxCalls))
             {
@@ -579,12 +606,7 @@ public sealed class StreamChatReplyHandler(
                         call.Name,
                         $"Executed read tool '{call.Name}'.",
                         toolResult.Value.Status));
-
-                    var wrapped = new StringBuilder();
-                    wrapped.AppendLine($"<untrusted_source nonce=\"{promptNonce}\" kind=\"tool_output\" tool=\"{RagPromptBuilder.EscapeDelimiters(call.Name, promptNonce)}\">");
-                    wrapped.AppendLine(RagPromptBuilder.EscapeDelimiters(toolResult.Value.Content, promptNonce));
-                    wrapped.AppendLine($"</untrusted_source nonce=\"{promptNonce}\">");
-                    messages.Add(new ChatMessage(ChatRole.User, wrapped.ToString()));
+                    toolPayloads.Add((call.Name, "tool_output", toolResult.Value.Content));
                 }
                 else
                 {
@@ -592,14 +614,11 @@ public sealed class StreamChatReplyHandler(
                         call.Name,
                         $"Tool '{call.Name}' failed ({toolResult.Error.Code}).",
                         "failed"));
-
-                    var wrapped = new StringBuilder();
-                    wrapped.AppendLine($"<untrusted_source nonce=\"{promptNonce}\" kind=\"tool_error\" tool=\"{RagPromptBuilder.EscapeDelimiters(call.Name, promptNonce)}\">");
-                    wrapped.AppendLine(RagPromptBuilder.EscapeDelimiters(toolResult.Error.Message, promptNonce));
-                    wrapped.AppendLine($"</untrusted_source nonce=\"{promptNonce}\">");
-                    messages.Add(new ChatMessage(ChatRole.User, wrapped.ToString()));
+                    toolPayloads.Add((call.Name, "tool_error", toolResult.Error.Message));
                 }
             }
+
+            RebudgetPostToolMessages(messages, toolPayloads, promptNonce, ragSettings);
 
             var finalOptions = new ChatOptions
             {
@@ -632,11 +651,135 @@ public sealed class StreamChatReplyHandler(
                 return StreamChatReplyResult.FailedBeforeFirstToken(ex);
             }
         }
+        else
+        {
+            try
+            {
+                while (firstToken is null && await updates.MoveNextAsync())
+                {
+                    if (!string.IsNullOrEmpty(updates.Current.Text))
+                        firstToken = updates.Current.Text;
+                }
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Cancelled();
+            }
+            catch (Exception ex)
+            {
+                await updates.DisposeAsync();
+                logger.LogError(ex, "AI provider failed before the first token was streamed.");
+                return StreamChatReplyResult.FailedBeforeFirstToken(ex);
+            }
+        }
 
         // H3: Persist conversation + user message before streaming starts so Stop/mid-stream errors never leave an unsaved ID.
         if (persistUserTurnAsync is not null)
             await persistUserTurnAsync(cancellationToken);
 
         return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents);
+    }
+
+    private void RebudgetPostToolMessages(
+        List<ChatMessage> messages,
+        List<(string ToolName, string Kind, string Payload)> toolPayloads,
+        string promptNonce,
+        ConversationRagSettings ragSettings)
+    {
+        const string truncationMarker = "\n...[truncated]";
+        var maxPromptTokens = Math.Max(0, ragSettings.ContextWindowTokens - ragSettings.OutputReserveTokens);
+
+        var workingPayloads = toolPayloads
+            .Select(p => (p.ToolName, p.Kind, Payload: TrimToTokenCap(p.Payload, ragSettings.MaxToolResultTokens, truncationMarker)))
+            .ToList();
+
+        List<ChatMessage> BuildToolMessages() =>
+            workingPayloads.Select(p =>
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"<untrusted_source nonce=\"{promptNonce}\" kind=\"{p.Kind}\" tool=\"{RagPromptBuilder.EscapeDelimiters(p.ToolName, promptNonce)}\">");
+                sb.AppendLine(RagPromptBuilder.EscapeDelimiters(p.Payload, promptNonce));
+                sb.AppendLine($"</untrusted_source nonce=\"{promptNonce}\">");
+                return new ChatMessage(ChatRole.User, sb.ToString());
+            }).ToList();
+
+        int EstimateTotal(List<ChatMessage> toolMsgs) =>
+            messages.Sum(m => tokenEstimator.EstimateTokens(m.Text ?? string.Empty)) +
+            toolMsgs.Sum(m => tokenEstimator.EstimateTokens(m.Text ?? string.Empty));
+
+        var toolMessages = BuildToolMessages();
+        while (EstimateTotal(toolMessages) > maxPromptTokens)
+        {
+            var longestIdx = -1;
+            var longestLen = 0;
+            for (var i = 0; i < workingPayloads.Count; i++)
+            {
+                if (workingPayloads[i].Payload.Length > longestLen &&
+                    workingPayloads[i].Payload != truncationMarker.TrimStart())
+                {
+                    longestLen = workingPayloads[i].Payload.Length;
+                    longestIdx = i;
+                }
+            }
+
+            if (longestIdx >= 0 && longestLen > truncationMarker.Length)
+            {
+                var p = workingPayloads[longestIdx];
+                var nextLen = Math.Max(0, (longestLen / 2) - truncationMarker.Length);
+                var trimmed = nextLen == 0
+                    ? truncationMarker.TrimStart()
+                    : p.Payload[..nextLen] + truncationMarker;
+                workingPayloads[longestIdx] = (p.ToolName, p.Kind, trimmed);
+                toolMessages = BuildToolMessages();
+                continue;
+            }
+
+            // Preserve messages[0] (system/security framing) and messages[^1] (current user message); drop oldest history.
+            if (messages.Count > 2)
+            {
+                messages.RemoveAt(1);
+                continue;
+            }
+
+            break;
+        }
+
+        messages.AddRange(toolMessages);
+    }
+
+    private string TrimToTokenCap(string text, int maxTokens, string marker)
+    {
+        if (string.IsNullOrEmpty(text) || tokenEstimator.EstimateTokens(text) <= maxTokens)
+            return text;
+
+        var lo = 0;
+        var hi = text.Length;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (tokenEstimator.EstimateTokens(text[..mid] + marker) <= maxTokens)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+
+        return lo == 0 ? marker.TrimStart() : text[..lo] + marker;
+    }
+
+    private sealed class BufferedAsyncEnumerator(IReadOnlyList<ChatResponseUpdate> items)
+        : IAsyncEnumerator<ChatResponseUpdate>
+    {
+        private int _index = -1;
+
+        public ChatResponseUpdate Current => items[_index];
+
+        public ValueTask<bool> MoveNextAsync()
+        {
+            _index++;
+            return ValueTask.FromResult(_index < items.Count);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

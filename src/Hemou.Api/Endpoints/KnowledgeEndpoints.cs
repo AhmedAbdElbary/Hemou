@@ -111,7 +111,7 @@ public static class KnowledgeEndpoints
             var principals = GetCallerPrincipals(currentUserAccessor);
             var chunks = await mediator.Send(new ListDocumentChunksQuery(id, principals), ct);
             return chunks is null ? Results.NotFound() : Results.Ok(chunks);
-        }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
+        }).RequireAuthorization(HemouAuthorizationPolicies.RequireAdmin);
 
         group.MapGet("/{id:guid}/preview", async (
             Guid id,

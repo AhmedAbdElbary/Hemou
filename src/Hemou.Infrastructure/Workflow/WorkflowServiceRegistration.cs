@@ -21,7 +21,9 @@ public static class WorkflowServiceRegistration
         services.AddSingleton<InMemoryToolRegistry>();
         services.AddSingleton<IToolRegistry>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
         services.AddSingleton<IReadToolCatalog>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
-        services.AddSingleton<IToolArgumentValidator, JsonSchemaToolArgumentValidator>();
+        services.AddSingleton<JsonSchemaToolArgumentValidator>();
+        services.AddSingleton<IToolArgumentValidator>(sp => sp.GetRequiredService<JsonSchemaToolArgumentValidator>());
+        services.AddHostedService<ToolSchemaStartupValidator>();
         services.AddSingleton<IUserToolRateLimiter, SlidingWindowUserToolRateLimiter>();
 
         var mode = configuration.GetSection(ToolsOptions.SectionName)
