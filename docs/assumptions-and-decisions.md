@@ -326,3 +326,82 @@ flowchart LR
 3. **Structured question detection:** `StructuredQuestionDetector` uses deterministic intent rules for certificate-expiry queries; broader multi-index routing arrives in M9.
 4. **Live Compose e2e:** US-1/US-2/US-3 Playwright tests use stubbed routes (`A-M3-10`).
 
+---
+
+## Milestone M4: Assumptions and Decisions
+
+Authoritative spec: [docs/milestones/M4-identity-authorized-tools.md](milestones/M4-identity-authorized-tools.md) · ADR: [docs/adr/0008-oidc-jwt-passthrough-and-rbac.md](adr/0008-oidc-jwt-passthrough-and-rbac.md).
+Note: The persistent Neon ERD session will sync `docs/db/erd.md` with migrations `0007` and `0008` after the M4 audit (`docs/db/erd.md` is not created in M4).
+
+| ID | Assumption | Context | Rationale | Impact / Reversal |
+| :--- | :--- | :--- | :--- | :--- |
+| `LA-1` | Real API routes win over spec matrix paths (review stays `/api/review/items`; reprocess stays bulk `POST /api/knowledge/documents/reprocess`). | Spec table used illustrative paths differing from M1/M2 endpoints. | Avoids breaking existing API contracts and frontend services. | Documented in `docs/security.md`. |
+| `LA-2` | `GET /api/knowledge/documents/{id}/revisions` is omitted in M4. | Listed in spec matrix, but no M4 commit owns it and it does not exist on M3 base. | Prevents unrequested endpoint scope expansion. | Deferred to future milestone. |
+| `LA-3` | `GET /api/ingestion/jobs` requires `RequireAdmin`. | Existing list endpoint omitted from spec matrix. | Matches `POST /api/ingestion/jobs` admin policy. | Reversible via policy attribute. |
+| `LA-4` | Non-Development API/Security tests use an in-memory RSA signing key rather than live Keycloak. | Integration/security tests run fast and offline in CI. | Keycloak realm JSON (`hemou-realm.json`) is validated separately by `KeycloakRealmJsonTests` and Compose demo smoke. | Deterministic CI without Keycloak container overhead. |
+| `LA-5` | Keycloak roles are realm roles via `realm_access.roles` mapped to `HemouRole`; `groups` map to `group:{name}`; `sub` maps to `user:{sub}`. | Keycloak OIDC token structure. | Keeps `user:{sub}` at `AllPrincipals[0]` so conversation `owner_principal` is strictly bound to OIDC `sub`. | Reversible in `KeycloakJwtClaimsHelper` / `HttpContextCurrentUserAccessor`. |
+| `LA-6` | Demo token forwarding defaults to `PassThrough` (`MockInternalApi` explicitly accepts `hemou-api`); `Rfc8693TokenExchangeStrategy` is implemented and unit-tested. | Simplifies local Keycloak demo while preserving RFC 8693 readiness. | Both strategies keep `ValidateAudience = true`; never disables audience checks. | Switch via `Hemou:Tools:TokenForwardingMode=Rfc8693`. |
+| `LA-7` | Default Ollama chat model remains `llama3.2:3b`. | `qwen3.5:4b` is optional if RAM budget permits. | Fits the 4.8 GB CPU-only Compose budget. | Configurable via `HEMOU_AI_CHAT_MODEL`. |
+| `LA-8` | `GitHubCopilotChatAdapter` is a disabled-by-default seam (`ICopilotSdkChatBridge` + `NotConfiguredCopilotChatBridge`). | No Copilot SDK NuGet package is referenced; `Ollama` remains default. | Zero network calls in tests; ready to wire SDK bridge later with built-in tools disabled. | Switch via `Hemou:Ai:ChatProvider=GitHubCopilot`. |
+| `LA-9` | `docs/db/erd.md` is not created in M4. | File is absent on M3 base. | Persistent Neon ERD session owns `docs/db/erd.md` post-audit. | Synced after M4 audit. |
+| `LA-10` | `Admin` does not bypass document ACLs on content reads (`404 Not Found` until explicit override). | Spec rule for least privilege. | Prevents silent admin access to restricted content; explicit overrides are audited. | Enforced by SQL ACL pre-filters. |
+| `LA-11` | Uploaded document initial ACL = `UploadDefaultPrincipals` union uploader `user:{sub}` (or `role:DocumentController` + `user:{sub}` when empty). | `POST /api/ingestion/uploads` needs non-empty `allowed_principals`. | Ensures uploader can track and read their upload without leaking to unrelated users. | Configurable via `Hemou:Ingestion:UploadDefaultPrincipals`. |
+| `LA-12` | Keycloak pinned to `26.1.4` (Apache-2.0) with explicit built-in scopes (`basic`, `roles`, `profile`, `email`) in `hemou-realm.json`. | Custom `clientScopes` in Keycloak 26 suppresses default scopes (`sub` / `realm_access.roles`). | Verified by `KeycloakRealmJsonTests`. | Update `HEMOU_KEYCLOAK_IMAGE_TAG` to upgrade. |
+| `LA-13` | Migrations `0007_upload_jobs_and_creator.sql` (`created_by`, `target_document_id`, partial unique index excluding `SingleDocument`) and `0008_document_acl_overrides.sql` (`acl_overridden`, `acl_overridden_by`, `acl_overridden_at`). | Upload job ownership, concurrent uploads, and persistent ACL overrides across FullSync/Reprocess. | Preserves `AclOverrideRule` across re-ingestion and allows `upload` docs to reprocess via `SingleDocument`. | Additive schema migrations. |
+| `LA-14` | `SlidingWindowUserToolRateLimiter` is in-memory per instance, keyed by `sub`. | Single-instance M4 deployment. | Prevents per-user tool abuse before HTTP calls; distributed limiter deferred to M11. | Replace `IUserToolRateLimiter` with Redis in M11. |
+| `LA-15` | Per-call random nonce `<untrusted_source nonce="...">` delimiters wrap both retrieved chunks and tool outputs, escaping `<` and nonce strings. | Prompt-injection mitigation (`FR-TOOL-3`). | Prevents injected tool data from closing delimiter tags. | Enforced in `RagPromptBuilder` and `StreamChatReplyHandler`. |
+| `LA-16` | LLM proposes tool calls via `FunctionCallContent`; malformed/invalid args are rejected by `JsonSchema.Net` (MIT) and emit a `failed` `tool_call` SSE event without crashing the stream. | Deterministic, safe tool execution. | Never throws 500 on malformed tool arguments. | Enforced in `InvokeReadToolHandler` and `StreamChatReplyHandler`. |
+| `B-1` | `ICopilotSdkChatBridge` + `NotConfiguredCopilotChatBridge` shipped as the `GitHubCopilot` chat-only seam. | Same as `LA-8` (no Copilot SDK package installed). | Keeps `Hemou.Infrastructure` free of unverified dependencies. | Implement `ICopilotSdkChatBridge` when SDK is added. |
+| `B-2` | `ICurrentUserAccessor` and `IUserTokenAccessor` live in `Hemou.Application.Identity.Contracts` with `GetCurrentUserSubject()`. | `Workflow` needs user `sub` and bearer token without violating `BoundedContextIsolationTests`. | Keeps `Workflow` isolated from `Identity` Domain/Infrastructure. | Enforced by architecture tests. |
+| `C-1` | Angular OIDC uses `angular-auth-oidc-client` `22.0.3` (MIT) with PKCE `S256`; `AuthService` extracts `realm_access.roles` from JWT/userData and `ChatStreamService` attaches `Authorization: Bearer` via `fetch()`. | Native `EventSource` cannot send headers; query-string tokens are forbidden. | Supports 401 single-refresh + reconnect and re-login prompt. | Verified by Vitest and Playwright. |
+| `C-2` | `m4-auth-upload-sse.spec.ts` Playwright test uses mocked RS256 OIDC endpoints and API route interception; live Compose e2e is provided via `scripts/demo.ps1` / `scripts/demo.sh`. | Keeps `web/` CI fast and offline without Docker Keycloak. | Verifies PKCE callback, upload smoke, tool badge, and SSE `Authorization: Bearer` header in Chromium. | Run `scripts/demo.ps1` for live Keycloak + Ollama + MockInternalApi verification. |
+
+#### 1. Token Flow (`UI → API → Workflow → MockInternalApi`)
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Angular SPA (PKCE S256)
+    participant KC as Keycloak (hemou realm)
+    participant API as Hemou.Api (JWT + RBAC)
+    participant WF as Workflow (InvokeReadTool)
+    participant MOCK as Hemou.MockInternalApi
+
+    User->>UI: Sign in
+    UI->>KC: Authorization Code + PKCE
+    KC-->>UI: Access Token (sub, realm_access.roles, groups, scope, aud=hemou-api)
+    User->>UI: Send chat message
+    UI->>API: POST /api/chat/stream (Authorization: Bearer JWT)
+    API->>API: Validate JWT (iss, aud, sig, exp) & map Principals
+    API->>WF: Mediator InvokeReadToolCommand
+    WF->>WF: Check registry, Read-only, JsonSchema.Net, rate limit, timeout
+    alt TokenForwardingMode = PassThrough (default)
+        WF->>MOCK: GET /assets/P-101 (Bearer user JWT)
+    else TokenForwardingMode = Rfc8693
+        WF->>KC: POST /token (grant_type=token-exchange, subject_token, aud=hemou-internal-api)
+        KC-->>WF: Exchanged user JWT
+        WF->>MOCK: GET /assets/P-101 (Bearer exchanged JWT)
+    end
+    MOCK->>MOCK: Validate JWT (ValidAudiences + scope claim)
+    MOCK-->>WF: 200 JSON (or 401/403 mapped to workflow.upstream_*)
+    WF-->>API: ToolInvocationResult (IsUntrusted=true) + SSE tool_call
+    API-->>UI: Untrusted-delimited LLM answer + citations + done
+```
+
+#### 2. Authorization Decision Flow (`401 → 403 → 404`)
+
+```mermaid
+flowchart TD
+    REQ[Incoming HTTP Request] --> HEALTH{Route is /api/health*?}
+    HEALTH -->|Yes| ALLOW[AllowAnonymous -> 200 / 503]
+    HEALTH -->|No| JWT{Valid Bearer JWT?<br/>iss, aud, sig, exp}
+    JWT -->|No| R401[401 Unauthorized]
+    JWT -->|Yes| ROLE{Caller roles satisfy<br/>endpoint policy union?}
+    ROLE -->|No| R403[403 Forbidden]
+    ROLE -->|Yes| ACL{Document ACL / Conversation sub<br/>/ Job creator check passes?}
+    ACL -->|No - Document/Conv| R404[404 Not Found<br/>prevents existence leak]
+    ACL -->|No - Job GET| R403J[403 Forbidden]
+    ACL -->|Yes| R200[200 / 202 / 204 / SSE]
+```
+
+

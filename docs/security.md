@@ -1,20 +1,31 @@
-# Security Model (M1 Baseline)
+# Security Model (M4)
 
-1. **Deny-by-Default Access Control (`AccessControlList`):**
-   - `Document` and `IngestionSourceOptions` require non-empty `AllowedPrincipals`. Empty principal lists are rejected at domain construction, config validation (`ValidateOnStart`), and PostgreSQL `CHECK (cardinality(allowed_principals) > 0)`.
-   - Pre-M4 library/detail/download queries filter in SQL using `allowed_principals && @principals` against `Hemou:Ingestion:DevelopmentPrincipals`. An empty caller principal list returns 0 rows and `404 Not Found` on detail/download (never `403`, avoiding existence leaks).
-   - Extracted document metadata cannot mutate ACLs (enforced by `Document.UpdateMetadata`).
+1. **OIDC / JWT Authentication & Strict RBAC (`Identity & Access`):**
+   - The pre-M4 `EnableAdminEndpoints` / `DevelopmentPrincipals` gate is retired. Every non-health endpoint requires a valid JWT Bearer token (`Authorization: Bearer <token>`).
+   - `Hemou.Api` validates issuer (`Authority` / `ValidIssuers`), audience (`ValidateAudience = true` always), signing keys, and lifetime with `30s` clock skew. Startup fails fast (`AuthOptionsValidator`) if neither `Authority` nor `ValidIssuers` is configured.
+   - Five realm roles (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`) are mapped from Keycloak `realm_access.roles` into union-evaluated ASP.NET Core policies (`RequireReader`, `RequireEngineer`, `RequireDocumentController`, `RequireApprover`, `RequireAdmin`).
+   - `Admin` does **not** bypass document-level ACLs on content reads (`404 Not Found` until explicitly granted via audited `PUT /api/knowledge/documents/{id}/acl`, persisted in `0008_document_acl_overrides.sql`).
 
-2. **Development-Only Endpoint Gate:**
-   - All `/api/ingestion/*` and `/api/knowledge/documents/*` endpoints are mapped **only** when `Hemou:Ingestion:EnableAdminEndpoints` is `true` AND `ASPNETCORE_ENVIRONMENT` is `Development`.
-   - Enabling `EnableAdminEndpoints` outside `Development` fails startup immediately (`InvalidOperationException`). When disabled, those routes return `404 Not Found`.
+2. **Endpoint-to-Policy Matrix:**
+   - `GET /api/health`, `GET /api/health/ai`: Anonymous (`503` on unhealthy dependency, zero secrets exposed).
+   - `GET /api/me`: Authenticated (any role).
+   - `GET /api/knowledge/documents`, `/{id}`, `/{id}/chunks`, `/{id}/preview`, `/{id}/download`: `RequireReader` + Document ACL pre-filter (`404` on denial).
+   - `POST /api/knowledge/documents/reprocess`, `PUT /api/knowledge/documents/{id}/acl`: `RequireAdmin` (`403` non-Admin).
+   - `GET /api/review/items`, `POST /api/review/items/{id}/decision`, `POST /api/ingestion/uploads`: `RequireDocumentController` (`DocumentController` or `Admin`).
+   - `POST /api/ingestion/jobs`, `GET /api/ingestion/jobs`: `RequireAdmin`.
+   - `GET /api/ingestion/jobs/{id}`: `RequireReader` + Admin OR job `created_by == sub` (`403` otherwise).
+   - `POST /api/chat/stream`, `GET/PATCH/DELETE /api/chat/conversations*`: `RequireReader` + strict `owner_principal == user:{sub}` + Document/chunk ACL verification (`404` on mismatch).
 
-3. **Safe File Handling & Download Hardening:**
-   - `MagicByteContentSniffer` inspects file headers rather than trusting extensions; mismatches are logged as warnings.
-   - Denied extensions/MIME types (`.exe`, `.dll`, `.bat`, `.cmd`, `.ps1`, `.sh`, `.msi`, PE/ELF) are stored at L0 as `Unsupported` and never parsed or executed.
-   - `LocalFileSystemBlobStore` validates SHA-256 hex format and canonical full paths to prevent path traversal.
-   - Downloads stream through `/api/knowledge/documents/{id}/download` with `Content-Disposition: attachment` (sanitized filename, RFC 5987), stored `Content-Type`, and `X-Content-Type-Options: nosniff`. Internal blob paths/hashes are never exposed.
+3. **User-Delegated Tool Execution & Untrusted-Data Delimiters (`Workflow`):**
+   - `Workflow` validates tool name, `Read` classification (all `Write` tools rejected in M4), JSON schema (`JsonSchema.Net`), per-user rate limit keyed by `sub`, and timeout before any HTTP call.
+   - `MockInternalApiClient` sends the signed-in user's token (`PassThrough` default) or exchanges it (`Rfc8693TokenExchangeStrategy`) — never a service-account credential. `Hemou.MockInternalApi` independently validates audience and space-delimited `scope` claims (`assets:read`, `workorders:read`, `changerequests:read`).
+   - Retrieved chunks and tool outputs are wrapped in per-call random nonce `<untrusted_source nonce="...">` delimiters with `<` and nonce occurrences escaped (`RagPromptBuilder.EscapeDelimiters`).
 
-4. **Secrets & Error Redaction:**
-   - `ConnectionStrings:Hemou` is never committed to `appsettings*.json`; it is supplied via user-secrets or environment variables (`ValidateOnStart()`).
-   - Internal AI endpoint URLs, connection strings, and raw exception messages/stack traces are never returned in HTTP responses, `ProblemDetails`, or `/api/health`.
+4. **Browser Auth, CORS & Zero-Token Logging:**
+   - Angular uses `angular-auth-oidc-client` (PKCE `S256`). `authInterceptor` attaches `Authorization: Bearer` only to API URLs, and `ChatStreamService` uses `fetch()` with explicit `Authorization: Bearer` (`EventSource` and query-string tokens are forbidden).
+   - Strict CORS: explicit allowed origins, explicit headers (`Authorization`, `Content-Type`, `Accept`), explicit methods, no `AllowCredentials()`.
+   - Bearer tokens and `Authorization` headers are never logged (`Hemou.Security.Tests` asserts zero token occurrences in Debug-level logs).
+
+5. **Safe File Handling & Download Hardening:**
+   - `POST /api/ingestion/uploads` enforces `RequestSizeLimit` / `MultipartBodyLengthLimit` and `MaxUploadBytes` (`413`), magic-byte sniffing (`MagicByteContentSniffer`, `415` on spoofed extension or denied/unsupported format), and SHA-256 content-addressed storage.
+   - Downloads stream with `Content-Disposition: attachment` (sanitized filename, RFC 5987), stored `Content-Type`, and `X-Content-Type-Options: nosniff`.

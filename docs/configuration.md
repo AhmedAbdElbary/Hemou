@@ -10,7 +10,15 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | :--- | :--- | :--- | :--- | :--- |
 | `ConnectionStrings:Hemou` | `DatabaseOptions` | *(none — required via env/user-secrets)* | `[Required]` | PostgreSQL connection string |
 | `Hemou:Persistence:RunMigrationsOnStartup` | `PersistenceOptions` | `false` (`true` in Dev) | `bool` | Run DbUp embedded SQL migrations on startup |
-| `Hemou:Ai:Provider` | `AiProviderOptions` | `"Ollama"` | `[Required]`, must be `"Ollama"` | Active AI provider |
+| `Hemou:Auth:Authority` | `AuthOptions` | `""` (`http://localhost:8180/realms/hemou` in Dev) | Either `Authority` or `ValidIssuers` required (`AuthOptionsValidator`) | OIDC authority URL |
+| `Hemou:Auth:Audience` | `AuthOptions` | `"hemou-api"` | `[Required]` | Expected JWT audience (`ValidateAudience` is always `true`) |
+| `Hemou:Auth:ValidIssuers` | `AuthOptions` | `[]` | `string[]` | Explicit allowed JWT issuers |
+| `Hemou:Auth:RequireHttpsMetadata` | `AuthOptions` | `true` (`false` in Dev/Compose) | `bool` | Require HTTPS for OIDC metadata discovery |
+| `Hemou:Auth:RoleClaimType` | `AuthOptions` | `ClaimTypes.Role` | `string` | Claim type used for mapped roles |
+| `Hemou:Auth:GroupClaimType` | `AuthOptions` | `"groups"` | `string` | Claim type used for group memberships |
+| `Hemou:Auth:ClockSkewSeconds` | `AuthOptions` | `30` | `[Range(0, 300)]` | JWT expiration clock skew in seconds |
+| `Hemou:Ai:Provider` | `AiProviderOptions` | `"Ollama"` | `[Required]`, must be `"Ollama"` | Active embedding/base AI provider |
+| `Hemou:Ai:ChatProvider` | `AiProviderOptions` | `"Ollama"` | `"Ollama"` \| `"GitHubCopilot"` | Active chat completion provider seam |
 | `Hemou:Ai:Endpoint` | `AiProviderOptions` | `"http://127.0.0.1:11434"` | `[Required, Url]` | Internal AI provider base URL |
 | `Hemou:Ai:ChatModel` | `AiProviderOptions` | `"llama3.2:3b"` | `[Required]` | Chat completion model |
 | `Hemou:Ai:EmbeddingModel` | `AiProviderOptions` | `"qwen3-embedding:0.6b"` | `[Required]` | Embedding model |
@@ -24,6 +32,7 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Chat:AbstentionRerankerThreshold` | `ChatSettings` | `0.0` | `double` | Minimum calibrated reranker logit to answer |
 | `Hemou:Chat:AbstentionFallbackMinVectorScore` | `ChatSettings` | `0.35` | `[Range(0.0, 1.0)]` | Minimum cosine similarity when reranker is disabled/timed out |
 | `Hemou:Chat:AbstentionFallbackRequireKeywordHit` | `ChatSettings` | `true` | `bool` | Require an FTS hit alongside vector score in fallback mode |
+| `Hemou:Chat:MaxToolCallsPerTurn` | `ChatSettings` | `3` | `[Range(0, 10)]` | Maximum read-only tool calls per chat turn |
 | `Hemou:Cors:AllowedOrigins` | `CorsSettings` | `["http://localhost:4200"]` | `[MinLength(1)]` | Allowed CORS origins |
 | `Hemou:BlobStore:Provider` | `BlobStoreOptions` | `"LocalFileSystem"` | `[Required]`, `LocalFileSystem` \| `S3` | Blob storage backend |
 | `Hemou:BlobStore:LocalRootPath` | `BlobStoreOptions` | `".data/blobs"` (`"../../.data/blobs"` in Dev) | Required when `LocalFileSystem` | Root directory for local blob store |
@@ -43,8 +52,8 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Knowledge:Library:DefaultPageSize` | `LibraryQueryOptions` | `20` | `[Range(1, 200)]` | Default page size for library/jobs queries |
 | `Hemou:Knowledge:Library:MaxPageSize` | `LibraryQueryOptions` | `100` | `[Range(1, 500)]` | Maximum allowed page size |
 | `Hemou:Knowledge:IndexProfiles:{name}` | `IndexProfileOptions` | `docs` (`qwen3-embedding:0.6b`, `1024`, `english`, `400/512/50`) | Must match `Hemou:Ai`; `0 <= Overlap < Target <= Max` | Retrieval index profile configuration |
-| `Hemou:Ingestion:EnableAdminEndpoints` | `IngestionOptions` | `false` (`true` in Dev) | Fails startup if `true` outside `Development` | Gates ingestion/library/download endpoints |
-| `Hemou:Ingestion:DevelopmentPrincipals` | `IngestionOptions` | `[]` (`["group:engineering"]` in Dev) | `string[]` | Pre-M4 caller principals (empty = deny-by-default) |
+| `Hemou:Ingestion:MaxUploadBytes` | `IngestionOptions` | `52428800` (50 MiB) | `[Range(1, 524288000)]` | Maximum single-document upload size (`POST /api/ingestion/uploads`) |
+| `Hemou:Ingestion:UploadDefaultPrincipals` | `IngestionOptions` | `[]` | `string[]` | Default ACL principals added alongside uploader `user:{sub}` on upload |
 | `Hemou:Ingestion:EnableWorker` | `IngestionOptions` | `true` | `bool` | Enables background `IngestionWorker` |
 | `Hemou:Ingestion:WorkerPollIntervalSeconds` | `IngestionOptions` | `5` | `[Range(1, 3600)]` | Worker poll interval |
 | `Hemou:Ingestion:MaxConcurrency` | `IngestionOptions` | `1` | `[Range(1, 32)]` | Worker concurrency |
@@ -75,6 +84,14 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Retrieval:HnswIterativeScanMaxTuples` | `RetrievalOptions` | `20000` | `[Range(1, 1000000)]` | Default `hnsw.max_scan_tuples` budget |
 | `Hemou:Retrieval:StructuredQuery:MaxRows` | `StructuredQueryOptions` | `50` | `[Range(1, 500)]` | Max rows returned by `StructuredMetadataQuery` |
 | `Hemou:Retrieval:Reranker:{Enabled,ModelPath,Expected*Sha256,MaxCandidates,MaxSequenceLength,IntraOpThreads,MaxConcurrency,TopN,TimeoutSeconds}` | `RerankerOptions` | `Enabled=false`, `MaxCandidates=16`, `MaxSequenceLength=256`, `IntraOpThreads=2`, `MaxConcurrency=1`, `TopN=10`, `TimeoutSeconds=2.0` | Validated on startup; SHA-256 required when `Enabled=true` | Local CPU ONNX cross-encoder reranker (provision via `scripts/download-reranker-model.ps1`) |
+| `Hemou:Tools:InternalApiBaseUrl` | `ToolsOptions` | `"http://localhost:5050"` | `[Required, Url]` | Base URL for `Hemou.MockInternalApi` |
+| `Hemou:Tools:TimeoutSeconds` | `ToolsOptions` | `10` | `[Range(1, 120)]` | Per-tool execution and token-exchange timeout |
+| `Hemou:Tools:RateLimitPerMinute` | `ToolsOptions` | `30` | `[Range(1, 1000)]` | Per-user (`sub`) sliding-window tool invocation limit |
+| `Hemou:Tools:EnabledTools` | `ToolsOptions` | `[]` (all read tools) | `string[]` | Optional allow-list of enabled read tool names |
+| `Hemou:Tools:TokenForwardingMode` | `ToolsOptions` | `"PassThrough"` | `"PassThrough"` \| `"Rfc8693"` | User-token forwarding strategy to internal APIs |
+| `Hemou:Tools:TargetAudience` | `ToolsOptions` | `"hemou-api"` | `[Required]` | Target audience for token exchange |
+| `Hemou:Tools:TokenExchange{Endpoint,ClientId,ClientSecret}` | `ToolsOptions` | `""` | Required when `Rfc8693` | OAuth 2.0 RFC 8693 token-exchange endpoint and client credentials |
+| `MockInternalApi:Auth:{Authority,ValidAudiences,ValidIssuers,RequireHttpsMetadata,ClockSkewSeconds}` | `MockInternalApiAuthOptions` | `ValidAudiences: ["hemou-api", "hemou-internal-api"]` (`[]` default in C# with `[MinLength(1)]`) | Validated on start | Independent JWT validation in `Hemou.MockInternalApi` |
 
 ## Docker Compose Environment Variables (`.env`)
 

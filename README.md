@@ -36,11 +36,27 @@ docker exec hemou-ollama sh -c "ollama pull llama3.2:3b && ollama pull qwen3-emb
 
 Open `http://localhost:4200` in your browser.
 
+### One-Command Demo Mode (M4, Keycloak + Mock Internal API + Synthetic Corpus)
+
+```powershell
+./scripts/demo.ps1
+```
+
+Or on Linux/macOS:
+
+```bash
+./scripts/demo.sh
+```
+
+This starts PostgreSQL, Ollama, Keycloak (imported `hemou` realm), `Hemou.MockInternalApi`, `Hemou.Api`, and `web`, generates and ingests the synthetic demo corpus, and prints the demo user accounts (`reader`, `engineer`, `doccontrol`, `approver`, `admin`, `restricted-reader`, `engineering-lead` — password `HemouDemo!2026`).
+
 > **Browser note:** The Angular chat client uses `crypto.randomUUID()`, which browsers restrict to secure contexts (`https://` or `http://localhost`). Access the UI via `http://localhost:4200` (not `0.0.0.0` or a plain HTTP LAN IP).
 
 ---
 
-## Features (M0–M3)
+## Features (M0–M4)
+
+- **OIDC/JWT Auth, RBAC & Authorized Read Tools (M4):** Keycloak OIDC/PKCE (`angular-auth-oidc-client`), 5 realm roles (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), persistent ACL overrides (`0008_document_acl_overrides.sql`), authenticated multipart upload (`POST /api/ingestion/uploads`) with magic-byte sniffing, `Hemou.MockInternalApi` enforcing JWT audience & scopes, read-only `Workflow` tools (`get_asset_details`, `list_work_orders`, `get_change_request`) using user-delegated token pass-through / RFC 8693 exchange, `tool_call` SSE events, and `Hemou.Security.Tests` (`QA-2`).
 
 - **Hybrid Search & Local ONNX Reranking (M3):** SQL ACL-pre-filtered pgvector partial HNSW iterative scan (with exact fallback) + Postgres FTS (`ix_retrieval_chunks_tsv_gin`), RRF fusion (`k=60`), and CPU-bounded `Microsoft.ML.OnnxRuntime` cross-encoder reranking with SHA-256 startup verification.
 - **Parameterized Structured Queries & Cited Answers (M3):** Allow-listed `StructuredMetadataQuery` (`FR-RET-6`) with zero LLM SQL, `AbstentionPolicy`, 4096-token budget allocation, nonce-tagged untrusted-content delimiters, persisted conversations with ACL re-verification on history reads, and side-by-side PDF/Markdown/text source preview drawer.
