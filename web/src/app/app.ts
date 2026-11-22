@@ -20,4 +20,8 @@ export class App {
   protected readonly canAccessJobs = computed(() =>
     this.auth.hasAnyRole(['Admin']),
   );
+
+  protected readonly canAccessApprovals = computed(() =>
+    this.auth.hasAnyRole(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin']),
+  );
 }

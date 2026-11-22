@@ -22,4 +22,16 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./features/jobs/ingestion-jobs.component').then((m) => m.IngestionJobsComponent),
   },
+  {
+    path: 'approvals',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/approvals/approvals-inbox/approvals-inbox.component').then((m) => m.ApprovalsInboxComponent),
+  },
+  {
+    path: 'workflows/:id',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/approvals/workflow-status/workflow-status.component').then((m) => m.WorkflowStatusComponent),
+  },
 ];
