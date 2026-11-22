@@ -75,9 +75,7 @@ public sealed class ReauthorizeApprovalHandler(
                 $"Caller lacks required tool scope(s): {string.Join(", ", definition.RequiredScopes)}."));
         }
 
-        var callerPrincipals = new List<string>(1 + user.Roles.Count) { $"user:{user.Subject}" };
-        foreach (var role in user.Roles)
-            callerPrincipals.Add($"role:{role}");
+        var callerPrincipals = user.AllPrincipals.Select(p => p.ToString()).ToArray();
 
         if (!await documentAclChecker.HasAccessToAllAsync(approval.InvolvedDocumentIds, callerPrincipals, cancellationToken))
         {

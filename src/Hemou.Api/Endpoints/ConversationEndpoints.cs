@@ -71,6 +71,7 @@ public static class ConversationEndpoints
                     result.ModelId,
                     result.PersistedConversationId,
                     result.ToolCalls,
+                    result.ApprovalRequests,
                     result.Citations,
                     result.PersistTurnAsync,
                     logger,
@@ -158,6 +159,7 @@ public static class ConversationEndpoints
         string modelId,
         Guid? conversationId,
         IReadOnlyList<ToolCallEventDto> toolCalls,
+        IReadOnlyList<ApprovalRequiredEventDto> approvalRequests,
         IReadOnlyList<CitationEventDto> citations,
         Func<string, CancellationToken, Task>? persistTurnAsync,
         ILogger logger,
@@ -173,6 +175,13 @@ public static class ConversationEndpoints
                 yield return new SseItem<ChatStreamEvent>(
                     new ChatStreamEvent("tool_call", ModelId: modelId, ConversationId: convIdStr, ToolCall: toolCall),
                     eventType: "tool_call");
+            }
+
+            foreach (var approval in approvalRequests)
+            {
+                yield return new SseItem<ChatStreamEvent>(
+                    new ChatStreamEvent("approval_required", ModelId: modelId, ConversationId: convIdStr, ApprovalRequired: approval),
+                    eventType: "approval_required");
             }
             if (firstToken is not null)
             {

@@ -64,6 +64,7 @@ public static class WorkflowServiceRegistration
         services.AddScoped<IDocumentAclChecker, KnowledgeDocumentAclChecker>();
         services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
         services.AddScoped<IApprovalRequestRepository, EfApprovalRequestRepository>();
+        services.AddScoped<IApprovalReadStore, DapperApprovalReadStore>();
 
         return services;
     }

@@ -75,7 +75,7 @@ public sealed class DecideApprovalHandler(
                 $"Caller lacks required tool scope(s): {string.Join(", ", definition.RequiredScopes)}."));
         }
 
-        var callerPrincipals = BuildCallerPrincipals(user.Subject, user.Roles);
+        var callerPrincipals = user.AllPrincipals.Select(p => p.ToString()).ToArray();
         var hasDocAccess = await documentAclChecker.HasAccessToAllAsync(
             approval.InvolvedDocumentIds,
             callerPrincipals,
@@ -347,13 +347,5 @@ public sealed class DecideApprovalHandler(
 
         var tokenScopes = JwtScopeReader.ExtractScopes(bearerToken);
         return requiredScopes.All(s => tokenScopes.Contains(s));
-    }
-
-    private static IReadOnlyList<string> BuildCallerPrincipals(string subject, IReadOnlyCollection<HemouRole> roles)
-    {
-        var list = new List<string>(1 + roles.Count) { $"user:{subject}" };
-        foreach (var role in roles)
-            list.Add($"role:{role}");
-        return list;
     }
 }
