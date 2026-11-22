@@ -73,6 +73,13 @@ public sealed class EfApprovalRequestRepository(
         if (entry.State == EntityState.Detached)
             dbContext.Set<ApprovalRequest>().Update(request);
 
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            throw new ConcurrencyConflictException("Approval request was modified concurrently.", ex);
+        }
     }
 }

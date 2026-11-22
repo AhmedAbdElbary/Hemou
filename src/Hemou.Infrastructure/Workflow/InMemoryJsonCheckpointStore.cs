@@ -12,6 +12,19 @@ internal sealed class InMemoryJsonCheckpointStore : ICheckpointStore<JsonElement
     public CheckpointInfo? LatestCheckpointInfo { get; private set; }
     public JsonElement? LatestCheckpoint { get; private set; }
 
+    public void SeedCheckpoint(string runId, CheckpointInfo info, JsonElement value)
+    {
+        var key = $"{runId}:{info.CheckpointId}";
+        _checkpoints[key] = value.Clone();
+        if (!_index.TryGetValue(runId, out var list))
+        {
+            list = [];
+            _index[runId] = list;
+        }
+
+        list.Add(info);
+    }
+
     public ValueTask<CheckpointInfo> CreateCheckpointAsync(string runId, JsonElement value, CheckpointInfo? parent = null)
     {
         var info = new CheckpointInfo(runId, Guid.NewGuid().ToString("N"));

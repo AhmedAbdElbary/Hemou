@@ -117,7 +117,16 @@ public sealed class DecideApprovalHandler(
                 return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
             }
 
-            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            try
+            {
+                await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            }
+            catch (ConcurrencyConflictException)
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.concurrent_claim_conflict",
+                    "Approval request was modified concurrently."));
+            }
             var runToCancel = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
             if (runToCancel is not null &&
                 runToCancel.Status is WorkflowStatus.Running or WorkflowStatus.WaitingForApproval)
@@ -162,6 +171,14 @@ public sealed class DecideApprovalHandler(
             if (validation.IsFailure)
                 return Result.Failure<DecideApprovalOutcomeDto>(validation.Error);
 
+            var editedTarget = WorkflowTargetExtractor.ExtractTargetResource(command.EditedArgsJson);
+            if (!string.Equals(editedTarget, approval.TargetResource, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.target_change_forbidden",
+                    $"Edited arguments cannot retarget from '{approval.TargetResource}' to '{editedTarget}'."));
+            }
+
             var editedDiffResult = await writeToolExecutor.BuildDiffAsync(
                 approval.ToolName,
                 command.EditedArgsJson,
@@ -189,7 +206,17 @@ public sealed class DecideApprovalHandler(
                 return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
             }
 
-            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            try
+            {
+                await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            }
+            catch (ConcurrencyConflictException)
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.concurrent_claim_conflict",
+                    "Approval request was modified concurrently."));
+            }
+
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval),
@@ -220,7 +247,17 @@ public sealed class DecideApprovalHandler(
                 null,
                 now);
 
-            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            try
+            {
+                await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            }
+            catch (ConcurrencyConflictException)
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.concurrent_claim_conflict",
+                    "Approval request was modified concurrently."));
+            }
+
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval),
@@ -263,23 +300,35 @@ public sealed class DecideApprovalHandler(
         string resolvedToken,
         CancellationToken cancellationToken)
     {
+        _ = cancellationToken;
         var now = DateTimeOffset.UtcNow;
-        var execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedToken, cancellationToken);
+        Result<WriteToolExecutionResult> execResult;
+        try
+        {
+            execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedToken, CancellationToken.None);
+        }
+        catch (OperationCanceledException)
+        {
+            execResult = Result.Failure<WriteToolExecutionResult>(new DomainError(
+                "workflow.timeout",
+                "Write tool dispatch was cancelled or timed out; reauthorization required."));
+        }
 
+        now = DateTimeOffset.UtcNow;
         if (execResult.IsSuccess)
         {
             approval.MarkExecuted(executorPrincipal, now);
-            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
 
-            var run = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
+            var run = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, CancellationToken.None);
             if (run is not null)
             {
                 if (run.Status == WorkflowStatus.WaitingForApproval)
                     run.Resume(now);
 
-                var finalState = await workflowRunner.ResumeAndCompleteAsync(run, execResult.Value.ResponseJson, cancellationToken);
+                var finalState = await workflowRunner.ResumeAndCompleteAsync(run, execResult.Value.ResponseJson, CancellationToken.None);
                 run.Complete(finalState, now);
-                await workflowRunRepository.UpdateAsync(run, cancellationToken);
+                await workflowRunRepository.UpdateAsync(run, CancellationToken.None);
             }
 
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
@@ -296,7 +345,7 @@ public sealed class DecideApprovalHandler(
                 approval.ToolName,
                 approval.Diff.FinalValidatedArgsJson,
                 resolvedToken,
-                cancellationToken);
+                CancellationToken.None);
             if (freshDiffResult.IsSuccess)
             {
                 var freshHash = PayloadHasher.ComputeSha256Hex(
@@ -309,7 +358,7 @@ public sealed class DecideApprovalHandler(
                     "Upstream precondition failed (412); target changed before execution.",
                     null,
                     now);
-                await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+                await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
                 broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
                 return Result.Success(new DecideApprovalOutcomeDto(
                     ApprovalDtoMapper.ToDetailDto(approval),
@@ -320,7 +369,7 @@ public sealed class DecideApprovalHandler(
         if (errorCode is "workflow.upstream_unauthorized" or "workflow.upstream_error" or "workflow.timeout")
         {
             approval.PauseForReauthorization(execResult.Error.Message, now);
-            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval),
@@ -328,13 +377,13 @@ public sealed class DecideApprovalHandler(
         }
 
         approval.MarkFailed(execResult.Error.Message, now);
-        await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+        await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
 
-        var failedRun = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
+        var failedRun = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, CancellationToken.None);
         if (failedRun is not null && failedRun.Status is WorkflowStatus.Running or WorkflowStatus.WaitingForApproval)
         {
             failedRun.Fail(now);
-            await workflowRunRepository.UpdateAsync(failedRun, cancellationToken);
+            await workflowRunRepository.UpdateAsync(failedRun, CancellationToken.None);
         }
 
         broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));

@@ -81,7 +81,7 @@ public sealed class StartWorkflowHandler(
             return Result.Failure<ApprovalDetailDto>(diffResult.Error);
 
         var diff = diffResult.Value;
-        var targetResource = ExtractTargetResource(command.ArgumentsJson);
+        var targetResource = WorkflowTargetExtractor.ExtractTargetResource(command.ArgumentsJson);
         var payloadHash = PayloadHasher.ComputeSha256Hex(
             definition.Name,
             targetResource,
@@ -135,19 +135,5 @@ public sealed class StartWorkflowHandler(
 
         broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
         return Result.Success(ApprovalDtoMapper.ToDetailDto(approval));
-    }
-
-    private static string ExtractTargetResource(string argumentsJson)
-    {
-        using var doc = JsonDocument.Parse(argumentsJson);
-        var root = doc.RootElement;
-
-        if (root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(idEl.GetString()))
-            return idEl.GetString()!.Trim();
-
-        if (root.TryGetProperty("assetTag", out var tagEl) && tagEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tagEl.GetString()))
-            return tagEl.GetString()!.Trim();
-
-        return "new";
     }
 }

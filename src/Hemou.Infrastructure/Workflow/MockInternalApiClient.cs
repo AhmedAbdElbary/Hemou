@@ -145,5 +145,17 @@ public sealed class MockInternalApiClient(HttpClient httpClient)
                 "workflow.upstream_error",
                 "Internal API request failed."));
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Result.Failure<MockInternalApiResponse>(new DomainError(
+                "workflow.timeout",
+                "Internal API request timed out."));
+        }
+        catch (TimeoutException)
+        {
+            return Result.Failure<MockInternalApiResponse>(new DomainError(
+                "workflow.timeout",
+                "Internal API request timed out."));
+        }
     }
 }

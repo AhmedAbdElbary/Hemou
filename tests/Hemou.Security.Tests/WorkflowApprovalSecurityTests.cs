@@ -76,7 +76,7 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Unauthorized, qsAuthedResp.StatusCode);
         }
 
-        // 2. Subscribe restricted Approver (lacks engineering-lead group) AND unrelated Reader to live SSE stream BEFORE drafting
+        // 2. Subscribe restricted Approver (lacks engineering-lead group), unrelated Reader, AND authorized Approver (positive control) to live SSE stream BEFORE drafting
         var restrictedApproverToken = SecurityTestJwtIssuer.IssueToken(
             "approver-restricted",
             ["Approver"],
@@ -95,12 +95,23 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
             ["operations"],
             scope: "assets:read");
 
+        using var streamCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var restrictedSseClient = api.CreateClient();
         restrictedSseClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", restrictedApproverToken);
-        using var restrictedStreamCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var restrictedSseReq = new HttpRequestMessage(HttpMethod.Get, "/api/approvals/stream");
-        using var restrictedSseResp = await restrictedSseClient.SendAsync(restrictedSseReq, HttpCompletionOption.ResponseHeadersRead, restrictedStreamCts.Token);
+        using var restrictedSseResp = await restrictedSseClient.SendAsync(restrictedSseReq, HttpCompletionOption.ResponseHeadersRead, streamCts.Token);
         Assert.Equal(HttpStatusCode.OK, restrictedSseResp.StatusCode);
+
+        using var authSseClient = api.CreateClient();
+        authSseClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", authorizedApproverToken);
+        using var authSseReq = new HttpRequestMessage(HttpMethod.Get, "/api/approvals/stream");
+        using var authSseResp = await authSseClient.SendAsync(authSseReq, HttpCompletionOption.ResponseHeadersRead, streamCts.Token);
+        Assert.Equal(HttpStatusCode.OK, authSseResp.StatusCode);
+
+        var restrictedLiveBuffer = new StringBuilder();
+        var authLiveBuffer = new StringBuilder();
+        var restrictedReadTask = PumpStreamAsync(await restrictedSseResp.Content.ReadAsStreamAsync(streamCts.Token), restrictedLiveBuffer, streamCts.Token);
+        var authReadTask = PumpStreamAsync(await authSseResp.Content.ReadAsStreamAsync(streamCts.Token), authLiveBuffer, streamCts.Token);
 
         // 3. Engineer triggers chat -> model selects create_change_request -> approval_required SSE emitted
         using var engClient = api.CreateClient();
@@ -155,41 +166,70 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         });
         Assert.Equal(HttpStatusCode.Conflict, secondApproveResp.StatusCode);
 
-        // 7. Replay SSE with Last-Event-ID for restricted Approver -> receives 0 events for restricted approval
-        using var replayReq = new HttpRequestMessage(HttpMethod.Get, "/api/approvals/stream");
-        replayReq.Headers.Add("Last-Event-ID", "0");
-        using var replayCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
-        try
-        {
-            using var replayResp = await restrictedSseClient.SendAsync(replayReq, HttpCompletionOption.ResponseHeadersRead, replayCts.Token);
-            var replayText = await ReadAvailableAsync(await replayResp.Content.ReadAsStreamAsync(replayCts.Token), replayCts.Token);
-            Assert.DoesNotContain(approvalId.ToString(), replayText, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (OperationCanceledException)
-        {
-        }
+        // 7. Give live stream pumps a moment to drain, then cancel and assert outside catch (non-vacuous)
+        await Task.Delay(300);
+        streamCts.Cancel();
+        await Task.WhenAll(restrictedReadTask, authReadTask);
 
-        // 8. Restricted live stream must NOT contain the restricted approvalId
-        restrictedStreamCts.CancelAfter(TimeSpan.FromMilliseconds(250));
-        try
-        {
-            var liveText = await ReadAvailableAsync(await restrictedSseResp.Content.ReadAsStreamAsync(restrictedStreamCts.Token), restrictedStreamCts.Token);
-            Assert.DoesNotContain(approvalId.ToString(), liveText, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (OperationCanceledException)
-        {
-        }
+        var authLiveText = authLiveBuffer.ToString();
+        var restrictedLiveText = restrictedLiveBuffer.ToString();
 
-        // 9. Zero token persistence in workflow.* tables
+        Assert.Contains(approvalId.ToString(), authLiveText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Executed", authLiveText, StringComparison.Ordinal);
+        Assert.DoesNotContain(approvalId.ToString(), restrictedLiveText, StringComparison.OrdinalIgnoreCase);
+
+        // 8. Replay SSE from a REAL earlier event id: authorized approver receives subsequent event(s); restricted approver & unrelated user receive 0
+        var firstEventId = ExtractFirstEventId(authLiveText);
+        Assert.False(string.IsNullOrWhiteSpace(firstEventId));
+
+        var authReplayText = await ReadReplayAsync(api, authorizedApproverToken, firstEventId);
+        Assert.Contains(approvalId.ToString(), authReplayText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Executed", authReplayText, StringComparison.Ordinal);
+
+        var restrictedReplayText = await ReadReplayAsync(api, restrictedApproverToken, firstEventId);
+        Assert.DoesNotContain(approvalId.ToString(), restrictedReplayText, StringComparison.OrdinalIgnoreCase);
+
+        var unrelatedReplayText = await ReadReplayAsync(api, unrelatedUserToken, firstEventId);
+        Assert.DoesNotContain(approvalId.ToString(), unrelatedReplayText, StringComparison.OrdinalIgnoreCase);
+
+        // 9. HTTP-level SoD -> 403 Forbidden (requester holding Approver role)
+        var selfApproverToken = SecurityTestJwtIssuer.IssueToken(
+            "eng-self-approver",
+            ["Engineer", "Approver"],
+            ["engineering-lead"],
+            scope: "changerequests:read changerequests:write");
+        using var selfClient = api.CreateClient();
+        selfClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", selfApproverToken);
+        using var selfChatResp = await selfClient.PostAsJsonAsync("/api/chat/stream", new
+        {
+            message = "Raise a change request for spec SP-200 section 4.2"
+        });
+        Assert.Equal(HttpStatusCode.OK, selfChatResp.StatusCode);
+        var selfApprovalId = ExtractApprovalIdFromChatSse(await selfChatResp.Content.ReadAsStringAsync());
+        using var sodResp = await selfClient.PostAsJsonAsync($"/api/approvals/{selfApprovalId}/decision", new
+        {
+            action = ApprovalDecisionAction.Approve
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, sodResp.StatusCode);
+
+        // 10. Zero token persistence across ALL workflow.* text/jsonb columns + SSE buffer
         await using var conn = new NpgsqlConnection(_pg.GetConnectionString());
         await conn.OpenAsync();
-        var serializedStates = (await conn.QueryAsync<string>("SELECT serialized_agent_state::text FROM workflow.workflow_runs;")).ToArray();
-        Assert.NotEmpty(serializedStates);
-        foreach (var state in serializedStates)
+        var runStates = (await conn.QueryAsync<string>("SELECT serialized_agent_state::text FROM workflow.workflow_runs;")).ToArray();
+        var stepSummaries = (await conn.QueryAsync<string>("SELECT summary_json::text FROM workflow.workflow_steps;")).ToArray();
+        var approvalPayloads = (await conn.QueryAsync<string>(
+            """
+            SELECT coalesce(before_state::text,'') || coalesce(after_state::text,'') ||
+                   coalesce(final_validated_args::text,'') || coalesce(edited_args::text,'') ||
+                   coalesce(decision_note,'')
+            FROM workflow.approval_requests;
+            """)).ToArray();
+
+        foreach (var text in runStates.Concat(stepSummaries).Concat(approvalPayloads).Append(authLiveText))
         {
-            Assert.DoesNotContain("eyJ", state, StringComparison.Ordinal);
-            Assert.DoesNotContain("access_token", state, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("refresh_token", state, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("eyJ", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("access_token", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("refresh_token", text, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -353,19 +393,53 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         throw new InvalidOperationException($"approvalRequired event not found in SSE body: {sseBody}");
     }
 
-    private static async Task<string> ReadAvailableAsync(Stream stream, CancellationToken ct)
+    private static async Task PumpStreamAsync(Stream stream, StringBuilder buffer, CancellationToken ct)
     {
-        var buffer = new byte[4096];
-        var sb = new StringBuilder();
-        while (!ct.IsCancellationRequested)
+        var chunk = new byte[4096];
+        try
         {
-            var read = await stream.ReadAsync(buffer, ct);
-            if (read == 0)
-                break;
-            sb.Append(Encoding.UTF8.GetString(buffer, 0, read));
+            while (!ct.IsCancellationRequested)
+            {
+                var read = await stream.ReadAsync(chunk, ct);
+                if (read == 0)
+                    break;
+                lock (buffer)
+                    buffer.Append(Encoding.UTF8.GetString(chunk, 0, read));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static async Task<string> ReadReplayAsync(
+        WebApplicationFactory<Program> api,
+        string bearerToken,
+        string lastEventId)
+    {
+        using var client = api.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/approvals/stream");
+        req.Headers.Add("Last-Event-ID", lastEventId);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var sb = new StringBuilder();
+        await PumpStreamAsync(await resp.Content.ReadAsStreamAsync(cts.Token), sb, cts.Token);
+        return sb.ToString();
+    }
+
+    private static string? ExtractFirstEventId(string sseText)
+    {
+        foreach (var line in sseText.Split('\n'))
+        {
+            if (line.StartsWith("id:", StringComparison.Ordinal))
+                return line[3..].Trim();
         }
 
-        return sb.ToString();
+        return null;
     }
 
     private static void TryDelete(string path)

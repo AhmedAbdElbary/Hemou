@@ -205,6 +205,12 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             Assert.True(reauthResult.IsSuccess, reauthResult.IsFailure ? reauthResult.Error.Message : "");
             Assert.Equal("Executed", reauthResult.Value.Approval.Status);
             Assert.Equal(originalCrJson, reauthResult.Value.ExecutionResponseJson);
+
+            // Assert exactly 1 CR in Mock API (no duplicate created on replay)
+            using var verifyClient = _mockFactory.CreateClient();
+            verifyClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", approverToken);
+            Assert.Equal(HttpStatusCode.OK, (await verifyClient.GetAsync("/change-requests/CR-503")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await verifyClient.GetAsync("/change-requests/CR-504")).StatusCode);
         }
     }
 
@@ -300,11 +306,323 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
 
         var results = await Task.WhenAll(t1, t2);
         Assert.Single(results, r => r.IsSuccess);
-        Assert.Single(results, r => r.IsFailure);
+        var failure = Assert.Single(results, r => r.IsFailure);
+        Assert.Equal("workflow.concurrent_claim_conflict", failure.Error.Code);
+
+        // Verify exactly 1 CR was created in Mock API (CR-503 created, CR-504 does not exist)
+        using var verifyClient = _mockFactory.CreateClient();
+        verifyClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer",
+            IssueToken("approver-1", "changerequests:read", TimeSpan.FromMinutes(5)));
+        Assert.Equal(HttpStatusCode.OK, (await verifyClient.GetAsync("/change-requests/CR-503")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await verifyClient.GetAsync("/change-requests/CR-504")).StatusCode);
     }
 
     [Fact]
-    public async Task EditAndApprove_StaleETag_ShortLivedToken_AndSeparationOfDuties()
+    public async Task ClientTimeoutAndCallerAbort_TransitionsToAwaitingReauthorization_ThenReauthExecutesOnce()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var start = await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Timeout CR","summary":"Testing timeout + caller abort"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+        }
+
+        // HttpClient with short timeout + slow handler -> TaskCanceledException mapped to workflow.timeout,
+        // even when caller CancellationToken is already cancelled post-claim.
+        var timeoutClient = new HttpClient(new DelayHandler(TimeSpan.FromSeconds(5), _mockFactory.Server.CreateHandler()))
+        {
+            BaseAddress = new Uri("http://localhost"),
+            Timeout = TimeSpan.FromMilliseconds(50)
+        };
+
+        using var callerCts = new CancellationTokenSource();
+        using (var spTimeout = BuildAppServices(timeoutClient, approverCtx))
+        {
+            using var scopeTimeout = spTimeout.CreateScope();
+            var decide = await scopeTimeout.ServiceProvider.GetRequiredService<ISender>()
+                .Send(new DecideApprovalCommand(approvalId, ApprovalDecisionAction.Approve), callerCts.Token);
+
+            Assert.True(decide.IsSuccess);
+            Assert.True(decide.Value.ReauthorizationRequired);
+            Assert.Equal("AwaitingReauthorization", decide.Value.Approval.Status);
+        }
+
+        using (var spNormal = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx))
+        {
+            using var scopeNormal = spNormal.CreateScope();
+            var reauth = await scopeNormal.ServiceProvider.GetRequiredService<ISender>()
+                .Send(new ReauthorizeApprovalCommand(approvalId));
+            Assert.True(reauth.IsSuccess);
+            Assert.Equal("Executed", reauth.Value.Approval.Status);
+        }
+    }
+
+    [Fact]
+    public async Task CrashBeforeDispatch_RecoversToAwaitingReauthorization_AndReauthCreatesSingleCr()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var start = await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Crash before dispatch CR","summary":"No remote mutation before crash"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+        }
+
+        // Simulate crash right after local claim (DispatchPending), BEFORE remote HTTP dispatch
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'DispatchPending',
+                    approver_principal = 'user:approver-1',
+                    decided_at = now(),
+                    execution_intent_recorded_at = now(),
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        using var sp2 = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx);
+        foreach (var svc in sp2.GetServices<Microsoft.Extensions.Hosting.IHostedService>())
+        {
+            if (svc is WorkflowStartupRecoveryHostedService)
+                await svc.StartAsync(CancellationToken.None);
+        }
+
+        using var scope2 = sp2.CreateScope();
+        var reauth = await scope2.ServiceProvider.GetRequiredService<ISender>()
+            .Send(new ReauthorizeApprovalCommand(approvalId));
+        Assert.True(reauth.IsSuccess);
+        Assert.Equal("Executed", reauth.Value.Approval.Status);
+
+        using var verifyClient = _mockFactory.CreateClient();
+        verifyClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer",
+            IssueToken("approver-1", "changerequests:read", TimeSpan.FromMinutes(5)));
+        Assert.Equal(HttpStatusCode.OK, (await verifyClient.GetAsync("/change-requests/CR-503")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await verifyClient.GetAsync("/change-requests/CR-504")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReauthorizeApproval_WhenTargetDrifted412_TransitionsToReconfirmationRequired()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "workorders:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        var approverToken = IssueToken("approver-1", "workorders:read workorders:write", TimeSpan.FromMinutes(10));
+        approverCtx.Set("approver-1", [HemouRole.Approver], approverToken);
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var start = await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "update_work_order",
+                """{"id":"WO-1001","priority":"Critical"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+        }
+
+        // Put into AwaitingReauthorization
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'AwaitingReauthorization',
+                    approver_principal = 'user:approver-1',
+                    decided_at = now(),
+                    execution_intent_recorded_at = now(),
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        // Mutate WO-1001 externally in Mock API so ETag becomes "v2"
+        using (var mockClient = _mockFactory.CreateClient())
+        {
+            mockClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", approverToken);
+            using var patch = new HttpRequestMessage(HttpMethod.Patch, "/work-orders/WO-1001")
+            {
+                Content = new StringContent("""{"priority":"Low"}""", System.Text.Encoding.UTF8, "application/json")
+            };
+            patch.Headers.Add("Idempotency-Key", $"ext-mutate-{Guid.NewGuid():N}");
+            patch.Headers.Add("If-Match", "\"v1\"");
+            using var resp = await mockClient.SendAsync(patch);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
+        using var sp2 = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx);
+        using var scope2 = sp2.CreateScope();
+        var sender = scope2.ServiceProvider.GetRequiredService<ISender>();
+        var reauth = await sender.Send(new ReauthorizeApprovalCommand(approvalId));
+
+        Assert.True(reauth.IsSuccess);
+        Assert.True(reauth.Value.ReconfirmationRequired);
+        Assert.Equal("ReconfirmationRequired", reauth.Value.Approval.Status);
+        Assert.Equal("\"v2\"", reauth.Value.Approval.TargetVersionETag);
+
+        var confirm = await sender.Send(new DecideApprovalCommand(approvalId, ApprovalDecisionAction.Confirm));
+        Assert.True(confirm.IsSuccess);
+        Assert.Equal("Executed", confirm.Value.Approval.Status);
+    }
+
+    [Fact]
+    public async Task EditAndApprove_ChangingTargetIdOrAssetTag_ReturnsTargetChangeForbidden()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "workorders:read changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "workorders:read workorders:write changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid woApprovalId;
+        Guid crApprovalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var sender = scope1.ServiceProvider.GetRequiredService<ISender>();
+            woApprovalId = (await sender.Send(new StartWorkflowCommand(Guid.NewGuid(), "update_work_order", """{"id":"WO-1001","priority":"High"}""", []))).Value.Id;
+            crApprovalId = (await sender.Send(new StartWorkflowCommand(Guid.NewGuid(), "create_change_request", """{"assetTag":"P-101","title":"T","summary":"S"}""", []))).Value.Id;
+        }
+
+        using var sp2 = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx);
+        using var scope2 = sp2.CreateScope();
+        var approverSender = scope2.ServiceProvider.GetRequiredService<ISender>();
+
+        var woRetarget = await approverSender.Send(new DecideApprovalCommand(
+            woApprovalId,
+            ApprovalDecisionAction.EditAndApprove,
+            EditedArgsJson: """{"id":"WO-1002","priority":"Critical"}"""));
+        Assert.True(woRetarget.IsFailure);
+        Assert.Equal("workflow.target_change_forbidden", woRetarget.Error.Code);
+
+        var crRetarget = await approverSender.Send(new DecideApprovalCommand(
+            crApprovalId,
+            ApprovalDecisionAction.EditAndApprove,
+            EditedArgsJson: """{"assetTag":"V-201","title":"T","summary":"S"}"""));
+        Assert.True(crRetarget.IsFailure);
+        Assert.Equal("workflow.target_change_forbidden", crRetarget.Error.Code);
+    }
+
+    [Fact]
+    public async Task Upstream401DuringDispatch_TransitionsToAwaitingReauthorization()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            approvalId = (await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"401 CR","summary":"Simulate upstream 401"}""",
+                []))).Value.Id;
+        }
+
+        var unauthClient = new HttpClient(new AlwaysStatusHandler(HttpStatusCode.Unauthorized))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var sp401 = BuildAppServices(unauthClient, approverCtx);
+        using var scope401 = sp401.CreateScope();
+        var decide = await scope401.ServiceProvider.GetRequiredService<ISender>()
+            .Send(new DecideApprovalCommand(approvalId, ApprovalDecisionAction.Approve));
+
+        Assert.True(decide.IsSuccess);
+        Assert.True(decide.Value.ReauthorizationRequired);
+        Assert.Equal("AwaitingReauthorization", decide.Value.Approval.Status);
+    }
+
+    [Fact]
+    public async Task StaleETag412_DuringDecision_TransitionsToReconfirmationRequired()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "workorders:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        var approverToken = IssueToken("approver-1", "workorders:read workorders:write", TimeSpan.FromMinutes(10));
+        approverCtx.Set("approver-1", [HemouRole.Approver], approverToken);
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            approvalId = (await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "update_work_order",
+                """{"id":"WO-1002","priority":"High"}""",
+                []))).Value.Id;
+        }
+
+        using (var mockClient = _mockFactory.CreateClient())
+        {
+            mockClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", approverToken);
+            using var patch = new HttpRequestMessage(HttpMethod.Patch, "/work-orders/WO-1002")
+            {
+                Content = new StringContent("""{"priority":"Low"}""", System.Text.Encoding.UTF8, "application/json")
+            };
+            patch.Headers.Add("Idempotency-Key", $"stale-setup-{Guid.NewGuid():N}");
+            patch.Headers.Add("If-Match", "\"v1\"");
+            using var resp = await mockClient.SendAsync(patch);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
+        using var sp2 = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx);
+        using var scope2 = sp2.CreateScope();
+        var sender = scope2.ServiceProvider.GetRequiredService<ISender>();
+        var driftResult = await sender.Send(new DecideApprovalCommand(approvalId, ApprovalDecisionAction.Approve));
+
+        Assert.True(driftResult.IsSuccess);
+        Assert.True(driftResult.Value.ReconfirmationRequired);
+        Assert.Equal("ReconfirmationRequired", driftResult.Value.Approval.Status);
+        Assert.Equal("\"v2\"", driftResult.Value.Approval.TargetVersionETag);
+
+        var confirmResult = await sender.Send(new DecideApprovalCommand(approvalId, ApprovalDecisionAction.Confirm));
+        Assert.True(confirmResult.IsSuccess);
+        Assert.Equal("Executed", confirmResult.Value.Approval.Status);
+    }
+
+    [Fact]
+    public async Task EditAndApprove_ShortLivedToken_AndSeparationOfDuties()
     {
         var engineerCtx = new MutableUserContext();
         engineerCtx.Set("engineer-1", [HemouRole.Engineer, HemouRole.Approver], IssueToken("engineer-1", "workorders:read workorders:write", TimeSpan.FromMinutes(10)));
@@ -515,5 +833,20 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             _ = await base.SendAsync(request, cancellationToken);
             throw new HttpRequestException("Simulated lost HTTP response after remote mutation.");
         }
+    }
+
+    private sealed class DelayHandler(TimeSpan delay, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(delay, cancellationToken);
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class AlwaysStatusHandler(HttpStatusCode statusCode) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(statusCode));
     }
 }
