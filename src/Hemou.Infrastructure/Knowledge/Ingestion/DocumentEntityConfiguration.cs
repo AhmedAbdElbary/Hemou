@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Classification;
+using Hemou.Domain.Knowledge.Revisions;
 using Hemou.SharedKernel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -97,9 +99,22 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
                     acl => AccessControlList.Create(acl.AllowedPrincipals)))
             .IsRequired();
 
+        builder.Property(x => x.IsAclOverridden).HasColumnName("acl_overridden").IsRequired();
+        builder.Property(x => x.AclOverriddenBy).HasColumnName("acl_overridden_by");
+        builder.Property(x => x.AclOverriddenAtUtc).HasColumnName("acl_overridden_at");
         builder.Property(x => x.ParserName).HasColumnName("parser_name");
         builder.Property(x => x.ParserVersion).HasColumnName("parser_version");
+        builder.Property(x => x.ClassificationConfidence).HasColumnName("classification_confidence");
+        builder.Property(x => x.ClassificationMethod)
+            .HasColumnName("classification_method")
+            .HasConversion(
+                m => m.HasValue ? m.Value.ToString() : null,
+                v => string.IsNullOrWhiteSpace(v) ? null : Enum.Parse<ClassificationMethod>(v));
+        builder.Property(x => x.ClassifierVersion).HasColumnName("classifier_version");
         builder.Property(x => x.ExtractorVersion).HasColumnName("extractor_version");
+        builder.Property(x => x.RevisionGroupId).HasColumnName("revision_group_id");
+        builder.Property(x => x.RevisionLabel).HasColumnName("revision_label");
+        builder.Property(x => x.IsCurrentRevision).HasColumnName("is_current_revision").IsRequired();
         builder.Property(x => x.EmbeddingModel).HasColumnName("embedding_model");
         builder.Property(x => x.IndexProfile).HasColumnName("index_profile");
         builder.Property(x => x.IsOutdated).HasColumnName("is_outdated").IsRequired();
@@ -107,6 +122,17 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
         builder.Property(x => x.CreatedAtUtc).HasColumnName("created_at").IsRequired();
         builder.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at").IsRequired();
         builder.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
+
+        builder.HasMany(x => x.ExtractedFields)
+            .WithOne()
+            .HasForeignKey(x => x.DocumentId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Navigation(x => x.ExtractedFields).UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        builder.HasOne<RevisionGroup>()
+            .WithMany()
+            .HasForeignKey(x => x.RevisionGroupId)
+            .OnDelete(DeleteBehavior.SetNull);
 
         builder.Ignore(x => x.DomainEvents);
     }

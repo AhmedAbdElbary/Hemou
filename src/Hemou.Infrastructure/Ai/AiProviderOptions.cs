@@ -7,6 +7,7 @@ public sealed class AiProviderOptions
     public const string SectionName = "Hemou:Ai";
 
     [Required] public string Provider { get; init; } = string.Empty;
+    public string ChatProvider { get; init; } = "Ollama";
     [Required, Url] public string Endpoint { get; init; } = string.Empty;
     [Required] public string ChatModel { get; init; } = string.Empty;
     [Required] public string EmbeddingModel { get; init; } = string.Empty;

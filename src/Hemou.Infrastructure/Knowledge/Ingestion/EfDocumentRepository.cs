@@ -8,6 +8,7 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
 {
     public async Task<Document?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
         await dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
             .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
 
     public async Task<Document?> GetBySourceAndExternalIdAsync(
@@ -15,6 +16,7 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
         string externalId,
         CancellationToken cancellationToken = default) =>
         await dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
             .FirstOrDefaultAsync(d => d.Source == source && d.ExternalId == externalId, cancellationToken);
 
     public async Task<IReadOnlyList<Document>> ListBySourceAsync(
@@ -24,12 +26,33 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
             .Where(d => d.Source == source && d.Status != DocumentStatus.Deleted)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Document>> ListByRevisionGroupAsync(
+        Guid revisionGroupId,
+        CancellationToken cancellationToken = default)
+    {
+        var dbDocs = await dbContext.Set<Document>()
+            .Where(d => d.RevisionGroupId == revisionGroupId && d.Status != DocumentStatus.Deleted)
+            .ToListAsync(cancellationToken);
+
+        var localDocs = dbContext.Set<Document>().Local
+            .Where(d => d.RevisionGroupId == revisionGroupId && d.Status != DocumentStatus.Deleted);
+
+        foreach (var local in localDocs)
+        {
+            if (dbDocs.All(d => d.Id != local.Id))
+                dbDocs.Add(local);
+        }
+
+        return dbDocs;
+    }
+
     public async Task<IReadOnlyList<Document>> ListForReprocessAsync(
         string? source,
         bool onlyOutdated,
         CancellationToken cancellationToken = default)
     {
         var query = dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
             .Where(d => d.Status != DocumentStatus.Deleted);
 
         if (!string.IsNullOrWhiteSpace(source))
@@ -45,6 +68,28 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
         }
 
         return await query.ToListAsync(cancellationToken);
+    }
+
+    public async Task<Document> ReloadFreshAsync(Document document, CancellationToken cancellationToken = default)
+    {
+        var entry = dbContext.Entry(document);
+        if (entry.State == EntityState.Detached || entry.State == EntityState.Added)
+            return document;
+
+        foreach (var fieldEntry in dbContext.ChangeTracker.Entries<Domain.Knowledge.Extraction.ExtractedField>()
+                     .Where(e => e.Entity.DocumentId == document.Id)
+                     .ToList())
+        {
+            fieldEntry.State = EntityState.Detached;
+        }
+
+        entry.State = EntityState.Detached;
+
+        var fresh = await dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
+            .FirstOrDefaultAsync(d => d.Id == document.Id, cancellationToken);
+
+        return fresh ?? document;
     }
 
     public void Add(Document document) =>

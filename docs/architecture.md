@@ -48,3 +48,22 @@ sequenceDiagram
 ```
 
 See [docs/domain-model.md](domain-model.md) and [docs/adr/](adr/) for full design rationale.
+
+## M3 Hybrid Retrieval & Cited Chat Flow
+
+```mermaid
+flowchart LR
+    Q[User Question + Filters] --> R[IQueryRouter: docs]
+    R --> D{Structured?}
+    D -->|Yes| SQ[Parameterized Metadata Query<br/>retrieval.document_metadata + chunks]
+    D -->|No| HS[SQL ACL Pre-Filter<br/>HNSW Iterative Scan / Exact Fallback + FTS]
+    HS --> RRF[RRF Fusion: 1-based, k=60]
+    RRF --> RNK[ONNX Cross-Encoder Reranker<br/>timeout -> RRF fallback]
+    RNK --> ABS{AbstentionPolicy<br/>reranker or vec+FTS}
+    SQ --> BUD[PromptTokenBudgetAllocator: 4096]
+    ABS -->|Pass| BUD
+    ABS -->|Fail| AB[Abstain cleanly]
+    BUD --> PR[RagPromptBuilder<br/>nonce untrusted_source]
+    PR --> LLM[Ollama llama3.2:3b]
+    LLM --> SSE[SSE delta + citation + done]
+```

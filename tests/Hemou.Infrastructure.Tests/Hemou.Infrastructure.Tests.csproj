@@ -13,6 +13,7 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
@@ -29,6 +30,7 @@
     <ProjectReference Include="..\..\src\Hemou.Application\Hemou.Application.csproj" />
     <ProjectReference Include="..\..\src\Hemou.Domain\Hemou.Domain.csproj" />
     <ProjectReference Include="..\..\src\Hemou.SharedKernel\Hemou.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\tools\Hemou.CorpusGenerator\Hemou.CorpusGenerator.csproj" />
   </ItemGroup>
 
 </Project>

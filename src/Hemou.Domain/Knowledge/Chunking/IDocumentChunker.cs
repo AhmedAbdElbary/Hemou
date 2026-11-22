@@ -6,5 +6,9 @@ public interface IDocumentChunker
 {
     string DocumentType { get; }
 
-    IReadOnlyList<ChunkDraft> Chunk(ParsedDocument document, ChunkingBudget budget, string title);
+    IReadOnlyList<ChunkDraft> Chunk(
+        ParsedDocument document,
+        ChunkingBudget budget,
+        string title,
+        IReadOnlyDictionary<string, string>? metadata = null);
 }

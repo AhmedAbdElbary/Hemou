@@ -110,6 +110,25 @@ public sealed class LayerDependencyTests
         }
     }
 
+    [Fact]
+    public void DomainAndApplication_ShouldNeverReferenceCorpusGeneratorOrPdfPig()
+    {
+        string[] forbidden = ["Hemou.CorpusGenerator", "PdfPig", "UglyToad.PdfPig"];
+
+        foreach (var assembly in new[] { SharedKernelAssembly, DomainAssembly, ApplicationAssembly })
+        {
+            var referenced = assembly.GetReferencedAssemblies()
+                .Select(a => a.Name ?? string.Empty)
+                .ToArray();
+
+            foreach (var pkg in forbidden)
+            {
+                Assert.DoesNotContain(referenced, name =>
+                    name.StartsWith(pkg, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+    }
+
     private static string FormatFailures(TestResult result) =>
         result.FailingTypeNames is { Count: > 0 }
             ? $"Architecture rule violated by: {string.Join(", ", result.FailingTypeNames)}"

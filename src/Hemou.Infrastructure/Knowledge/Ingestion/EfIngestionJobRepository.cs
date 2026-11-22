@@ -28,7 +28,8 @@ public sealed class EfIngestionJobRepository(HemouWriteDbContext dbContext) : II
             .FromSqlInterpolated(
                 $"""
                 SELECT id, source, kind, status, discovered, processed, skipped, failed, deleted, embedding_calls,
-                       requested_at, started_at, heartbeat_at, completed_at, claimed_by, lease_token, error_message, version
+                       requested_at, started_at, heartbeat_at, completed_at, claimed_by, lease_token, error_message,
+                       created_by, target_document_id, version
                 FROM knowledge.ingestion_jobs
                 WHERE status = 'Queued'
                    OR (status = 'Running' AND heartbeat_at < {staleCutoff})

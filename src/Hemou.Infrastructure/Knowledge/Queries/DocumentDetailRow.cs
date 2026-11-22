@@ -19,7 +19,13 @@ internal sealed class DocumentDetailRow
     public string WarningsJson { get; init; } = "[]";
     public string? ParserName { get; init; }
     public string? ParserVersion { get; init; }
+    public double? ClassificationConfidence { get; init; }
+    public string? ClassificationMethod { get; init; }
+    public string? ClassifierVersion { get; init; }
     public string? ExtractorVersion { get; init; }
+    public Guid? RevisionGroupId { get; init; }
+    public string? RevisionLabel { get; init; }
+    public bool IsCurrentRevision { get; init; }
     public string? EmbeddingModel { get; init; }
     public string? IndexProfile { get; init; }
     public bool IsOutdated { get; init; }

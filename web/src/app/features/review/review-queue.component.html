@@ -1,0 +1,109 @@
+<section class="review-page">
+  <header class="page-header">
+    <h1>Document Review Queue</h1>
+    <div class="header-actions">
+      <select [value]="statusFilter()" (change)="onStatusFilterChange($event)" aria-label="Filter review items by status">
+        <option value="Pending">Pending</option>
+        <option value="Accepted">Accepted</option>
+        <option value="Corrected">Corrected</option>
+        <option value="Rejected">Rejected</option>
+        <option value="">All</option>
+      </select>
+      <button type="button" class="refresh-btn" (click)="loadItems()">Refresh</button>
+    </div>
+  </header>
+
+  @if (errorMessage(); as error) {
+    <div class="alert error" role="alert">{{ error }}</div>
+  }
+  @if (actionMessage(); as msg) {
+    <div class="alert success" role="status">{{ msg }}</div>
+  }
+
+  <div class="split-layout">
+    <div class="left-pane">
+      <h2>Queue Items ({{ items().length }})</h2>
+      @if (isLoading()) {
+        <p class="muted">Loading review items...</p>
+      } @else if (items().length === 0) {
+        <p class="muted">No review items match the filter.</p>
+      } @else {
+        <ul class="queue-list">
+          @for (item of items(); track item.id) {
+            <li>
+              <button
+                type="button"
+                class="queue-card"
+                [class.selected]="selectedItem()?.id === item.id"
+                (click)="selectItem(item)">
+                <div class="card-top">
+                  <strong>{{ item.fileName }}</strong>
+                  <span class="status-pill">{{ item.status }}</span>
+                </div>
+                <div class="card-meta">{{ item.documentType }} · {{ item.fieldName ?? 'Document' }}</div>
+                <div class="card-reason">{{ item.reason }}</div>
+                <div class="card-date">{{ item.createdAtUtc | date:'short' }}</div>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+
+      @if (selectedItem(); as item) {
+        <div class="decision-panel">
+          <h3>Review: {{ item.fileName }}</h3>
+          <p class="reason">{{ item.reason }}</p>
+
+          @if (selectedDetail(); as detail) {
+            <h4>Extracted Fields (click to highlight)</h4>
+            <ul class="field-list">
+              @for (f of detail.extractedFields; track f.id) {
+                <li>
+                  <button
+                    type="button"
+                    class="field-btn"
+                    [class.active]="selectedField()?.id === f.id"
+                    (click)="selectField(f)">
+                    <span>{{ f.fieldName }}: <strong>{{ f.normalizedValue ?? f.value }}</strong></span>
+                    <span>{{ f.confidence * 100 | number:'1.0-0' }}%</span>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+
+          <div class="form-grid">
+            <label>
+              Field Name
+              <input type="text" [value]="targetFieldName()" (input)="onFieldInput($event)" />
+            </label>
+            <label>
+              Corrected Value
+              <input type="text" [value]="correctedValue()" (input)="onCorrectedValueInput($event)" placeholder="Enter corrected value" />
+            </label>
+            <label>
+              Note
+              <input type="text" [value]="decisionNote()" (input)="onNoteInput($event)" placeholder="Optional review note" />
+            </label>
+          </div>
+
+          @if (item.status === 'Pending') {
+            <div class="decision-actions">
+              <button type="button" class="btn-accept" [disabled]="submitting()" (click)="submitDecision('Accept')">Accept</button>
+              <button type="button" class="btn-correct" [disabled]="submitting() || !correctedValue().trim()" (click)="submitDecision('Correct')">Correct</button>
+              <button type="button" class="btn-reject" [disabled]="submitting()" (click)="submitDecision('Reject')">Reject</button>
+            </div>
+          }
+        </div>
+      }
+    </div>
+
+    <div class="right-pane">
+      <h2>Document Region Preview</h2>
+      <app-pdf-region-viewer
+        [pdfUrl]="pdfUrl()"
+        [pageNumber]="highlightPage()"
+        [highlightBox]="highlightBox()" />
+    </div>
+  </div>
+</section>

@@ -15,4 +15,5 @@ public sealed record IngestionJobDto(
     DateTimeOffset? StartedAtUtc,
     DateTimeOffset? HeartbeatAtUtc,
     DateTimeOffset? CompletedAtUtc,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    string? CreatedBy = null);

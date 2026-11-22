@@ -52,7 +52,8 @@ public sealed class ListIngestionJobsHandler(
                    started_at AS StartedAtUtc,
                    heartbeat_at AS HeartbeatAtUtc,
                    completed_at AS CompletedAtUtc,
-                   error_message AS ErrorMessage
+                   error_message AS ErrorMessage,
+                   created_by AS CreatedBy
             FROM knowledge.ingestion_jobs
             {whereClause}
             ORDER BY requested_at DESC, id ASC
@@ -75,7 +76,8 @@ public sealed class ListIngestionJobsHandler(
             ToNullableUtcOffset(r.StartedAtUtc),
             ToNullableUtcOffset(r.HeartbeatAtUtc),
             ToNullableUtcOffset(r.CompletedAtUtc),
-            r.ErrorMessage)).ToList();
+            r.ErrorMessage,
+            r.CreatedBy)).ToList();
 
         return new PagedResult<IngestionJobDto>(items, totalCount, page, pageSize);
     }

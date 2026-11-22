@@ -1,7 +1,9 @@
 using Hemou.Application.Common;
+using Hemou.Application.Knowledge.Extraction;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Chunking;
 using Hemou.SharedKernel;
 using Mediator;
 
@@ -13,15 +15,21 @@ public sealed class ReprocessDocumentsHandler(
     IIngestionSourceRegistry sourceRegistry,
     IFormatRegistry formatRegistry,
     IDocumentParserResolver parserResolver,
+    IDocumentClassifier classifier,
+    IMetadataExtractor metadataExtractor,
     IUnitOfWork unitOfWork,
     IIngestionWakeupSignal wakeupSignal)
     : ICommandHandler<ReprocessDocumentsCommand, Result<IReadOnlyList<Guid>>>
 {
+    private const string UploadSourceName = "upload";
+
     public async ValueTask<Result<IReadOnlyList<Guid>>> Handle(
         ReprocessDocumentsCommand command,
         CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(command.Source) && sourceRegistry.Get(command.Source) is null)
+        if (!string.IsNullOrWhiteSpace(command.Source) &&
+            !string.Equals(command.Source, UploadSourceName, StringComparison.Ordinal) &&
+            sourceRegistry.Get(command.Source) is null)
         {
             return Result.Failure<IReadOnlyList<Guid>>(new DomainError(
                 "ingestion.unknown_source",
@@ -47,6 +55,14 @@ public sealed class ReprocessDocumentsHandler(
                  !string.Equals(doc.ParserVersion, parser.Version, StringComparison.Ordinal)))
             {
                 doc.MarkOutdated();
+                continue;
+            }
+
+            if (doc.Status is not (DocumentStatus.Unsupported or DocumentStatus.NeedsOcr) &&
+                (!string.Equals(doc.ClassifierVersion, classifier.ClassifierVersion, StringComparison.Ordinal) ||
+                 !string.Equals(doc.ExtractorVersion, metadataExtractor.ExtractorVersion, StringComparison.Ordinal)))
+            {
+                doc.MarkOutdated();
             }
         }
 
@@ -56,11 +72,31 @@ public sealed class ReprocessDocumentsHandler(
                 d.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr or DocumentStatus.Failed).ToList()
             : allDocs.ToList();
 
-        var targetSources = targetDocs.Select(d => d.Source).Distinct(StringComparer.Ordinal).ToList();
-        if (targetSources.Count == 0 && !string.IsNullOrWhiteSpace(command.Source))
-            targetSources.Add(command.Source);
-
         var createdJobIds = new List<Guid>();
+
+        foreach (var uploadDoc in targetDocs.Where(d => string.Equals(d.Source, UploadSourceName, StringComparison.Ordinal)))
+        {
+            var singleJob = IngestionJob.CreateSingleDocument(
+                Guid.NewGuid(),
+                UploadSourceName,
+                uploadDoc.Id,
+                "system:reprocess");
+            jobRepository.Add(singleJob);
+            createdJobIds.Add(singleJob.Id);
+        }
+
+        var targetSources = targetDocs
+            .Where(d => !string.Equals(d.Source, UploadSourceName, StringComparison.Ordinal))
+            .Select(d => d.Source)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (targetSources.Count == 0 &&
+            !string.IsNullOrWhiteSpace(command.Source) &&
+            !string.Equals(command.Source, UploadSourceName, StringComparison.Ordinal))
+        {
+            targetSources.Add(command.Source);
+        }
+
         foreach (var source in targetSources)
         {
             if (await jobRepository.HasActiveJobForSourceAsync(source, cancellationToken))

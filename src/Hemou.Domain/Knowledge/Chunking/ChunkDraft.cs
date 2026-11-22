@@ -10,4 +10,8 @@ public sealed record ChunkDraft(
     int? EndLine = null,
     string? SectionPath = null,
     int? CharOffset = null,
-    int? Length = null);
+    int? Length = null,
+    double? BboxLeft = null,
+    double? BboxBottom = null,
+    double? BboxRight = null,
+    double? BboxTop = null);

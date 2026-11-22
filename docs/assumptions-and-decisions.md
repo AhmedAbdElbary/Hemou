@@ -30,12 +30,12 @@ This document records every architectural, operational, and implementation assum
 | A-17 | Persistence | DbUp journal in hemou_meta.schemaversions; startup migrations only when Hemou:Persistence:RunMigrationsOnStartup=true (Dev true, default false). | Keep context schemas clean; explicit opt-in outside Dev. | public journal; separate migrator CLI | Non-dev deploys must enable flag or run migrations explicitly. |
 | A-18 | Storage | AWSSDK.S3 4.1.3 (Apache-2.0) for S3-compatible store; SeaweedFS (Apache-2.0) as reference target; unit-tested with DispatchProxy fake, no container in tests. | License policy forbids AGPL MinIO; keep test run light. | MinIO (AGPL, rejected); SeaweedFS container in tests | S3 path only unit-tested in M1. |
 | A-19 | Storage | Local blob layout {root}/{hash[0..2]}/{hash}; temp-file + atomic move; hash validated before any path use. | Content addressing + path-traversal safety. | Flat directory | Dedup by file existence. |
-| A-20 | Formats | Sniff head size Hemou:Formats:SniffHeadBytes=512; text/plain matched by declared extension (.md→Markdig, .txt→PlainText); unknown text ext (.log) → Unsupported(Unknown). | Plain text cannot be distinguished from Markdown by magic bytes. | Treat all text as plain text | Adding text formats requires config rules. |
+| A-20 | Formats | Sniff head size Hemou:Formats:SniffHeadBytes=512; text/plain matched by declared extension (.mdâ†’Markdig, .txtâ†’PlainText); unknown text ext (.log) â†’ Unsupported(Unknown). | Plain text cannot be distinguished from Markdown by magic bytes. | Treat all text as plain text | Adding text formats requires config rules. |
 | A-21 | Storage | Blob GC selects reference_count=0 rows FOR UPDATE SKIP LOCKED, deletes rows, commits, then deletes bytes (post-commit). | Bytes are not transactional; prefer re-collectable orphan files over orphan rows. | Delete bytes inside transaction | Rare orphan files possible after crash. |
-| A-22 | Parsing | PdfPig 0.1.16 (Apache-2.0), Markdig 1.6.0 (BSD-2). | Permissive, pure-managed parsers. | iText (AGPL, rejected); Docnet/PDFium (native) | No OCR in M1; image PDFs → NeedsOcr. |
+| A-22 | Parsing | PdfPig 0.1.16 (Apache-2.0), Markdig 1.6.0 (BSD-2). | Permissive, pure-managed parsers. | iText (AGPL, rejected); Docnet/PDFium (native) | No OCR in M1; image PDFs â†’ NeedsOcr. |
 | A-23 | Parsing | Header/footer detection: top/bottom band lines, digits normalized to #, repeated on >= HeaderFooterRepeatThreshold of pages, only when pageCount >= HeaderFooterMinPages (3). | Spec rule; page numbers vary per page. | ML layout analysis | Heuristic may miss varied headers. |
 | A-24 | Parsing | Parse timeout is cooperative (linked CTS checked between pages); GuardedDocumentParser buffers up to MaxBytes in memory and fails over-size input. | PdfPig is synchronous; no process isolation in M1. | Out-of-process parser sandbox (later milestone) | A pathological single page could exceed the timeout. |
-| A-25 | Parsing | Encrypted-PDF path handled (PdfDocumentEncryptedException → Failed with safe message) but not covered by an automated test: PdfPig builder cannot emit encrypted PDFs. | Avoid committing binary fixtures of unknown provenance. | Commit an encrypted fixture | Manual verification only for encrypted PDFs. |
+| A-25 | Parsing | Encrypted-PDF path handled (PdfDocumentEncryptedException â†’ Failed with safe message) but not covered by an automated test: PdfPig builder cannot emit encrypted PDFs. | Avoid committing binary fixtures of unknown provenance. | Commit an encrypted fixture | Manual verification only for encrypted PDFs. |
 | A-26 | Architecture | Foreign-schema scanner in arch tests matches only SQL keyword context (FROM/JOIN/INTO/UPDATE/TABLE schema.table). | Avoid false positives on C# member access like code.Content. | Full SQL parser | Raw SQL with unusual syntax could evade the check. |
 | A-27 | Chunking | Token estimate = ceil(chars/3.5) * (1 + 0.05 margin) via Hemou:Knowledge:TokenCounter. | Spec: chars/3.5 + safety margin; no tokenizer dependency. | Real tokenizer (tiktoken/HF) | Budgets are approximate. |
 | A-28 | Chunking | GenericDocumentClassifier is pure Domain code returning "Generic"; ChunkingBudget VO duplicated in Knowledge and Retrieval Domain. | Seam for M2 classifier; avoids cross-context Domain dependency. | Shared VO in SharedKernel | Small duplication. |
@@ -50,7 +50,7 @@ This document records every architectural, operational, and implementation assum
 | A-37 | Security/Gate | EnableAdminEndpoints=true outside Development fails startup (InvalidOperationException); appsettings.Development.json enables it with DevelopmentPrincipals=[group:engineering]. | Spec: Development only; fail-fast prevents accidental exposure. | Silently skip mapping with a warning | Misconfigured non-dev deploys fail loudly. |
 | A-38 | Security/ACL | Pre-M4 caller identity = configured DevelopmentPrincipals (no auth). Unauthorized/missing/deleted docs all return 404 to avoid existence leaks; empty principal list sees nothing. | Deny-by-default until real identity arrives in M4. | 403 for forbidden | Replace principal source in M4. |
 | A-39 | API/Download | Download streams bytes through the API with stored detected MIME, attachment Content-Disposition (sanitized, RFC 5987) and X-Content-Type-Options: nosniff; blob hashes/paths never exposed. | NFR-SEC-3: never expose the blob store. | Pre-signed S3 URLs | Bandwidth passes through the API; fine at M1 scale. |
-| A-40 | API/Health | GET /api/health always mapped; Healthy/Degraded → 200, Unhealthy (DB down) → 503; components DB, pgvector, AI, blob store, worker, queue depth; no exception text or secrets. | AC-M1-10 health reporting with safe output. | ASP.NET HealthChecks UI format | Orchestrators should treat only 503 as down. |
+| A-40 | API/Health | GET /api/health always mapped; Healthy/Degraded â†’ 200, Unhealthy (DB down) â†’ 503; components DB, pgvector, AI, blob store, worker, queue depth; no exception text or secrets. | AC-M1-10 health reporting with safe output. | ASP.NET HealthChecks UI format | Orchestrators should treat only 503 as down. |
 | A-41 | Library/Query | Library list: page size bounded by LibraryQueryOptions.MaxPageSize; sort whitelist (updatedAt desc default); search is ILIKE on file name/title with escaped wildcards. | Safe dynamic sorting without SQL injection. | Full-text search on title | Sufficient for M1 browsing. |
 | A-42 | Ingestion/Reprocess | IsOutdated is the single source of truth for reprocess jobs: OnlyOutdated=false marks all source docs outdated; worker processes outdated + Unsupported/NeedsOcr/Failed docs only. Failed re-ingestion deletes stale chunks. | Prevents stale chunks and unneeded re-embedding. | Store a job-level filter | Failed docs drop out of retrieval until fixed. |
 | A-43 | Web | Library/Jobs are lazy-loaded standalone routes (/library, /jobs); jobs polling interval from environment.jobsPollIntervalMs (3000 ms), only while a job is Queued/Running; 404 from gated APIs shown as "endpoints disabled or not accessible". | No hardcoded settings; graceful UX when admin endpoints are off. | SSE job progress | Small polling load; replace with push later. |
@@ -71,22 +71,22 @@ This document records every architectural, operational, and implementation assum
 
 ```mermaid
 flowchart TB
-    Api[Hemou.Api<br/>Composition Root · Endpoints · Health]
+    Api[Hemou.Api<br/>Composition Root Â· Endpoints Â· Health]
     subgraph Infra[Hemou.Infrastructure]
-        IK[Knowledge<br/>Storage · Formats · Parsing · Chunking · Ingestion · Queries]
-        IR[Retrieval<br/>BatchEmbeddingService · PostgresRetrievalProjectionWriter]
-        IP[Persistence & Health<br/>DbUp · HemouWriteDbContext · EfCoreUnitOfWork · SystemHealthService]
+        IK[Knowledge<br/>Storage Â· Formats Â· Parsing Â· Chunking Â· Ingestion Â· Queries]
+        IR[Retrieval<br/>BatchEmbeddingService Â· PostgresRetrievalProjectionWriter]
+        IP[Persistence & Health<br/>DbUp Â· HemouWriteDbContext Â· EfCoreUnitOfWork Â· SystemHealthService]
     end
     subgraph App[Hemou.Application]
-        AK[Knowledge<br/>Commands · Queries · IngestDocumentService]
-        ARC[Retrieval.Contracts<br/>IRetrievalProjectionWriter · IBatchEmbeddingService · IIndexProfileProvider]
+        AK[Knowledge<br/>Commands Â· Queries Â· IngestDocumentService]
+        ARC[Retrieval.Contracts<br/>IRetrievalProjectionWriter Â· IBatchEmbeddingService Â· IIndexProfileProvider]
         AC[Conversation<br/>StreamChatReplyCommand]
     end
     subgraph Dom[Hemou.Domain]
-        DK[Knowledge<br/>Document · StoredBlob · IngestionJob · Parsing · Formats · Chunking]
-        DR[Retrieval<br/>IndexProfile · ChunkLocator · ChunkProjection]
+        DK[Knowledge<br/>Document Â· StoredBlob Â· IngestionJob Â· Parsing Â· Formats Â· Chunking]
+        DR[Retrieval<br/>IndexProfile Â· ChunkLocator Â· ChunkProjection]
     end
-    SK[Hemou.SharedKernel<br/>Entity · AggregateRoot · Result · Principal · AccessControlList]
+    SK[Hemou.SharedKernel<br/>Entity Â· AggregateRoot Â· Result Â· Principal Â· AccessControlList]
 
     Api --> App
     Api --> Infra
@@ -176,3 +176,236 @@ stateDiagram-v2
 2. **Encrypted PDF test coverage (`A-25`):** `PdfPigDocumentParser` handles `PdfDocumentEncryptedException` and returns a safe failure message, but `PdfPig`'s `PdfDocumentBuilder` cannot emit encrypted PDFs, so that branch is not exercised by an automated test.
 3. **S3 provider integration (`A-18`):** `S3BlobStore` is unit-tested against a `DispatchProxy` fake `IAmazonS3`; live SeaweedFS integration testing is deferred.
 4. **Orphan blob bytes on rollback (`A-21`, `A-31`):** `PutAsync` writes blob bytes before the DB transaction commits, and `BlobGarbageCollector` deletes bytes post-commit. Rare orphan files on disk can be reclaimed by a future disk-vs-DB sweep.
+
+---
+
+## Milestone M2: Assumptions and Decisions
+
+### Assumptions & Decisions Register
+
+| ID | Assumption / Decision | Rationale | Impact | Source |
+| :--- | :--- | :--- | :--- | :--- |
+| `M2-A1` | PdfPig embeds non-deterministic `/ID` and date metadata in PDF trailers even with `IncludeDocumentInformation = false` | Determinism tests normalize `/ID`, `/CreationDate`, and `/ModDate` while comparing all content and non-PDF files byte-for-byte | Deterministic corpus verification in CI without flaky trailer diffs | Hydrogen |
+| `M2-A2` | Migration `0003` uses `ADD COLUMN IF NOT EXISTS` for `documents.extractor_version`, `documents.is_outdated`, `chunks.document_type`, `chunks.is_current_revision` | M1 `0001` pre-created those columns as M2 hooks | Idempotent migration across clean and M1-upgraded DBs | Hydrogen |
+| `M2-A3` | `CorpusGeneratorOptions.ReferenceDate` defaults to fixed `2026-06-01` (never `DateTime.Now`) | Ensures certificate expiry fixtures (valid vs expiring within 30 days) remain deterministic | Reproducible corpus manifests and tests | Hydrogen |
+| `M2-A4` | `Generic` type has `FilenameRegex` rule `\.(md\|markdown\|txt)$` evaluated after domain types in `RuleBasedClassifier` | Plain Markdown/text files should index as `Generic` without routing to `NeedsReview` | Ambiguous PDFs still route to `NeedsReview`, while `.md`/`.txt` index cleanly | Hydrogen |
+| `M2-A5` | `DrawingChunker` emits `title-block`, `notes`, `bom`, and `revision-table` chunks with normalized `0..1` bboxes | Supports US-1 "what changed" and PDF region highlighting | Exact chunk locators in `retrieval.chunks` | Hydrogen |
+| `M2-A6` | `ReviewItem` aggregate + `EfReviewItemRepository` persisted during C5 ingestion | Allows low-confidence/unrecognized-revision ingestion to record pending items immediately | Unified review persistence across ingestion and review queue | Hydrogen |
+| `M2-A7` | `DocumentChunkIndexingService` extracted in `Hemou.Application.Knowledge` | Shared by `IngestDocumentService` and `SubmitReviewDecisionHandler` to avoid duplicating chunk/embed/project logic | Guarantees identical chunking and Decision X1 projection behavior | Hydrogen |
+| `M2-A8` | `IRetrievalChunkReader` in `Application.Retrieval.Contracts` implemented by `PostgresRetrievalChunkReader` | Preserves strict bounded-context SQL schema isolation (`Knowledge` never queries `retrieval.chunks`) | Satisfies `PersistenceSchemaConventionTests` | Hydrogen |
+| `M2-L1` | Integration branch `feature/m2-document-intelligence` fast-forwarded from verified coder SHAs | Keeps clean linear milestone history and isolated phase gates | Auditable per-phase commits | Lead |
+| `M2-L2` | M1 documents without a `revision_group_id` default to `is_current_revision = true` | Prevents existing M1 documents from disappearing from default current-only library queries | Backward-compatible library queries | Lead |
+| `M2-L3` | Single-current-revision DB guard is a `DEFERRABLE INITIALLY DEFERRED` exclusion constraint (`ex_documents_single_current` via `btree_gist`) | EF Core orders same-table `UPDATE`s by PK, which would violate a non-deferrable partial unique index when flipping current | Safe revision flips inside a transaction while rejecting two current docs at commit | Lead |
+| `M2-L4` | LLM region fallback grounding requires contiguous whole-token sequence match AND field validator pass | Raw substring match allowed `"A"` to match `"ARRANGEMENT"` and `"1234"` to match `"1234-ME-DWG-001"` | Eliminates partial-token hallucinations | Lead |
+| `M2-C1` | `ExtractionMethod.HumanCorrection` uses nullable `bbox` / page dimensions when a human adds a missing field | Avoids storing fabricated coordinates for fields that were never extracted from a PDF region | Accurate UI overlay behavior | Lead / Hydrogen |
+| `M2-C2` | `pdfjs-dist` worker (`pdf.worker.min.mjs`) is bundled locally into `/assets` via `angular.json` | Offline-first requirement (`NFR-PORT-1`): zero CDN or external URLs in `web/src` | Works in air-gapped deployments | Lead / Hydrogen |
+| `M2-C3` | Pre-M4 reviewer identity is derived server-side from `DevelopmentPrincipals[0]` (`ReviewEndpoints.ResolveReviewerPrincipal`), ignoring any client-supplied reviewer | Prevents caller spoofing of `ReviewItem.Reviewer` / `ExtractedField.CorrectedBy`; swapped for OIDC principal in M4 | Tamper-resistant audit attribution pre-M4 | Lead / Hydrogen |
+| `M2-C4` | `SubmitReviewDecisionHandler` unconditionally rebuilds chunks/embeddings for `Accept`, `Correct`, and `Reject`, and throws on unsupported/unparsed documents | Keeps Knowledge metadata and Retrieval chunks strictly in sync in one UoW (Decision X1); throws roll back failed rebuilds | Zero metadata-to-chunk divergence | Lead / Hydrogen |
+| `M2-C5` | Identity-field corrections lock both old and new revision identity keys in sorted ordinal order and recompute the old group's `current_document_id` | Prevents deadlocks and ensures the old group hands current status to its best remaining sibling (or `null`) | Consistent `revision_groups`, `documents`, and `chunks` across group moves | Lead / Hydrogen |
+| `M2-C6` | `SubmitReviewDecisionHandler` keeps `Document.Status == NeedsReview` until `HasOtherPendingAsync` is false | Prevents a document with multiple pending review items from flipping to `Indexed` after resolving only one item | Accurate `NeedsReview` queue status | Lead / Hydrogen |
+| `M2-A9` | Lock hierarchy: ingest/reprocess parse/classify/extract/embed in memory, then call `AcquireRevisionLocksAsync` + `ReloadFreshAsync` (rebuilding projections if human-corrected fields changed); review decisions lock FIRST before parsing/embedding | Prevents `40P01` deadlocks and ensures concurrent human review corrections + replaced blobs/ACLs are never lost after lock acquisition | Zero deadlocks and zero stale-field regressions under concurrent reprocess/review | Lead / Hydrogen |
+| `M2-A10` | `DeleteMissingDocumentAsync` acquires the group lock, deletes doc + chunks, and calls `RecomputeGroupAfterDeletionAsync` | Deleting the current revision otherwise orphaned `revision_groups.current_document_id` and left survivors non-current | Automatic promotion of highest recognized survivor (or `NULL` when last member is deleted) | Lead / Hydrogen |
+
+### Context & Flow Diagrams
+
+#### 1. Layered Classification â†’ Extraction â†’ Review Flow
+
+```mermaid
+flowchart TD
+    PD[ParsedDocument] --> CLS1[RuleBasedClassifier]
+    CLS1 -->|Match >= Threshold| EXT1[ZoneTemplateExtractor]
+    CLS1 -->|Miss| CLS2[FeatureScoringClassifier]
+    CLS2 -->|Score >= Threshold| EXT1
+    CLS2 -->|Miss| CLS3[LlmFallbackClassifier<br/>Temp 0, Char Cap, Delimiters]
+    CLS3 --> EXT1
+    EXT1 --> EXT2[Spec / Cert / LabelPosition]
+    EXT2 --> VAL[FieldValidatorRegistry]
+    VAL -->|Missing Required| LLM[LlmRegionFallbackExtractor<br/>Whole-Token + Validator Grounding]
+    LLM --> GUARD{All Valid & Above Threshold?}
+    VAL --> GUARD
+    GUARD -->|No| REV[Create Pending ReviewItem + Status: NeedsReview]
+    GUARD -->|Yes| OK[Status: Indexed]
+```
+
+#### 2. Revision Advisory-Lock + Decision X1 Same-UoW Sync Sequence
+
+```mermaid
+sequenceDiagram
+    participant S as IngestDocumentService
+    participant R as RevisionGroupingService
+    participant DB as PostgreSQL (knowledge.*)
+    participant P as IRetrievalProjectionWriter (retrieval.*)
+    participant U as EfCoreUnitOfWork
+
+    S->>U: Active Transaction
+    Note over S: Parse, Classify, Extract, Embed IN MEMORY first
+    S->>R: AcquireRevisionLocksAsync(doc, candidateKey)
+    R->>DB: SELECT pg_advisory_xact_lock(hashtextextended(key, 0)) [sorted]
+    S->>P: ReplaceDocumentChunksAsync(docId, chunks, acl)
+    S->>R: GroupAndSyncRevisionAsync(doc)
+    R->>DB: Load/Create RevisionGroup + Members
+    R->>DB: RevisionGroup.AssignCurrent(winnerId) + SetRevisionStatus(...)
+    R->>P: UpdateRevisionStatusAsync(supersededIds, false)
+    R->>P: UpdateRevisionStatusAsync([winnerId], true, docType)
+    S->>U: SaveChangesAsync() + CommitAsync() [releases xact locks]
+    Note over DB,P: Ex_documents_single_current checked at commit; rollback reverts both schemas
+```
+
+#### 3. Review Correction â†’ Atomic Single-Document Rebuild Sequence
+
+```mermaid
+sequenceDiagram
+    participant API as POST /api/review/items/{id}/decision
+    participant H as SubmitReviewDecisionHandler
+    participant Doc as Document + ReviewItem
+    participant Rev as RevisionGroupingService
+    participant Idx as DocumentChunkIndexingService
+    participant P as IRetrievalProjectionWriter
+    participant U as EfCoreUnitOfWork
+
+    API->>H: Send(SubmitReviewDecisionCommand)
+    H->>Doc: Verify Document ACL (404 if denied)
+    H->>Doc: ReviewItem.Resolve + ApplyHumanFieldCorrection
+    opt Revision or Identity Field Corrected
+        H->>Rev: GroupAndSyncRevisionAsync(doc)
+    end
+    H->>Idx: ChunkEmbedAndProjectAsync(doc, parsedDoc)
+    Idx->>P: ReplaceDocumentChunksAsync(docId, newChunks, acl)
+    H->>U: SaveChangesAsync() + CommitAsync()
+```
+
+### Known Gaps & Follow-Ups (M2)
+
+1. **No OCR for scanned PDFs (`FR-ING-4`):** M2 assumes digital selectable-text PDFs; scanned PDFs route to `NeedsOcr` (OCR planned for M7).
+2. **Benchmark sample sizes:** Synthetic `MetadataAccuracyBenchmark` runs against 8 drawings across 2 templates (`100%` per-field accuracy), 1 specification (`n=1`), and 2 certificates (`n=2`); broader template variety will be added in M6 (`FR-EVAL-2`).
+3. **Pre-M4 authorization:** Review queue and admin chunk endpoints are dev-gated (`EnableAdminEndpoints`) and enforce document-level ACLs using `DevelopmentPrincipals` until Keycloak/OIDC authentication lands in M4.
+4. **Deferred M6 compliance features:** Hash-chained tamper-evident audit logging (`NFR-SEC-4`) and automated PII redaction (`NFR-PRIV-1`, using M2's `IsPersonalData` flags) are deferred to M6.
+5. **Playwright smoke test:** The US-4 Playwright smoke test (`web/e2e/us4-pump-skid.spec.ts`) executes against a mocked API (`page.route`) in headless Chromium; live Compose full-stack browser e2e is unverified/deferred.
+
+---
+
+## Milestone M3: Assumptions and Decisions
+
+Authoritative spec: [docs/milestones/M3-hybrid-search-cited-answers.md](milestones/M3-hybrid-search-cited-answers.md) Â· ADR: [docs/adr/0007-hybrid-retrieval-and-cited-answers.md](adr/0007-hybrid-retrieval-and-cited-answers.md).
+Note: The persistent Neon ERD session will sync `docs/db/erd.md` with migration `0006` after M3.
+
+| ID | Assumption | Context | Rationale | Impact / Reversal |
+| :--- | :--- | :--- | :--- | :--- |
+| `A-M3-01` | Migration `0006` performs a one-time `INSERT ... SELECT` backfill from `knowledge.documents` into `retrieval.document_metadata`. | Pre-M3 documents already exist in `knowledge.documents`. | Migrations are infrastructure-level; runtime Retrieval still has zero `knowledge.*` joins. | Safe to re-run (`ON CONFLICT DO NOTHING`); reversible by truncating `retrieval.document_metadata`. |
+| `A-M3-02` | `ix_retrieval_chunks_docs_hnsw` includes `vector_dims(embedding) = 1024` in its partial predicate. | `retrieval.chunks.embedding` is untyped `vector`; some M1 tests insert 4-dim vectors into `docs`. | Prevents HNSW expression-cast failures on non-1024-dim test rows while matching 1024-dim queries in `PostgresHybridSearchReadStore`. | Reversible in a future migration if `embedding` becomes profile-typed. |
+| `A-M3-03` | `OnnxCrossEncoderRerankerTests` use a fake `ICrossEncoderScorer` and temp-file SHA-256 fixtures; `Reranker:Enabled` defaults to `false`. | CI/unit tests should not download HuggingFace weights. | Keeps test runs fast, deterministic, and offline-capable; production mounts read-only weights via `scripts/download-reranker-model.ps1`. | Enable in Compose/prod via `Hemou__Retrieval__Reranker__Enabled=true`. |
+| `A-M3-04` | `AcM3_2` tests both (a) 100k chunks at 0.5% ACL selectivity (where Postgres's cost planner naturally picks the `allowed_principals` GIN bitmap scan, verified with 10/10 exact recall and 0 leaks, plus local `EXPLAIN` verifying `ix_retrieval_chunks_docs_hnsw` eligibility) and (b) 20k chunks at ~12.5% ACL selectivity where Postgres picks `ix_retrieval_chunks_docs_hnsw` naturally without planner flags (`>= 9/10` recall and `UsedExactFallback=true` under tiny `HnswMaxScanTuples`). | Postgres cost-based planner switches from HNSW to GIN bitmap scan at `<1%` selectivity. | Verifies both extreme-selectivity exactness and natural HNSW iterative-scan + fallback behavior. | Test-only fixture shaping. |
+| `A-M3-05` | `IRetrievalProjectionWriter` is extended for Decision X1 metadata sync (`UpsertDocumentMetadataAsync`, `DeleteDocumentMetadataAsync`). | Lead decision L1: public contract change justified by Decision X1. | Ensures `retrieval.document_metadata` commits atomically with `knowledge.documents` in the same UoW. | Interface extension; all Knowledge mutation paths wired. |
+| `A-M3-06` | `conversation` schema tables live in migration `0006` alongside `retrieval.document_metadata`. | Lead decision L2. | Single cohesive M3 migration for DbUp. | Additive schema; reversible via new migration. |
+| `A-M3-07` | `CpuBenchmark_RrfAndReranker_StaysWithinResourceBudget` uses a fake `ICrossEncoderScorer` (native ONNX CPU/RSS calibration was not measured against real model weights); tagged `[Trait("Category", "Benchmark")]` and runs in default `dotnet test` unless filtered. | Real ONNX model weights are not downloaded in CI. | Provides deterministic regression coverage of RRF + reranker orchestration; native CPU/RSS calibration must be measured with real weights in staging. | Run with `--filter "Category!=Benchmark"` to exclude, or measure natively with `scripts/download-reranker-model.ps1`. |
+| `A-M3-08` | `Message.Citations` are persisted via `IConversationRepository.SaveCitationsAsync` in the shared UoW transaction. | `PersistenceSchemaConventionTests` requires every EF entity type to have `IEntityTypeConfiguration<T>`. | Keeps `Citation` as a pure Domain VO without EF shadow-key workarounds. | Reversible if `Citation` is later mapped as a separate EF entity. |
+| `A-M3-09` | `MetadataQueryAllowList` excludes personal-data fields from structured query predicates; automated PII redaction across document text arrives in M6. | `FR-RET-6` structured queries. | Restricts structured query predicates to non-PII engineering metadata; full PII redaction (`NFR-PRIV-1`) is scoped to M6. | Reversible by adding fields to `MetadataQueryAllowList`. |
+| `A-M3-10` | M3 Playwright smoke tests (`web/e2e/m3-cited-chat.spec.ts`) run against stubbed API routes (`page.route`). | Live Ollama/Postgres stack is not started during `web/` unit/e2e CI. | Verifies US-1/US-2/US-3 UI flows, citations, and preview drawer deterministically. | Full-stack live Compose e2e deferred. |
+
+```mermaid
+flowchart LR
+    Q[Query + Principals] --> RTR[IQueryRouter: docs]
+    RTR --> ACL[SQL ACL Pre-Filter]
+    ACL --> HNSW[HNSW Iterative Scan / Exact Fallback]
+    ACL --> FTS[Postgres FTS GIN]
+    HNSW --> RRF[RRF Fusion: 1-based, k=60]
+    FTS --> RRF
+    RRF --> RNK[ONNX Rerank: timeout -> RRF]
+    RNK --> ABS{AbstentionPolicy}
+    ABS -->|Pass| BUD[Token Budget 4096]
+    BUD --> PRM[Nonce Untrusted Delimiters]
+    PRM --> SSE[SSE delta + citation + done]
+    X1[Knowledge Mutations] -->|Same UoW X1| META[retrieval.document_metadata]
+    REV[ACL Revoked] -->|IChunkAclVerifier| HIST[History Read / Prompt Assembly Redacted]
+```
+
+### Known Gaps & Follow-Ups (M3)
+
+1. **ONNX model volume provisioning:** `scripts/download-reranker-model.ps1` provisions quantized `cross-encoder/ms-marco-MiniLM-L6-v2`; operators must mount it read-only and set `Expected*Sha256` before enabling `Reranker:Enabled`.
+2. **Pre-M4 caller identity:** Chat, conversation, and preview endpoints still resolve caller principals from `Hemou:Ingestion:DevelopmentPrincipals` until OIDC/JWT arrives in M4.
+3. **Structured question detection:** `StructuredQuestionDetector` uses deterministic intent rules for certificate-expiry queries; broader multi-index routing arrives in M9.
+4. **Live Compose e2e:** US-1/US-2/US-3 Playwright tests use stubbed routes (`A-M3-10`).
+
+---
+
+## Milestone M4: Assumptions and Decisions
+
+Authoritative spec: [docs/milestones/M4-identity-authorized-tools.md](milestones/M4-identity-authorized-tools.md) Â· ADR: [docs/adr/0008-oidc-jwt-passthrough-and-rbac.md](adr/0008-oidc-jwt-passthrough-and-rbac.md).
+Note: The persistent Neon ERD session will sync `docs/db/erd.md` with migrations `0007` and `0008` after the M4 audit (`docs/db/erd.md` is not created in M4).
+
+| ID | Assumption | Context | Rationale | Impact / Reversal |
+| :--- | :--- | :--- | :--- | :--- |
+| `LA-1` | Real API routes win over spec matrix paths (review stays `/api/review/items`; reprocess stays bulk `POST /api/knowledge/documents/reprocess`). **Coordinator-approved.** | Spec table used illustrative paths differing from M1/M2 endpoints. | Avoids breaking existing API contracts and frontend services. | Documented in `docs/security.md`. |
+| `LA-2` | `GET /api/knowledge/documents/{id}/revisions` is deferred; revision history is returned in `GET /api/knowledge/documents/{id}`. **Coordinator-approved.** | Listed in spec matrix, but no M4 commit owns it and it does not exist on M3 base. | Prevents unrequested endpoint scope expansion while preserving full revision history via document detail. | Deferred to future milestone. |
+| `LA-3` | `GET /api/ingestion/jobs` requires `RequireAdmin`. | Existing list endpoint omitted from spec matrix. | Matches `POST /api/ingestion/jobs` admin policy. | Reversible via policy attribute. |
+| `LA-4` | Non-Development API/Security tests use an in-memory RSA signing key rather than live Keycloak. | Integration/security tests run fast and offline in CI. | Keycloak realm JSON (`hemou-realm.json`) is validated separately by `KeycloakRealmJsonTests` and Compose demo smoke. | Deterministic CI without Keycloak container overhead. |
+| `LA-5` | Keycloak roles are realm roles via `realm_access.roles` mapped to `HemouRole`; `groups` map to `group:{name}`; `sub` maps to `user:{sub}`. | Keycloak OIDC token structure. | Keeps `user:{sub}` at `AllPrincipals[0]` so conversation `owner_principal` is strictly bound to OIDC `sub`. | Reversible in `KeycloakJwtClaimsHelper` / `HttpContextCurrentUserAccessor`. |
+| `LA-6` | Demo token forwarding defaults to `PassThrough` (`MockInternalApi` explicitly accepts `hemou-api`); `Rfc8693TokenExchangeStrategy` is implemented and unit-tested. | Simplifies local Keycloak demo while preserving RFC 8693 readiness. | Both strategies keep `ValidateAudience = true`; never disables audience checks. | Switch via `Hemou:Tools:TokenForwardingMode=Rfc8693`. |
+| `LA-7` | Default Ollama chat model remains `llama3.2:3b`. | `qwen3.5:4b` is optional if RAM budget permits. | Fits the 4.8 GB CPU-only Compose budget. | Configurable via `HEMOU_AI_CHAT_MODEL`. |
+| `LA-8` | `GitHubCopilotChatAdapter` is a disabled-by-default seam (`ICopilotSdkChatBridge` + `NotConfiguredCopilotChatBridge`). | No Copilot SDK NuGet package is referenced; `Ollama` remains default. | Zero network calls in tests; ready to wire SDK bridge later with built-in tools disabled. | Switch via `Hemou:Ai:ChatProvider=GitHubCopilot`. |
+| `LA-9` | `docs/db/erd.md` is not created in M4. | File is absent on M3 base. | Persistent Neon ERD session owns `docs/db/erd.md` post-audit. | Synced after M4 audit. |
+| `LA-10` | `Admin` does not bypass document ACLs on content reads (`404 Not Found` until explicit override). | Spec rule for least privilege. | Prevents silent admin access to restricted content; explicit overrides are audited. | Enforced by SQL ACL pre-filters. |
+| `LA-11` | Uploaded document initial ACL = `UploadDefaultPrincipals` union uploader `user:{sub}` (or `role:DocumentController` + `user:{sub}` when empty). | `POST /api/ingestion/uploads` needs non-empty `allowed_principals`. | Ensures uploader can track and read their upload without leaking to unrelated users. | Configurable via `Hemou:Ingestion:UploadDefaultPrincipals`. |
+| `LA-12` | Keycloak pinned to `26.1.4` (Apache-2.0) with explicit built-in scopes (`basic`, `roles`, `profile`, `email`) in `hemou-realm.json`. | Custom `clientScopes` in Keycloak 26 suppresses default scopes (`sub` / `realm_access.roles`). | Verified by `KeycloakRealmJsonTests`. | Update `HEMOU_KEYCLOAK_IMAGE_TAG` to upgrade. |
+| `LA-13` | Migrations `0007_upload_jobs_and_creator.sql` (`created_by`, `target_document_id`, partial unique index excluding `SingleDocument`) and `0008_document_acl_overrides.sql` (`acl_overridden`, `acl_overridden_by`, `acl_overridden_at`). | Upload job ownership, concurrent uploads, and persistent ACL overrides across FullSync/Reprocess. | Preserves `AclOverrideRule` across re-ingestion and allows `upload` docs to reprocess via `SingleDocument`. | Additive schema migrations. |
+| `LA-14` | `SlidingWindowUserToolRateLimiter` is in-memory per instance, keyed by `sub`. | Single-instance M4 deployment. | Prevents per-user tool abuse before HTTP calls; distributed limiter deferred to M11. | Replace `IUserToolRateLimiter` with Redis in M11. |
+| `LA-15` | Per-call random nonce `<untrusted_source nonce="...">` delimiters wrap both retrieved chunks and tool outputs, escaping `<` and nonce strings. | Prompt-injection mitigation (`FR-TOOL-3`). | Prevents injected tool data from closing delimiter tags. | Enforced in `RagPromptBuilder` and `StreamChatReplyHandler`. |
+| `LA-16` | LLM proposes tool calls via `FunctionCallContent`; malformed/invalid args are rejected by pure BCL `System.Text.Json` `JsonSchemaToolArgumentValidator` (no external schema dependency) and emit a `failed` `tool_call` SSE event without crashing the stream. | Deterministic, safe tool execution. | Never throws 500 on malformed tool arguments. | Enforced in `InvokeReadToolHandler` and `StreamChatReplyHandler`. |
+| `B-1` | `ICopilotSdkChatBridge` + `NotConfiguredCopilotChatBridge` shipped as the `GitHubCopilot` chat-only seam. | Same as `LA-8` (no Copilot SDK package installed). | Keeps `Hemou.Infrastructure` free of unverified dependencies. | Implement `ICopilotSdkChatBridge` when SDK is added. |
+| `B-2` | `ICurrentUserAccessor` and `IUserTokenAccessor` live in `Hemou.Application.Identity.Contracts` with `GetCurrentUserSubject()`. | `Workflow` needs user `sub` and bearer token without violating `BoundedContextIsolationTests`. | Keeps `Workflow` isolated from `Identity` Domain/Infrastructure. | Enforced by architecture tests. |
+| `C-1` | Angular OIDC uses `angular-auth-oidc-client` `22.0.3` (MIT) with PKCE `S256`; `AuthService` extracts `realm_access.roles` from JWT/userData and `ChatStreamService` attaches `Authorization: Bearer` via `fetch()`. | Native `EventSource` cannot send headers; query-string tokens are forbidden. | Supports 401 single-refresh + reconnect and re-login prompt. | Verified by Vitest and Playwright. |
+| `C-2` | `m4-auth-upload-sse.spec.ts` Playwright test uses mocked RS256 OIDC endpoints and API route interception; live Compose e2e is provided via `scripts/demo.ps1` / `scripts/demo.sh`. | Keeps `web/` CI fast and offline without Docker Keycloak. | Verifies PKCE callback, upload smoke, tool badge, and SSE `Authorization: Bearer` header in Chromium. | Run `scripts/demo.ps1` for live Keycloak + Ollama + MockInternalApi verification. |
+
+#### 1. Token Flow (`UI â†’ API â†’ Workflow â†’ MockInternalApi`)
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Angular SPA (PKCE S256)
+    participant KC as Keycloak (hemou realm)
+    participant API as Hemou.Api (JWT + RBAC)
+    participant WF as Workflow (InvokeReadTool)
+    participant MOCK as Hemou.MockInternalApi
+
+    User->>UI: Sign in
+    UI->>KC: Authorization Code + PKCE
+    KC-->>UI: Access Token (sub, realm_access.roles, groups, scope, aud=hemou-api)
+    User->>UI: Send chat message
+    UI->>API: POST /api/chat/stream (Authorization: Bearer JWT)
+    API->>API: Validate JWT (iss, aud, sig, exp) & map Principals
+    API->>WF: Mediator InvokeReadToolCommand
+    WF->>WF: Check registry, Read-only, System.Text.Json BCL validator, rate limit, timeout
+    alt TokenForwardingMode = PassThrough (default)
+        WF->>MOCK: GET /assets/P-101 (Bearer user JWT)
+    else TokenForwardingMode = Rfc8693
+        WF->>KC: POST /token (grant_type=token-exchange, subject_token, aud=hemou-internal-api)
+        KC-->>WF: Exchanged user JWT
+        WF->>MOCK: GET /assets/P-101 (Bearer exchanged JWT)
+    end
+    MOCK->>MOCK: Validate JWT (ValidAudiences + scope claim)
+    MOCK-->>WF: 200 JSON (or 401/403 mapped to workflow.upstream_*)
+    WF-->>API: ToolInvocationResult (IsUntrusted=true) + SSE tool_call
+    API-->>UI: Untrusted-delimited LLM answer + citations + done
+```
+
+#### 2. Authorization Decision Flow (`401 â†’ 403 â†’ 404`)
+
+```mermaid
+flowchart TD
+    REQ[Incoming HTTP Request] --> HEALTH{Route is /api/health*?}
+    HEALTH -->|Yes| ALLOW[AllowAnonymous -> 200 / 503]
+    HEALTH -->|No| JWT{Valid Bearer JWT?<br/>iss, aud, sig, exp}
+    JWT -->|No| R401[401 Unauthorized]
+    JWT -->|Yes| ROLE{Caller roles satisfy<br/>endpoint policy union?}
+    ROLE -->|No| R403[403 Forbidden]
+    ROLE -->|Yes| ACL{Document ACL / Conversation sub<br/>/ Job creator check passes?}
+    ACL -->|No - Document/Conv| R404[404 Not Found<br/>prevents existence leak]
+    ACL -->|No - Job GET| R403J[403 Forbidden]
+    ACL -->|Yes| R200[200 / 202 / 204 / SSE]
+```
+
+### M4 Audit Remediation
+- **Item 1 (Pure-BCL Schema Validator):** Removed `JsonSchema.Net` (whose transitives carried `OSMFEULA` commercial terms) and replaced it with a zero-dependency `System.Text.Json` `JsonSchemaToolArgumentValidator` + `ToolSchemaStartupValidator` failing closed on unknown keywords at startup.
+- **Item 2 (Role-Gated Keycloak Scopes):** Set `fullScopeAllowed: false` on `hemou-web` and gated `workorders:read` and `changerequests:read` via realm `scopeMappings` to `Engineer`, `Approver`, and `Admin` (`assets:read` remains available to `Reader`+).
+- **Item 4 (`GET /api/knowledge/documents/{id}/chunks`):** Tightened to `RequireAdmin` + Document ACL check (`403` non-Admin, `404` Admin without ACL, `200` Admin with ACL).
+- **Item 8 (Post-Tool Prompt Re-Budgeting):** Added `Hemou:Chat:MaxToolResultTokens` (`1024` default) and post-tool re-budgeting in `StreamChatReplyHandler` (truncating tool payloads inside nonce delimiters first, then dropping oldest history, while preserving system/security framing).

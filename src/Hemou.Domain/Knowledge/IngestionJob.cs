@@ -13,12 +13,16 @@ public sealed class IngestionJob : AggregateRoot<Guid>
         Guid id,
         string source,
         IngestionJobKind kind,
-        DateTimeOffset requestedAtUtc) : base(id)
+        DateTimeOffset requestedAtUtc,
+        string? createdBy = null,
+        Guid? targetDocumentId = null) : base(id)
     {
         Source = source;
         Kind = kind;
         Status = IngestionJobStatus.Queued;
         RequestedAtUtc = requestedAtUtc;
+        CreatedBy = createdBy;
+        TargetDocumentId = targetDocumentId;
         Version = 1;
     }
 
@@ -38,6 +42,8 @@ public sealed class IngestionJob : AggregateRoot<Guid>
     public string? ClaimedBy { get; private set; }
     public Guid? LeaseToken { get; private set; }
     public string? ErrorMessage { get; private set; }
+    public string? CreatedBy { get; private set; }
+    public Guid? TargetDocumentId { get; private set; }
     public int Version { get; private set; }
 
     public static IngestionJob Create(
@@ -51,6 +57,29 @@ public sealed class IngestionJob : AggregateRoot<Guid>
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
 
         return new IngestionJob(id, source.Trim(), kind, nowUtc ?? DateTimeOffset.UtcNow);
+    }
+
+    public static IngestionJob CreateSingleDocument(
+        Guid id,
+        string source,
+        Guid targetDocumentId,
+        string createdBy,
+        DateTimeOffset? nowUtc = null)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException("Job Id cannot be empty.", nameof(id));
+        if (targetDocumentId == Guid.Empty)
+            throw new ArgumentException("TargetDocumentId cannot be empty.", nameof(targetDocumentId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(createdBy);
+
+        return new IngestionJob(
+            id,
+            source.Trim(),
+            IngestionJobKind.SingleDocument,
+            nowUtc ?? DateTimeOffset.UtcNow,
+            createdBy.Trim(),
+            targetDocumentId);
     }
 
     public void Claim(string workerId, DateTimeOffset? nowUtc = null, Guid? leaseToken = null)

@@ -1,0 +1,475 @@
+{
+  "realm": "hemou",
+  "enabled": true,
+  "displayName": "Hemou Enterprise",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": false,
+  "sslRequired": "none",
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      {
+        "name": "Reader",
+        "description": "Read-only access to authorized knowledge documents and cited chat"
+      },
+      {
+        "name": "Engineer",
+        "description": "Engineering user with read access to authorized documents and read-only tools"
+      },
+      {
+        "name": "DocumentController",
+        "description": "Can upload documents and resolve document intelligence review queue items"
+      },
+      {
+        "name": "Approver",
+        "description": "Can approve write tool actions (M5)"
+      },
+      {
+        "name": "Admin",
+        "description": "System administrator: ingestion jobs, reprocessing, and explicit ACL overrides"
+      }
+    ]
+  },
+  "groups": [
+    {
+      "name": "engineering",
+      "path": "/engineering"
+    },
+    {
+      "name": "operations",
+      "path": "/operations"
+    },
+    {
+      "name": "restricted-docs",
+      "path": "/restricted-docs"
+    }
+  ],
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "Basic OIDC scope providing sub claim",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "roles",
+      "description": "Include realm_access.roles in tokens",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "name": "profile",
+      "description": "OpenID Connect profile claims",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "userinfo.token.claim": "true",
+            "user.attribute": "username",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "full name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email",
+      "description": "OpenID Connect email claims",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "userinfo.token.claim": "true",
+            "user.attribute": "email",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "email",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "name": "groups",
+      "description": "Include user group names in the groups claim",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "groups",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hemou-api-audience",
+      "description": "Adds hemou-api to token audience",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "hemou-api-aud-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "hemou-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "assets:read",
+      "description": "Read-only access to enterprise assets",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "workorders:read",
+      "description": "Read-only access to maintenance work orders",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "changerequests:read",
+      "description": "Read-only access to engineering change requests",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "assets:write",
+      "description": "Write access to enterprise assets (reserved for M5)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "workorders:write",
+      "description": "Write access to maintenance work orders (reserved for M5)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "changerequests:write",
+      "description": "Write access to engineering change requests (reserved for M5)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "hemou-web",
+      "name": "Hemou Web App",
+      "enabled": true,
+      "publicClient": true,
+      "fullScopeAllowed": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:4200/*",
+        "http://127.0.0.1:4200/*"
+      ],
+      "webOrigins": [
+        "http://localhost:4200",
+        "http://127.0.0.1:4200"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "roles",
+        "groups",
+        "hemou-api-audience",
+        "assets:read",
+        "workorders:read",
+        "changerequests:read"
+      ],
+      "optionalClientScopes": [
+        "assets:write",
+        "workorders:write",
+        "changerequests:write"
+      ]
+    },
+    {
+      "clientId": "hemou-api",
+      "name": "Hemou Backend API",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "basic",
+        "roles",
+        "groups"
+      ]
+    },
+    {
+      "clientId": "hemou-internal-api",
+      "name": "Hemou Mock Internal Enterprise API",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "basic",
+        "assets:read",
+        "workorders:read",
+        "changerequests:read"
+      ],
+      "optionalClientScopes": [
+        "assets:write",
+        "workorders:write",
+        "changerequests:write"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "reader",
+      "email": "reader@hemou.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Reader",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "HemouDemo!2026",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["Reader"],
+      "groups": ["/operations"]
+    },
+    {
+      "username": "engineer",
+      "email": "engineer@hemou.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Engineer",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "HemouDemo!2026",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["Engineer"],
+      "groups": ["/engineering"]
+    },
+    {
+      "username": "doccontrol",
+      "email": "doccontrol@hemou.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "DocumentController",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "HemouDemo!2026",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["DocumentController"],
+      "groups": ["/engineering"]
+    },
+    {
+      "username": "approver",
+      "email": "approver@hemou.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Approver",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "HemouDemo!2026",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["Approver"],
+      "groups": ["/engineering"]
+    },
+    {
+      "username": "admin",
+      "email": "admin@hemou.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Demo",
+      "lastName": "Admin",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "HemouDemo!2026",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["Admin"],
+      "groups": ["/operations"]
+    },
+    {
+      "username": "restricted-reader",
+      "email": "restricted-reader@hemou.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Restricted",
+      "lastName": "Reader",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "HemouDemo!2026",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["Reader"],
+      "groups": ["/restricted-docs"]
+    },
+    {
+      "username": "engineering-lead",
+      "email": "engineering-lead@hemou.local",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Engineering",
+      "lastName": "Lead",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "HemouDemo!2026",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["Engineer", "DocumentController", "Approver"],
+      "groups": ["/engineering", "/restricted-docs"]
+    }
+  ],
+  "scopeMappings": [
+    {
+      "client": "hemou-web",
+      "roles": ["Reader", "Engineer", "DocumentController", "Approver", "Admin"]
+    },
+    {
+      "clientScope": "roles",
+      "roles": ["Reader", "Engineer", "DocumentController", "Approver", "Admin"]
+    },
+    {
+      "clientScope": "workorders:read",
+      "roles": ["Engineer", "Approver", "Admin"]
+    },
+    {
+      "clientScope": "changerequests:read",
+      "roles": ["Engineer", "Approver", "Admin"]
+    }
+  ]
+}

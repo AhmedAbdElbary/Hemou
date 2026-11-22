@@ -1,0 +1,29 @@
+<div class="filter-bar">
+  <label class="filter-field">
+    <span>{{ i18n.t('chat.filters.documentType') }}</span>
+    <select [value]="filter().documentType ?? ''" (change)="onTypeChange($event)">
+      <option value="">{{ i18n.t('chat.filters.allTypes') }}</option>
+      <option value="Drawing">{{ i18n.t('chat.filters.types.drawing') }}</option>
+      <option value="TechnicalSpecification">{{ i18n.t('chat.filters.types.technicalSpecification') }}</option>
+      <option value="Certificate">{{ i18n.t('chat.filters.types.certificate') }}</option>
+      <option value="Generic">{{ i18n.t('chat.filters.types.generic') }}</option>
+    </select>
+  </label>
+
+  <label class="filter-field">
+    <span>{{ i18n.t('chat.filters.source') }}</span>
+    <input
+      type="text"
+      [value]="filter().source ?? ''"
+      [placeholder]="i18n.t('chat.filters.sourcePlaceholder')"
+      (input)="onSourceInput($event)" />
+  </label>
+
+  <label class="filter-checkbox">
+    <input
+      type="checkbox"
+      [checked]="filter().includeSuperseded ?? false"
+      (change)="onSupersededChange($event)" />
+    <span>{{ i18n.t('chat.filters.includeSuperseded') }}</span>
+  </label>
+</div>

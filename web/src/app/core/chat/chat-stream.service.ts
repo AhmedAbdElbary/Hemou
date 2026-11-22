@@ -1,23 +1,46 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
+import { AuthService } from '../auth/auth.service';
+import { I18nService } from '../i18n/i18n.service';
 import { ChatStreamEvent } from './chat-stream-event';
 import { ChatStreamHttpError } from './chat-stream-http-error';
 import { SseParser } from './sse-parser';
+
+export interface ChatFilterOptions {
+  documentType?: string | null;
+  source?: string | null;
+  includeSuperseded?: boolean;
+}
 
 @Injectable({
   providedIn: 'root',
 })
 export class ChatStreamService {
+  private readonly auth = inject(AuthService);
+  private readonly i18n = inject(I18nService);
   private readonly url = `${environment.apiBaseUrl}/api/chat/stream`;
 
-  // fetch() instead of EventSource so we can POST a body and, later, send an Authorization header.
-  async *stream(conversationId: string, message: string, signal?: AbortSignal): AsyncIterable<ChatStreamEvent> {
-    const response = await fetch(this.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ conversationId, message }),
-      signal,
-    });
+  async *stream(
+    conversationId: string,
+    message: string,
+    signal?: AbortSignal,
+    filter?: ChatFilterOptions,
+  ): AsyncIterable<ChatStreamEvent> {
+    let token = await this.auth.getValidAccessToken();
+    let response = await this.openFetch(conversationId, message, token, signal, filter);
+
+    if (response.status === 401) {
+      const refreshed = await this.auth.forceRefreshToken();
+      if (!refreshed) {
+        throw new ChatStreamHttpError(401, await response.text());
+      }
+      token = refreshed;
+      response = await this.openFetch(conversationId, message, token, signal, filter);
+      if (response.status === 401) {
+        this.auth.promptRelogin();
+        throw new ChatStreamHttpError(401, await response.text());
+      }
+    }
 
     if (!response.ok) {
       throw new ChatStreamHttpError(response.status, await response.text());
@@ -29,11 +52,17 @@ export class ChatStreamService {
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const parser = new SseParser();
     let receivedTerminalEvent = false;
+    let handledSessionExpiry = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
           if (!receivedTerminalEvent) {
+            if (!signal?.aborted && (await this.auth.isCurrentTokenExpiredOrMissing())) {
+              handledSessionExpiry = true;
+              this.auth.promptRelogin();
+              throw new Error(this.i18n.t('chat.errors.sessionExpiredMidStream'));
+            }
             throw new Error('The chat stream ended unexpectedly without a completion event.');
           }
           return;
@@ -45,9 +74,43 @@ export class ChatStreamService {
           yield event;
         }
       }
+    } catch (err) {
+      if (!handledSessionExpiry && !signal?.aborted && (await this.auth.isCurrentTokenExpiredOrMissing())) {
+        this.auth.promptRelogin();
+        throw new Error(this.i18n.t('chat.errors.sessionExpiredMidStream'));
+      }
+      throw err;
     } finally {
-      // Closes the connection if the consumer stops early (e.g. after "done").
       reader.cancel().catch(() => undefined);
     }
+  }
+
+  private openFetch(
+    conversationId: string,
+    message: string,
+    token: string | null,
+    signal?: AbortSignal,
+    filter?: ChatFilterOptions,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    return fetch(this.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        conversationId,
+        message,
+        documentType: filter?.documentType || null,
+        source: filter?.source || null,
+        includeSuperseded: filter?.includeSuperseded ?? false,
+      }),
+      signal,
+    });
   }
 }

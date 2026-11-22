@@ -30,7 +30,8 @@ public sealed class GetIngestionJobHandler(IDbConnectionFactory connectionFactor
                    started_at AS StartedAtUtc,
                    heartbeat_at AS HeartbeatAtUtc,
                    completed_at AS CompletedAtUtc,
-                   error_message AS ErrorMessage
+                   error_message AS ErrorMessage,
+                   created_by AS CreatedBy
             FROM knowledge.ingestion_jobs
             WHERE id = @id;
             """,
@@ -54,7 +55,8 @@ public sealed class GetIngestionJobHandler(IDbConnectionFactory connectionFactor
             ToNullableUtcOffset(row.StartedAtUtc),
             ToNullableUtcOffset(row.HeartbeatAtUtc),
             ToNullableUtcOffset(row.CompletedAtUtc),
-            row.ErrorMessage);
+            row.ErrorMessage,
+            row.CreatedBy);
     }
 
     private static DateTimeOffset ToUtcOffset(DateTime dt) =>

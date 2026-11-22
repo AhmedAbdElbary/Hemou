@@ -1,0 +1,89 @@
+{
+  "app": {
+    "title": "Hemou"
+  },
+  "chat": {
+    "newChat": "New chat",
+    "conversationsHeading": "Conversations",
+    "noConversations": "No saved conversations yet.",
+    "rename": "Rename",
+    "delete": "Delete",
+    "saveTitle": "Save",
+    "cancel": "Cancel",
+    "emptyState": "Ask Hemou a question to get started.",
+    "thinking": "Thinking…",
+    "stopped": "(stopped)",
+    "you": "You",
+    "assistant": "Hemou",
+    "composerPlaceholder": "Type a message. Enter to send, Shift+Enter for a new line.",
+    "composerLabel": "Message",
+    "send": "Send",
+    "stop": "Stop",
+    "redactedNotice": "Access to a cited source was revoked; this response has been redacted.",
+    "errors": {
+      "assistantError": "The assistant reported an error.",
+      "requestFailedPrefix": "Request failed (HTTP",
+      "unreachable": "Could not reach the Hemou API. Check that the backend is running and try again.",
+      "streamGeneric": "Something went wrong while streaming the response.",
+      "noDetails": "No details provided.",
+      "sessionExpiredMidStream": "Your session expired while streaming. Please sign in again."
+    },
+    "filters": {
+      "documentType": "Document type",
+      "allTypes": "All types",
+      "types": {
+        "drawing": "Drawing",
+        "technicalSpecification": "TechnicalSpecification",
+        "certificate": "Certificate",
+        "generic": "Generic"
+      },
+      "source": "Source",
+      "sourcePlaceholder": "e.g. docs-dev",
+      "includeSuperseded": "Include superseded revisions"
+    },
+    "citations": {
+      "heading": "Sources",
+      "page": "p.",
+      "rev": "Rev",
+      "openPreview": "Open source preview"
+    }
+  },
+  "preview": {
+    "title": "Source Preview",
+    "close": "Close preview",
+    "download": "Download original",
+    "loading": "Loading preview…",
+    "unavailable": "Preview is unavailable or access was denied.",
+    "pdfPlaceholder": "Select a document to preview.",
+    "pdfRenderingPage": "Rendering PDF page",
+    "pdfCanvasUnavailable": "Canvas 2D context unavailable.",
+    "pdfRenderFailed": "Unable to render PDF preview in this environment.",
+    "highlightRegionLabel": "Highlighted extraction region"
+  },
+  "nav": {
+    "chat": "Chat",
+    "library": "Library",
+    "review": "Review",
+    "jobs": "Jobs"
+  },
+  "auth": {
+    "signIn": "Sign in",
+    "signOut": "Sign out",
+    "signedInAs": "Signed in as",
+    "reloginPrompt": "Your session expired. Please sign in again to continue."
+  },
+  "upload": {
+    "heading": "Upload document",
+    "dropHint": "Drag and drop a PDF, Markdown, or text file here, or choose a file.",
+    "chooseFile": "Choose file",
+    "uploading": "Uploading…",
+    "detectedType": "Detected format",
+    "jobStatus": "Ingestion job status",
+    "failed": "Upload failed."
+  },
+  "toolCall": {
+    "prefix": "Tool",
+    "statusSucceeded": "Succeeded",
+    "statusFailed": "Failed"
+  }
+}

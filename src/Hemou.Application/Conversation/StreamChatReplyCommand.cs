@@ -9,16 +9,22 @@ public sealed record StreamChatReplyCommand(
     string SystemPrompt,
     int MaxMessageLength,
     string ModelId,
-    float Temperature) : ICommand<StreamChatReplyResult>, IValidatableCommand
+    float Temperature,
+    IReadOnlyCollection<string>? CallerPrincipals = null,
+    string? DocumentType = null,
+    string? Source = null,
+    bool IncludeSuperseded = false) : ICommand<StreamChatReplyResult>, IValidatableCommand
 {
     public IReadOnlyDictionary<string, string[]> Validate()
     {
-        if (string.IsNullOrWhiteSpace(Message) || Message.Length > MaxMessageLength)
-            return new Dictionary<string, string[]>
-            {
-                ["message"] = [$"Message must be between 1 and {MaxMessageLength} characters."]
-            };
+        var errors = new Dictionary<string, string[]>();
 
-        return new Dictionary<string, string[]>();
+        if (!string.IsNullOrWhiteSpace(ConversationId) && !Guid.TryParse(ConversationId, out _))
+            errors["conversationId"] = ["ConversationId must be empty or a valid GUID."];
+
+        if (string.IsNullOrWhiteSpace(Message) || Message.Length > MaxMessageLength)
+            errors["message"] = [$"Message must be between 1 and {MaxMessageLength} characters."];
+
+        return errors;
     }
 }

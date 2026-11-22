@@ -1,3 +1,10 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Hemou.Application.Common;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Application.Workflow.Contracts;
+using Hemou.Domain.Conversation;
 using Mediator;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -6,45 +13,786 @@ namespace Hemou.Application.Conversation;
 
 public sealed class StreamChatReplyHandler(
     IChatClient chatClient,
-    ILogger<StreamChatReplyHandler> logger)
+    ISender sender,
+    IStructuredQuestionDetector structuredQuestionDetector,
+    IConversationRepository conversationRepository,
+    IChunkAclVerifier chunkAclVerifier,
+    IConversationRagSettingsProvider ragSettingsProvider,
+    IConversationTokenEstimator tokenEstimator,
+    PromptTokenBudgetAllocator budgetAllocator,
+    RagPromptBuilder promptBuilder,
+    AbstentionPolicy abstentionPolicy,
+    IUnitOfWork unitOfWork,
+    ILogger<StreamChatReplyHandler> logger,
+    IReadToolCatalog? readToolCatalog = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
+    private const string RedactedNotice = "[Content redacted: source access revoked]";
+
     public async ValueTask<StreamChatReplyResult> Handle(
         StreamChatReplyCommand command,
         CancellationToken cancellationToken)
     {
-        List<ChatMessage> messages =
-        [
-            new(ChatRole.System, command.SystemPrompt),
-            new(ChatRole.User, command.Message)
-        ];
+        var principals = command.CallerPrincipals?.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray() ?? [];
+        var hasGuidConvId = Guid.TryParse(command.ConversationId, out var requestedConvId) && requestedConvId != Guid.Empty;
 
-        var options = new ChatOptions { Temperature = command.Temperature };
+        // Deny-by-default when principals are empty
+        if (principals.Length == 0)
+            return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId);
+
+        var ownerPrincipal = principals[0];
+        var ragSettings = ragSettingsProvider.GetSettings();
+
+        Domain.Conversation.Conversation? existingConversation = null;
+        var historyTurns = new List<ConversationTurnInput>();
+        if (hasGuidConvId)
+        {
+            existingConversation = await conversationRepository.GetAsync(requestedConvId, cancellationToken);
+            if (existingConversation is null)
+                return StreamChatReplyResult.NotFound();
+
+            if (!string.Equals(existingConversation.OwnerPrincipal, ownerPrincipal, StringComparison.Ordinal))
+                return StreamChatReplyResult.NotFound();
+
+            historyTurns = await BuildAuthorizedHistoryAsync(existingConversation, principals, cancellationToken);
+        }
+
+        var convId = existingConversation?.Id ?? Guid.NewGuid();
+        var packedChunks = new List<PackedEvidenceChunk>();
+        var citations = new List<CitationEventDto>();
+        var verifiedChunkIds = new HashSet<Guid>();
+        var structuredRowLines = new List<(Guid ChunkId, string Line)>();
+        string? structuredRowsText = null;
+
+        var structuredQuery = structuredQuestionDetector.TryDetect(
+            command.Message,
+            principals,
+            command.Source,
+            command.IncludeSuperseded);
+
+        if (structuredQuery is not null)
+        {
+            var structuredResult = await sender.Send(structuredQuery, cancellationToken);
+            if (structuredResult.IsRejected || structuredResult.Rows.Count == 0)
+            {
+                await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
+                return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+            }
+
+            structuredRowsText = FormatStructuredRows(structuredResult.Rows, packedChunks, citations, verifiedChunkIds, structuredRowLines);
+            if (packedChunks.Count == 0)
+            {
+                await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
+                return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+            }
+        }
+        else
+        {
+            var searchResult = await sender.Send(
+                new HybridSearchQuery(
+                    command.Message,
+                    principals,
+                    new RetrievalFilterDto(command.DocumentType, command.Source, command.IncludeSuperseded)),
+                cancellationToken);
+
+            var abstention = abstentionPolicy.Evaluate(searchResult, ragSettings);
+            if (abstention.ShouldAbstain)
+            {
+                var msg = abstention.Message ?? AbstentionPolicy.DefaultAbstentionMessage;
+                await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, msg, cancellationToken);
+                return StreamChatReplyResult.Abstained(msg, command.ModelId, convId);
+            }
+
+            foreach (var hit in searchResult.Hits)
+            {
+                verifiedChunkIds.Add(hit.ChunkId);
+                var header = BuildCitationHeader(hit.Title, hit.RevisionLabel, hit.Locator.SectionPath, hit.Locator.PageNumber);
+                packedChunks.Add(new PackedEvidenceChunk(
+                    hit.ChunkId,
+                    hit.DocumentId,
+                    hit.Title,
+                    hit.RevisionLabel,
+                    hit.Locator.SectionPath,
+                    hit.Locator.PageNumber,
+                    hit.Content,
+                    header));
+
+                citations.Add(new CitationEventDto(
+                    hit.ChunkId,
+                    hit.DocumentId,
+                    hit.Title,
+                    DocNumber: null,
+                    hit.RevisionLabel,
+                    hit.Locator.SectionPath,
+                    hit.Locator.PageNumber,
+                    hit.Locator.BboxLeft,
+                    hit.Locator.BboxBottom,
+                    hit.Locator.BboxRight,
+                    hit.Locator.BboxTop,
+                    BuildSnippet(hit.Content)));
+            }
+        }
+
+        var budget = budgetAllocator.Allocate(
+            command.SystemPrompt,
+            historyTurns,
+            command.Message,
+            packedChunks,
+            structuredRowsText,
+            ragSettings);
+
+        var includedChunkIds = budget.IncludedChunks.Select(c => c.ChunkId).ToHashSet();
+
+        // F2: Keep allocator-approved TruncatedStructuredRowsText (never rebuild from untrimmed lines) and reconcile citations.
+        if (structuredRowLines.Count > 0)
+        {
+            if (string.IsNullOrWhiteSpace(budget.TruncatedStructuredRowsText))
+            {
+                includedChunkIds.Clear();
+            }
+            else
+            {
+                var approvedLines = budget.TruncatedStructuredRowsText
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .ToHashSet(StringComparer.Ordinal);
+                var approvedStructuredChunkIds = structuredRowLines
+                    .Where(r => approvedLines.Contains(r.Line))
+                    .Select(r => r.ChunkId)
+                    .ToHashSet();
+                includedChunkIds.IntersectWith(approvedStructuredChunkIds);
+                budget = budget with
+                {
+                    IncludedChunks = budget.IncludedChunks
+                        .Where(c => includedChunkIds.Contains(c.ChunkId))
+                        .ToArray()
+                };
+            }
+        }
+
+        var includedCitations = citations
+            .Where(c => includedChunkIds.Contains(c.ChunkId))
+            .ToArray();
+
+        // H2: Never call the LLM with zero surviving citations on either hybrid or structured paths.
+        if (includedCitations.Length == 0)
+        {
+            await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
+            return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+        }
+
+        var builtPrompt = promptBuilder.Build(command.SystemPrompt, command.Message, budget);
+
+        // F2: Hard final check ensuring assembled prompt + output reserve <= ContextWindowTokens.
+        var maxPromptTokens = Math.Max(0, ragSettings.ContextWindowTokens - ragSettings.OutputReserveTokens);
+        var assembledTokens =
+            tokenEstimator.EstimateTokens(builtPrompt.SystemPrompt) +
+            builtPrompt.History.Sum(h => tokenEstimator.EstimateTokens(h.Content)) +
+            tokenEstimator.EstimateTokens(builtPrompt.UserMessage);
+
+        if (assembledTokens > maxPromptTokens)
+        {
+            await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, AbstentionPolicy.DefaultAbstentionMessage, cancellationToken);
+            return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
+        }
+
+        var chatMessages = new List<ChatMessage>(2 + builtPrompt.History.Count)
+        {
+            new(ChatRole.System, builtPrompt.SystemPrompt)
+        };
+
+        foreach (var h in builtPrompt.History)
+        {
+            var role = string.Equals(h.Role, "assistant", StringComparison.OrdinalIgnoreCase)
+                ? ChatRole.Assistant
+                : ChatRole.User;
+            chatMessages.Add(new ChatMessage(role, h.Content));
+        }
+
+        chatMessages.Add(new ChatMessage(ChatRole.User, builtPrompt.UserMessage));
+
+        return await StreamDirectAsync(
+            chatMessages,
+            builtPrompt.Nonce,
+            command.ModelId,
+            command.Temperature,
+            ragSettings,
+            convId,
+            includedCitations,
+            persistUserTurnAsync: ct => PersistUserTurnAsync(
+                existingConversation is not null,
+                convId,
+                ownerPrincipal,
+                command.Message,
+                ct),
+            persistAssistantTurnAsync: (assistantText, ct) => PersistAssistantTurnAsync(
+                convId,
+                ownerPrincipal,
+                assistantText,
+                includedCitations,
+                verifiedChunkIds,
+                ct),
+            cancellationToken);
+    }
+
+    private static string BuildCitationHeader(string title, string? revision, string? clause, int? page)
+    {
+        var parts = new List<string>(4) { title };
+        if (!string.IsNullOrWhiteSpace(revision))
+            parts.Add($"Rev {revision}");
+        if (!string.IsNullOrWhiteSpace(clause))
+            parts.Add($"Clause {clause}");
+        if (page.HasValue)
+            parts.Add($"p.{page.Value}");
+        return string.Join(" | ", parts);
+    }
+
+    private static string BuildSnippet(string content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            return string.Empty;
+
+        var trimmed = content.Trim();
+        return trimmed.Length <= 200 ? trimmed : trimmed[..200];
+    }
+
+    private static string FormatStructuredRows(
+        IReadOnlyList<StructuredMetadataRowDto> rows,
+        List<PackedEvidenceChunk> packedChunks,
+        List<CitationEventDto> citations,
+        HashSet<Guid> verifiedChunkIds,
+        List<(Guid ChunkId, string Line)> structuredRowLines)
+    {
+        var sb = new StringBuilder();
+        foreach (var row in rows)
+        {
+            // G6: Drop rows without an authorized evidence chunk so uncited data never enters prompts/answers.
+            if (row.Evidence.Count == 0)
+                continue;
+
+            var fieldsText = string.Join(", ", row.Metadata.Select(kv => $"{kv.Key}={kv.Value}"));
+            var line = string.Create(CultureInfo.InvariantCulture, $"- {row.Title} ({row.DocumentType}, Rev {row.RevisionLabel ?? "N/A"}): {fieldsText}");
+            sb.AppendLine(line);
+
+            var ev = row.Evidence[0];
+            structuredRowLines.Add((ev.ChunkId, line));
+            verifiedChunkIds.Add(ev.ChunkId);
+            var header = BuildCitationHeader(row.Title, row.RevisionLabel, ev.Locator.SectionPath, ev.Locator.PageNumber);
+            packedChunks.Add(new PackedEvidenceChunk(
+                ev.ChunkId,
+                row.DocumentId,
+                row.Title,
+                row.RevisionLabel,
+                ev.Locator.SectionPath,
+                ev.Locator.PageNumber,
+                ev.Content,
+                header));
+
+            citations.Add(new CitationEventDto(
+                ev.ChunkId,
+                row.DocumentId,
+                row.Title,
+                DocNumber: row.Metadata.TryGetValue("certificate_number", out var certNo) ? certNo : null,
+                row.RevisionLabel,
+                ev.Locator.SectionPath,
+                ev.Locator.PageNumber,
+                ev.Locator.BboxLeft,
+                ev.Locator.BboxBottom,
+                ev.Locator.BboxRight,
+                ev.Locator.BboxTop,
+                BuildSnippet(ev.Content)));
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    private async Task<List<ConversationTurnInput>> BuildAuthorizedHistoryAsync(
+        Domain.Conversation.Conversation conversation,
+        IReadOnlyCollection<string> principals,
+        CancellationToken cancellationToken)
+    {
+        var allCitedChunkIds = conversation.Messages
+            .SelectMany(m => m.Citations)
+            .Select(c => c.ChunkId)
+            .Distinct()
+            .ToArray();
+
+        var authorizedChunkIds = await chunkAclVerifier.FilterAuthorizedChunkIdsAsync(
+            allCitedChunkIds,
+            principals,
+            cancellationToken);
+
+        var history = new List<ConversationTurnInput>(conversation.Messages.Count);
+        foreach (var msg in conversation.Messages)
+        {
+            if (msg.Citations.Count > 0 && msg.Citations.Any(c => !authorizedChunkIds.Contains(c.ChunkId)))
+                history.Add(new ConversationTurnInput(msg.Role, RedactedNotice));
+            else
+                history.Add(new ConversationTurnInput(msg.Role, msg.Content));
+        }
+
+        return history;
+    }
+
+    private async Task PersistAbstentionTurnAsync(
+        Domain.Conversation.Conversation? existingConversation,
+        Guid convId,
+        string ownerPrincipal,
+        string userMessage,
+        string abstentionMessage,
+        CancellationToken cancellationToken)
+    {
+        await PersistTurnAsync(
+            existingConversation,
+            convId,
+            ownerPrincipal,
+            userMessage,
+            abstentionMessage,
+            [],
+            new HashSet<Guid>(),
+            cancellationToken);
+    }
+
+    private async Task PersistTurnAsync(
+        Domain.Conversation.Conversation? existingConversation,
+        Guid convId,
+        string ownerPrincipal,
+        string userMessage,
+        string assistantText,
+        IReadOnlyList<CitationEventDto> citations,
+        IReadOnlySet<Guid> verifiedChunkIds,
+        CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+            var conv = existingConversation is not null
+                ? await conversationRepository.GetAsync(convId, cancellationToken)
+                : null;
+
+            if (conv is null)
+            {
+                var title = userMessage.Trim();
+                if (title.Length > 80)
+                    title = title[..80];
+
+                conv = Domain.Conversation.Conversation.Create(convId, ownerPrincipal, title);
+                conversationRepository.Add(conv);
+            }
+
+            conv.AppendUserMessage(ownerPrincipal, Guid.NewGuid(), userMessage);
+
+            var domainCitations = citations.Select(c => new Citation(
+                c.ChunkId,
+                c.DocumentId,
+                c.Title,
+                c.DocNumber,
+                c.Revision,
+                c.Clause,
+                c.Page,
+                c.BboxLeft,
+                c.BboxBottom,
+                c.BboxRight,
+                c.BboxTop,
+                c.QuoteSnippet)).ToArray();
+
+            var assistantMessage = conv.AppendAssistantMessage(
+                ownerPrincipal,
+                Guid.NewGuid(),
+                assistantText,
+                domainCitations,
+                verifiedChunkIds);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (domainCitations.Length > 0)
+                await conversationRepository.SaveCitationsAsync(assistantMessage.Id, domainCitations, cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    private async Task PersistUserTurnAsync(
+        bool isExistingConversation,
+        Guid convId,
+        string ownerPrincipal,
+        string userMessage,
+        CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+            var conv = isExistingConversation
+                ? await conversationRepository.GetAsync(convId, cancellationToken)
+                : null;
+
+            if (conv is null)
+            {
+                var title = userMessage.Trim();
+                if (title.Length > 80)
+                    title = title[..80];
+
+                conv = Domain.Conversation.Conversation.Create(convId, ownerPrincipal, title);
+                conversationRepository.Add(conv);
+            }
+
+            conv.AppendUserMessage(ownerPrincipal, Guid.NewGuid(), userMessage);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    private async Task PersistAssistantTurnAsync(
+        Guid convId,
+        string ownerPrincipal,
+        string assistantText,
+        IReadOnlyList<CitationEventDto> citations,
+        IReadOnlySet<Guid> verifiedChunkIds,
+        CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+            var conv = await conversationRepository.GetAsync(convId, cancellationToken);
+            if (conv is null)
+                return;
+
+            var domainCitations = citations.Select(c => new Citation(
+                c.ChunkId,
+                c.DocumentId,
+                c.Title,
+                c.DocNumber,
+                c.Revision,
+                c.Clause,
+                c.Page,
+                c.BboxLeft,
+                c.BboxBottom,
+                c.BboxRight,
+                c.BboxTop,
+                c.QuoteSnippet)).ToArray();
+
+            var assistantMessage = conv.AppendAssistantMessage(
+                ownerPrincipal,
+                Guid.NewGuid(),
+                assistantText,
+                domainCitations,
+                verifiedChunkIds);
+
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (domainCitations.Length > 0)
+                await conversationRepository.SaveCitationsAsync(assistantMessage.Id, domainCitations, cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    private async Task<StreamChatReplyResult> StreamDirectAsync(
+        List<ChatMessage> messages,
+        string promptNonce,
+        string modelId,
+        float temperature,
+        ConversationRagSettings ragSettings,
+        Guid? conversationId,
+        IReadOnlyList<CitationEventDto>? citations,
+        Func<CancellationToken, Task>? persistUserTurnAsync,
+        Func<string, CancellationToken, Task>? persistAssistantTurnAsync,
+        CancellationToken cancellationToken)
+    {
+        var enabledTools = ragSettings.MaxToolCallsPerTurn > 0 && readToolCatalog is not null
+            ? readToolCatalog.ListEnabledReadTools()
+            : [];
+
+        var options = new ChatOptions
+        {
+            Temperature = temperature,
+            MaxOutputTokens = ragSettings.OutputReserveTokens,
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                ["num_ctx"] = ragSettings.ContextWindowTokens
+            },
+            Tools = enabledTools.Count > 0
+                ? enabledTools
+                    .Select(t => AIFunctionFactory.CreateDeclaration(
+                        t.Name,
+                        t.Description,
+                        JsonDocument.Parse(t.ParametersSchemaJson).RootElement))
+                    .ToList<AITool>()
+                : null
+        };
+
         var updates = chatClient.GetStreamingResponseAsync(messages, options, cancellationToken)
             .GetAsyncEnumerator(cancellationToken);
 
-        // Pull until the first token so provider failures can still be reported as a 503 before SSE headers are sent.
         string? firstToken = null;
-        try
+        var proposedToolCalls = new List<FunctionCallContent>();
+        var toolCallEvents = new List<ToolCallEventDto>();
+
+        if (enabledTools.Count > 0)
         {
-            while (firstToken is null && await updates.MoveNextAsync())
+            var bufferedUpdates = new List<ChatResponseUpdate>();
+            try
             {
-                if (!string.IsNullOrEmpty(updates.Current.Text))
-                    firstToken = updates.Current.Text;
+                // Drain the full tool-selection response so FunctionCallContent emitted after text is never missed.
+                while (await updates.MoveNextAsync())
+                {
+                    var current = updates.Current;
+                    bufferedUpdates.Add(current);
+                    foreach (var call in current.Contents.OfType<FunctionCallContent>())
+                        proposedToolCalls.Add(call);
+                }
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Cancelled();
+            }
+            catch (Exception ex)
+            {
+                await updates.DisposeAsync();
+                if (bufferedUpdates.Any(u => !string.IsNullOrEmpty(u.Text)))
+                {
+                    var remainingOnErr = new List<ChatResponseUpdate>();
+                    foreach (var u in bufferedUpdates)
+                    {
+                        if (firstToken is null && !string.IsNullOrEmpty(u.Text))
+                            firstToken = u.Text;
+                        else
+                            remainingOnErr.Add(u);
+                    }
+
+                    if (persistUserTurnAsync is not null)
+                        await persistUserTurnAsync(cancellationToken);
+
+                    return StreamChatReplyResult.Started(
+                        new BufferedAsyncEnumerator(remainingOnErr, ex),
+                        firstToken,
+                        modelId,
+                        conversationId,
+                        citations,
+                        persistAssistantTurnAsync,
+                        toolCallEvents);
+                }
+
+                logger.LogError(ex, "AI provider failed before the first token was streamed.");
+                return StreamChatReplyResult.FailedBeforeFirstToken(ex);
+            }
+
+            await updates.DisposeAsync();
+
+            if (proposedToolCalls.Count == 0)
+            {
+                var remaining = new List<ChatResponseUpdate>();
+                foreach (var u in bufferedUpdates)
+                {
+                    if (firstToken is null && !string.IsNullOrEmpty(u.Text))
+                        firstToken = u.Text;
+                    else
+                        remaining.Add(u);
+                }
+
+                if (persistUserTurnAsync is not null)
+                    await persistUserTurnAsync(cancellationToken);
+
+                return StreamChatReplyResult.Started(
+                    new BufferedAsyncEnumerator(remaining),
+                    firstToken,
+                    modelId,
+                    conversationId,
+                    citations,
+                    persistAssistantTurnAsync,
+                    toolCallEvents);
+            }
+
+            var toolPayloads = new List<(string ToolName, string Kind, string Payload)>();
+            var maxCalls = Math.Max(0, ragSettings.MaxToolCallsPerTurn);
+            foreach (var call in proposedToolCalls.Take(maxCalls))
+            {
+                var argsJson = call.Arguments is null
+                    ? "{}"
+                    : JsonSerializer.Serialize(call.Arguments);
+
+                var toolResult = await sender.Send(new InvokeReadToolCommand(call.Name, argsJson), cancellationToken);
+                if (toolResult.IsSuccess)
+                {
+                    toolCallEvents.Add(new ToolCallEventDto(
+                        call.Name,
+                        $"Executed read tool '{call.Name}'.",
+                        toolResult.Value.Status));
+                    toolPayloads.Add((call.Name, "tool_output", toolResult.Value.Content));
+                }
+                else
+                {
+                    toolCallEvents.Add(new ToolCallEventDto(
+                        call.Name,
+                        $"Tool '{call.Name}' failed ({toolResult.Error.Code}).",
+                        "failed"));
+                    toolPayloads.Add((call.Name, "tool_error", toolResult.Error.Message));
+                }
+            }
+
+            if (!RebudgetPostToolMessages(messages, toolPayloads, promptNonce, ragSettings))
+            {
+                logger.LogWarning("Post-tool prompt exceeded context window budget ({ContextWindowTokens}); abstaining without dispatching second LLM call.", ragSettings.ContextWindowTokens);
+                return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, modelId, conversationId);
+            }
+
+            var finalOptions = new ChatOptions
+            {
+                Temperature = temperature,
+                MaxOutputTokens = ragSettings.OutputReserveTokens,
+                AdditionalProperties = options.AdditionalProperties
+            };
+
+            updates = chatClient.GetStreamingResponseAsync(messages, finalOptions, cancellationToken)
+                .GetAsyncEnumerator(cancellationToken);
+
+            firstToken = null;
+            try
+            {
+                while (firstToken is null && await updates.MoveNextAsync())
+                {
+                    if (!string.IsNullOrEmpty(updates.Current.Text))
+                        firstToken = updates.Current.Text;
+                }
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Cancelled();
+            }
+            catch (Exception ex)
+            {
+                await updates.DisposeAsync();
+                logger.LogError(ex, "AI provider failed after tool execution.");
+                return StreamChatReplyResult.FailedBeforeFirstToken(ex);
             }
         }
-        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        else
         {
-            await updates.DisposeAsync();
-            return StreamChatReplyResult.Cancelled();
-        }
-        catch (Exception ex)
-        {
-            await updates.DisposeAsync();
-            logger.LogError(ex, "AI provider failed before the first token was streamed.");
-            return StreamChatReplyResult.FailedBeforeFirstToken(ex);
+            try
+            {
+                while (firstToken is null && await updates.MoveNextAsync())
+                {
+                    if (!string.IsNullOrEmpty(updates.Current.Text))
+                        firstToken = updates.Current.Text;
+                }
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Cancelled();
+            }
+            catch (Exception ex)
+            {
+                await updates.DisposeAsync();
+                logger.LogError(ex, "AI provider failed before the first token was streamed.");
+                return StreamChatReplyResult.FailedBeforeFirstToken(ex);
+            }
         }
 
-        return StreamChatReplyResult.Started(updates, firstToken, command.ModelId);
+        // H3: Persist conversation + user message before streaming starts so Stop/mid-stream errors never leave an unsaved ID.
+        if (persistUserTurnAsync is not null)
+            await persistUserTurnAsync(cancellationToken);
+
+        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents);
+    }
+
+    private bool RebudgetPostToolMessages(
+        List<ChatMessage> messages,
+        List<(string ToolName, string Kind, string Payload)> toolPayloads,
+        string promptNonce,
+        ConversationRagSettings ragSettings)
+    {
+        const string truncationMarker = "\n...[truncated]";
+        var maxPromptTokens = Math.Max(0, ragSettings.ContextWindowTokens - ragSettings.OutputReserveTokens);
+
+        var workingPayloads = toolPayloads
+            .Select(p => (p.ToolName, p.Kind, Payload: TrimToTokenCap(p.Payload, ragSettings.MaxToolResultTokens, truncationMarker)))
+            .ToList();
+
+        List<ChatMessage> BuildToolMessages() =>
+            workingPayloads.Select(p =>
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"<untrusted_source nonce=\"{promptNonce}\" kind=\"{p.Kind}\" tool=\"{RagPromptBuilder.EscapeDelimiters(p.ToolName, promptNonce)}\">");
+                sb.AppendLine(RagPromptBuilder.EscapeDelimiters(p.Payload, promptNonce));
+                sb.AppendLine($"</untrusted_source nonce=\"{promptNonce}\">");
+                return new ChatMessage(ChatRole.User, sb.ToString());
+            }).ToList();
+
+        int EstimateTotal(List<ChatMessage> toolMsgs) =>
+            messages.Sum(m => tokenEstimator.EstimateTokens(m.Text ?? string.Empty)) +
+            toolMsgs.Sum(m => tokenEstimator.EstimateTokens(m.Text ?? string.Empty));
+
+        var toolMessages = BuildToolMessages();
+        while (EstimateTotal(toolMessages) > maxPromptTokens)
+        {
+            var longestIdx = -1;
+            var longestLen = 0;
+            for (var i = 0; i < workingPayloads.Count; i++)
+            {
+                if (workingPayloads[i].Payload.Length > longestLen &&
+                    workingPayloads[i].Payload != truncationMarker.TrimStart())
+                {
+                    longestLen = workingPayloads[i].Payload.Length;
+                    longestIdx = i;
+                }
+            }
+
+            if (longestIdx >= 0 && longestLen > truncationMarker.Length)
+            {
+                var p = workingPayloads[longestIdx];
+                var nextLen = Math.Max(0, (longestLen / 2) - truncationMarker.Length);
+                var trimmed = nextLen == 0
+                    ? truncationMarker.TrimStart()
+                    : p.Payload[..nextLen] + truncationMarker;
+                workingPayloads[longestIdx] = (p.ToolName, p.Kind, trimmed);
+                toolMessages = BuildToolMessages();
+                continue;
+            }
+
+            // Preserve messages[0] (system/security framing) and messages[^1] (current user message); drop oldest history.
+            if (messages.Count > 2)
+            {
+                messages.RemoveAt(1);
+                continue;
+            }
+
+            return false;
+        }
+
+        messages.AddRange(toolMessages);
+        return true;
+    }
+
+    private string TrimToTokenCap(string text, int maxTokens, string marker)
+    {
+        if (string.IsNullOrEmpty(text) || tokenEstimator.EstimateTokens(text) <= maxTokens)
+            return text;
+
+        var lo = 0;
+        var hi = text.Length;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (tokenEstimator.EstimateTokens(text[..mid] + marker) <= maxTokens)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+
+        return lo == 0 ? marker.TrimStart() : text[..lo] + marker;
     }
 }

@@ -4,6 +4,10 @@
     <button type="button" class="refresh-btn" (click)="loadDocuments()">Refresh</button>
   </header>
 
+  @if (canUpload()) {
+    <app-document-upload (uploaded)="loadDocuments()" />
+  }
+
   <div class="filters">
     <input
       type="search"
@@ -34,6 +38,35 @@
         <option [value]="l">{{ l }}</option>
       }
     </select>
+
+    <select class="type-select" [value]="documentTypeFilter()" (change)="onDocumentTypeChange($event)" aria-label="Filter by document type">
+      <option value="">All types</option>
+      @for (t of documentTypes; track t) {
+        <option [value]="t">{{ t }}</option>
+      }
+    </select>
+
+    <select class="revision-select" [value]="revisionFilter()" (change)="onRevisionFilterChange($event)" aria-label="Filter by revision status">
+      <option value="current">Current revisions</option>
+      <option value="superseded">Superseded revisions</option>
+      <option value="all">All revisions</option>
+    </select>
+
+    <input
+      type="text"
+      class="meta-key-input"
+      placeholder="Metadata key (e.g. equipment_tag)"
+      [value]="metadataKeyFilter()"
+      (change)="onMetadataKeyChange($event)"
+      aria-label="Filter by metadata key" />
+
+    <input
+      type="text"
+      class="meta-val-input"
+      placeholder="Metadata value (e.g. P-101)"
+      [value]="metadataValueFilter()"
+      (change)="onMetadataValueChange($event)"
+      aria-label="Filter by metadata value" />
   </div>
 
   @if (errorMessage(); as error) {
@@ -90,30 +123,9 @@
   @if (detailLoading()) {
     <p class="state-msg">Loading document detail...</p>
   } @else if (selectedDetail(); as detail) {
-    <aside class="detail-panel" aria-label="Document detail">
-      <div class="detail-header">
-        <h2>{{ detail.title }}</h2>
-        <button type="button" class="download-btn" (click)="downloadDocument(detail)">Download Original</button>
-      </div>
-      <dl>
-        <dt>External ID</dt><dd>{{ detail.externalId }}</dd>
-        <dt>MIME Type</dt><dd>{{ detail.detectedMimeType }}</dd>
-        <dt>Parser</dt><dd>{{ detail.parserName ?? '—' }} {{ detail.parserVersion ?? '' }}</dd>
-        <dt>Embedding Model</dt><dd>{{ detail.embeddingModel ?? '—' }}</dd>
-        <dt>Index Profile</dt><dd>{{ detail.indexProfile ?? '—' }}</dd>
-        <dt>Content Hash</dt><dd class="mono">{{ detail.contentHash }}</dd>
-        @if (detail.errorMessage) {
-          <dt>Error</dt><dd class="error-text">{{ detail.errorMessage }}</dd>
-        }
-      </dl>
-      @if (detail.warnings.length > 0) {
-        <h3>Warnings</h3>
-        <ul>
-          @for (w of detail.warnings; track w) {
-            <li>{{ w }}</li>
-          }
-        </ul>
-      }
-    </aside>
+    <app-document-detail
+      [detail]="detail"
+      (selectRevision)="selectDocumentById($event)"
+      (downloadRequested)="downloadDocument($event)" />
   }
 </section>

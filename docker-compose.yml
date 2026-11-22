@@ -37,6 +37,27 @@ services:
       retries: 5
     mem_limit: 3500m
 
+  keycloak:
+    image: quay.io/keycloak/keycloak:${HEMOU_KEYCLOAK_IMAGE_TAG:-26.1.4}
+    container_name: hemou-keycloak
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--health-enabled=true"]
+    environment:
+      KEYCLOAK_ADMIN: ${HEMOU_KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${HEMOU_KEYCLOAK_ADMIN_PASSWORD:-HemouDemoAdmin!2026}
+      KC_HTTP_RELATIVE_PATH: /
+      KC_HOSTNAME_STRICT: "false"
+    ports:
+      - "127.0.0.1:${HEMOU_KEYCLOAK_PORT:-8180}:8080"
+    volumes:
+      - ./infra/keycloak/hemou-realm.json:/opt/keycloak/data/import/hemou-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 768m
+
   api:
     build:
       context: .
@@ -46,8 +67,15 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__Hemou: "Host=postgres;Port=5432;Database=${HEMOU_PG_DB:?HEMOU_PG_DB is required};Username=${HEMOU_PG_USER:?HEMOU_PG_USER is required};Password=${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}"
       Hemou__Persistence__RunMigrationsOnStartup: "true"
-      Hemou__Ingestion__EnableAdminEndpoints: "false"
+      Hemou__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
+      Hemou__Auth__Audience: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
+      Hemou__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
+      Hemou__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
+      Hemou__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
+      Hemou__Tools__InternalApiBaseUrl: http://mock-internal-api:8080
       Hemou__BlobStore__LocalRootPath: /app/data/blobs
+      Hemou__Retrieval__Reranker__ModelPath: /models/reranker
+      Hemou__Retrieval__Reranker__Enabled: "false"
       Hemou__Ai__Endpoint: http://ollama:11434
       Hemou__Ai__ChatModel: ${HEMOU_AI_CHAT_MODEL:?HEMOU_AI_CHAT_MODEL is required}
       Hemou__Ai__EmbeddingModel: ${HEMOU_AI_EMBEDDING_MODEL:?HEMOU_AI_EMBEDDING_MODEL is required}
@@ -57,10 +85,13 @@ services:
       - "127.0.0.1:${HEMOU_API_PORT:?HEMOU_API_PORT is required}:8080"
     volumes:
       - hemou_blob_data:/app/data/blobs
+      - ${HEMOU_RERANKER_MODELS_PATH:-./.data/models/reranker}:/models/reranker:ro
     depends_on:
       postgres:
         condition: service_healthy
       ollama:
+        condition: service_healthy
+      keycloak:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
@@ -68,6 +99,31 @@ services:
       timeout: 5s
       retries: 5
     mem_limit: 512m
+
+  mock-internal-api:
+    build:
+      context: .
+      dockerfile: src/Hemou.MockInternalApi/Dockerfile
+    container_name: hemou-mock-internal-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      MockInternalApi__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
+      MockInternalApi__Auth__ValidAudiences__0: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
+      MockInternalApi__Auth__ValidAudiences__1: hemou-internal-api
+      MockInternalApi__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
+      MockInternalApi__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
+      MockInternalApi__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
+    ports:
+      - "127.0.0.1:${HEMOU_MOCK_API_PORT:-5050}:8080"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 256m
 
   web:
     build:

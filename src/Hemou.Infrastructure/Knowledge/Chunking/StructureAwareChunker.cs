@@ -9,7 +9,11 @@ public sealed partial class StructureAwareChunker(ITokenCounter tokenCounter) : 
 {
     public string DocumentType => "Generic";
 
-    public IReadOnlyList<ChunkDraft> Chunk(ParsedDocument document, ChunkingBudget budget, string title)
+    public IReadOnlyList<ChunkDraft> Chunk(
+        ParsedDocument document,
+        ChunkingBudget budget,
+        string title,
+        IReadOnlyDictionary<string, string>? metadata = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(budget);
