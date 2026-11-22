@@ -57,6 +57,11 @@ This starts PostgreSQL, Ollama, Keycloak (imported `hemou` realm), `Hemou.MockIn
 ## Features (M0–M4)
 
 - **OIDC/JWT Auth, RBAC & Authorized Read Tools (M4):** Keycloak OIDC/PKCE (`angular-auth-oidc-client`), 5 realm roles (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), persistent ACL overrides (`0008_document_acl_overrides.sql`), authenticated multipart upload (`POST /api/ingestion/uploads`) with magic-byte sniffing, `Hemou.MockInternalApi` enforcing JWT audience & scopes, read-only `Workflow` tools (`get_asset_details`, `list_work_orders`, `get_change_request`) using user-delegated token pass-through / RFC 8693 exchange, `tool_call` SSE events, and `Hemou.Security.Tests` (`QA-2`).
+- **Workflows, Human Approval Gates & Real-Time Status (M5, `v0.6.0`, US-5):**
+  - Multi-step `WorkflowRun` and `ApprovalRequest` state machines (`0009_workflows_and_approvals.sql`) with `WorkflowStartupRecoveryHostedService` and `ApprovalExpirySweepService`.
+  - Write tools (`create_change_request`, `update_work_order`) gated behind human approval with before/after `ActionDiff`, configurable Separation of Duties, `If-Match` ETag preconditions, and durable single-transaction idempotency in `Hemou.MockInternalApi` (`Microsoft.Data.Sqlite`).
+  - Chat `approval_required` SSE events, inline `ApprovalCardComponent`, `ApprovalsInboxComponent` (`/approvals`), `WorkflowStatusComponent` (`/workflows/:id`), and per-event authorized SSE stream (`GET /api/approvals/stream`).
+  - **M5 Endpoints:** `GET /api/approvals`, `GET /api/approvals/{id}`, `POST /api/approvals/{id}/decision`, `POST /api/approvals/{id}/reauthorize`, `GET /api/approvals/stream`, `GET /api/workflows/{id}`.
 
 - **Hybrid Search & Local ONNX Reranking (M3):** SQL ACL-pre-filtered pgvector partial HNSW iterative scan (with exact fallback) + Postgres FTS (`ix_retrieval_chunks_tsv_gin`), RRF fusion (`k=60`), and CPU-bounded `Microsoft.ML.OnnxRuntime` cross-encoder reranking with SHA-256 startup verification.
 - **Parameterized Structured Queries & Cited Answers (M3):** Allow-listed `StructuredMetadataQuery` (`FR-RET-6`) with zero LLM SQL, `AbstentionPolicy`, 4096-token budget allocation, nonce-tagged untrusted-content delimiters, persisted conversations with ACL re-verification on history reads, and side-by-side PDF/Markdown/text source preview drawer.

@@ -93,6 +93,12 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Tools:TargetAudience` | `ToolsOptions` | `"hemou-api"` | `[Required]` | Target audience for token exchange |
 | `Hemou:Tools:TokenExchange{Endpoint,ClientId,ClientSecret}` | `ToolsOptions` | `""` | Required when `Rfc8693` | OAuth 2.0 RFC 8693 token-exchange endpoint and client credentials |
 | `MockInternalApi:Auth:{Authority,ValidAudiences,ValidIssuers,RequireHttpsMetadata,ClockSkewSeconds}` | `MockInternalApiAuthOptions` | `ValidAudiences: ["hemou-api", "hemou-internal-api"]` (`[]` default in C# with `[MinLength(1)]`) | Validated on start | Independent JWT validation in `Hemou.MockInternalApi` |
+| `MockInternalApi:Storage:DatabasePath` | `MockInternalApiStorageOptions` | `Path.Combine(Path.GetTempPath(), "hemou-mock-internal-api.db")` | `string` | SQLite file path for durable Mock Internal API records and idempotency log |
+| `Hemou:Workflows:ApprovalExpiryMinutes` | `WorkflowsOptions` | `60` | `[Range(1, 10080)]` | Approval request expiration window in minutes |
+| `Hemou:Workflows:EnforceSeparationOfDuties` | `WorkflowsOptions` | `true` | `bool` | Prevents requesters from approving or rejecting their own requests |
+| `Hemou:Workflows:MaxStepsPerRun` | `WorkflowsOptions` | `10` | `[Range(1, 100)]` | Maximum steps permitted per `WorkflowRun` |
+| `Hemou:Workflows:MinRemainingTokenLifetimeSeconds` | `WorkflowsOptions` | `60` | `[Range(0, 3600)]` | Minimum remaining JWT lifetime required to dispatch an approval |
+| `Hemou:Workflows:ExpirySweepIntervalSeconds` | `WorkflowsOptions` | `60` | `[Range(5, 3600)]` | Background interval for expiring `Pending` and `ReconfirmationRequired` approvals |
 
 ## Docker Compose Environment Variables (`.env`)
 
