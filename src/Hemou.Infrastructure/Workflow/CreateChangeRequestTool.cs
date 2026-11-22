@@ -23,6 +23,8 @@ public sealed class CreateChangeRequestTool(MockInternalApiClient client)
         var requestedBy = root.TryGetProperty("requestedBy", out var rb) && rb.ValueKind == JsonValueKind.String
             ? rb.GetString()?.Trim()
             : null;
+        if (string.IsNullOrWhiteSpace(requestedBy))
+            requestedBy = ExtractSubjectFromJwt(resolvedBearerToken);
 
         var afterPayload = JsonSerializer.Serialize(new
         {
@@ -59,5 +61,35 @@ public sealed class CreateChangeRequestTool(MockInternalApiClient client)
             idempotencyKey,
             resolvedBearerToken,
             cancellationToken);
+    }
+
+    private static string? ExtractSubjectFromJwt(string bearerToken)
+    {
+        var parts = bearerToken.Split('.');
+        if (parts.Length < 2)
+            return null;
+
+        try
+        {
+            var padded = parts[1].Replace('-', '+').Replace('_', '/');
+            switch (padded.Length % 4)
+            {
+                case 2: padded += "=="; break;
+                case 3: padded += "="; break;
+            }
+
+            using var doc = JsonDocument.Parse(Convert.FromBase64String(padded));
+            return doc.RootElement.TryGetProperty("sub", out var subEl) && subEl.ValueKind == JsonValueKind.String
+                ? subEl.GetString()?.Trim()
+                : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }

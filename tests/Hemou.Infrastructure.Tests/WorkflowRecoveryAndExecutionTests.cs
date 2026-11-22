@@ -123,8 +123,9 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             var run = await runRepo.GetByIdAsync(WorkflowRunId.From(workflowRunId));
             Assert.NotNull(run);
             Assert.Equal(WorkflowStatus.Completed, run.Status);
-            Assert.Contains("\"resumedCheckpointId\":", run.SerializedAgentState.Json, StringComparison.Ordinal);
-            Assert.Contains("\"completionOutput\":\"completed:", run.SerializedAgentState.Json, StringComparison.Ordinal);
+            using var stateDoc = JsonDocument.Parse(run.SerializedAgentState.Json);
+            Assert.False(string.IsNullOrWhiteSpace(stateDoc.RootElement.GetProperty("resumedCheckpointId").GetString()));
+            Assert.StartsWith("completed:", stateDoc.RootElement.GetProperty("completionOutput").GetString(), StringComparison.Ordinal);
         }
     }
 
@@ -174,7 +175,7 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         mockClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", approverToken);
         using var remoteReq = new HttpRequestMessage(HttpMethod.Post, "/change-requests")
         {
-            Content = new StringContent("""{"assetTag":"P-101","title":"Crash recovery CR","summary":"Testing crash after remote mutation"}""", System.Text.Encoding.UTF8, "application/json")
+            Content = new StringContent("""{"assetTag":"P-101","title":"Crash recovery CR","summary":"Testing crash after remote mutation","requestedBy":"engineer-1"}""", System.Text.Encoding.UTF8, "application/json")
         };
         remoteReq.Headers.Add("Idempotency-Key", idempotencyKey);
         using var remoteResp = await mockClient.SendAsync(remoteReq);
@@ -341,13 +342,13 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
 
         // HttpClient with short timeout + slow handler -> TaskCanceledException mapped to workflow.timeout,
         // even when caller CancellationToken is already cancelled post-claim.
-        var timeoutClient = new HttpClient(new DelayHandler(TimeSpan.FromSeconds(5), _mockFactory.Server.CreateHandler()))
+        using var callerCts = new CancellationTokenSource();
+        var timeoutClient = new HttpClient(new DelayHandler(TimeSpan.FromSeconds(5), _mockFactory.Server.CreateHandler(), () => callerCts.Cancel()))
         {
             BaseAddress = new Uri("http://localhost"),
             Timeout = TimeSpan.FromMilliseconds(50)
         };
 
-        using var callerCts = new CancellationTokenSource();
         using (var spTimeout = BuildAppServices(timeoutClient, approverCtx))
         {
             using var scopeTimeout = spTimeout.CreateScope();
@@ -653,6 +654,255 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         Assert.True(decide.Value.ReauthorizationRequired);
         Assert.Equal("AwaitingReauthorization", decide.Value.Approval.Status);
     }
+
+    [Fact]
+    public async Task CrossApproverLostResponse_WithoutRequestedBy_ReplaysOriginalWithout422()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverACtx = new MutableUserContext();
+        approverACtx.Set("approver-a", [HemouRole.Approver], IssueToken("approver-a", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        var approverBCtx = new MutableUserContext();
+        approverBCtx.Set("approver-b", [HemouRole.Approver], IssueToken("approver-b", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var start = await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Cross-approver CR","summary":"Omitted requestedBy"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+        }
+
+        // Approver A's HTTP response is lost after Mock commits
+        var dropClient = new HttpClient(new DropResponseHandler(_mockFactory.Server.CreateHandler()))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+        using (var spDrop = BuildAppServices(dropClient, approverACtx))
+        {
+            using var scopeDrop = spDrop.CreateScope();
+            var decide = await DecideLatestAsync(scopeDrop.ServiceProvider, approvalId, ApprovalDecisionAction.Approve);
+            Assert.True(decide.IsSuccess);
+            Assert.True(decide.Value.ReauthorizationRequired);
+        }
+
+        // Approver B retries with same key -> replays original resource without 422
+        using (var spB = BuildAppServices(_mockFactory.CreateDefaultClient(), approverBCtx))
+        {
+            using var scopeB = spB.CreateScope();
+            var reauth = await ReauthorizeLatestAsync(scopeB.ServiceProvider, approvalId);
+            Assert.True(reauth.IsSuccess, reauth.IsFailure ? reauth.Error.Message : "");
+            Assert.Equal("Executed", reauth.Value.Approval.Status);
+            Assert.Equal("user:approver-b", reauth.Value.Approval.ExecutorPrincipal);
+        }
+    }
+
+    [Fact]
+    public async Task ExecutedApprovalWithStrandedWorkflowRun_StartupRecoveryFinalizesWithoutRedispatch()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        Guid workflowRunId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var start = await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Stranded run CR","summary":"Executed approval with stranded run"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+            workflowRunId = start.Value.WorkflowRunId;
+        }
+
+        // Simulate crash window where approval is Executed but workflow_run remained WaitingForApproval
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'Executed',
+                    approver_principal = 'user:approver-1',
+                    executor_principal = 'user:approver-1',
+                    decided_at = now(),
+                    executed_at = now(),
+                    execution_intent_recorded_at = now(),
+                    dispatch_attempted_at = now()
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        using var sp2 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx);
+        foreach (var svc in sp2.GetServices<Microsoft.Extensions.Hosting.IHostedService>())
+        {
+            if (svc is WorkflowStartupRecoveryHostedService)
+                await svc.StartAsync(CancellationToken.None);
+        }
+
+        using var scope2 = sp2.CreateScope();
+        var run = await scope2.ServiceProvider.GetRequiredService<IWorkflowRunRepository>().GetByIdAsync(WorkflowRunId.From(workflowRunId));
+        Assert.NotNull(run);
+        Assert.Equal(WorkflowStatus.Completed, run.Status);
+    }
+
+    [Fact]
+    public async Task ExchangedToken_With5sRemaining_Vs60sThreshold_PausesForReauthorizationWithoutDispatch()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            approvalId = (await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Short exchanged CR","summary":"5s exchanged token"}""",
+                []))).Value.Id;
+        }
+
+        var shortExchangedToken = IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromSeconds(5));
+        using var spShort = BuildAppServices(
+            _mockFactory.CreateDefaultClient(),
+            approverCtx,
+            configureExtraServices: services =>
+            {
+                services.AddSingleton<IUserTokenExchangeStrategy>(new FixedTokenExchangeStrategy(shortExchangedToken));
+            });
+
+        using var scopeShort = spShort.CreateScope();
+        var decide = await DecideLatestAsync(scopeShort.ServiceProvider, approvalId, ApprovalDecisionAction.Approve);
+        Assert.True(decide.IsSuccess);
+        Assert.True(decide.Value.ReauthorizationRequired);
+        Assert.Equal("AwaitingReauthorization", decide.Value.Approval.Status);
+
+        // Verify zero CR created in Mock (CR-503 does not exist)
+        using var verifyClient = _mockFactory.CreateClient();
+        verifyClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer",
+            IssueToken("approver-1", "changerequests:read", TimeSpan.FromMinutes(5)));
+        Assert.Equal(HttpStatusCode.NotFound, (await verifyClient.GetAsync("/change-requests/CR-503")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ApprovalDecision_PublishesRedactedAuditAndDomainNotifications_WithZeroTokens()
+    {
+        var auditSpy = new SpyAuditHandler();
+        var domainSpy = new SpyDomainEventHandler();
+
+        var engineerCtx = new MutableUserContext();
+        var engToken = IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10));
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], engToken);
+
+        var approverCtx = new MutableUserContext();
+        var appToken = IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10));
+        approverCtx.Set("approver-1", [HemouRole.Approver], appToken);
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx, s =>
+        {
+            s.AddSingleton<INotificationHandler<ApprovalDecisionAudited>>(auditSpy);
+            s.AddSingleton<INotificationHandler<Hemou.Application.Common.DomainEventNotification>>(domainSpy);
+        }))
+        {
+            using var scope1 = sp1.CreateScope();
+            approvalId = (await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Audit spy CR","summary":"Verify audit emissions"}""",
+                []))).Value.Id;
+        }
+
+        using (var sp2 = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx, s =>
+        {
+            s.AddSingleton<INotificationHandler<ApprovalDecisionAudited>>(auditSpy);
+            s.AddSingleton<INotificationHandler<Hemou.Application.Common.DomainEventNotification>>(domainSpy);
+        }))
+        {
+            using var scope2 = sp2.CreateScope();
+            var decide = await DecideLatestAsync(scope2.ServiceProvider, approvalId, ApprovalDecisionAction.Approve);
+            Assert.True(decide.IsSuccess);
+        }
+
+        Assert.Contains(auditSpy.Events, e => e.ApprovalId == approvalId && e.Outcome == "Executed" && e.ApproverPrincipal == "user:approver-1" && e.ExecutorPrincipal == "user:approver-1");
+        Assert.Contains(domainSpy.Events, e => e is ApprovalGranted);
+        Assert.Contains(domainSpy.Events, e => e is WriteToolExecuted);
+
+        var serializedAudit = JsonSerializer.Serialize(auditSpy.Events);
+        Assert.DoesNotContain(engToken, serializedAudit, StringComparison.Ordinal);
+        Assert.DoesNotContain(appToken, serializedAudit, StringComparison.Ordinal);
+        Assert.DoesNotContain("eyJ", serializedAudit, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AgentFrameworkCheckpoint_PersistsAndRestoresAcrossFreshHost_AndRejectsCorruptedCheckpoint()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        Guid workflowRunId;
+        string persistedCheckpointId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var start = await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"AF resume proof","summary":"Verify AF checkpoint restore"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            workflowRunId = start.Value.WorkflowRunId;
+
+            var run1 = await scope1.ServiceProvider.GetRequiredService<IWorkflowRunRepository>()
+                .GetByIdAsync(WorkflowRunId.From(workflowRunId));
+            Assert.NotNull(run1);
+            using var cpDoc = JsonDocument.Parse(run1.SerializedAgentState.Json);
+            persistedCheckpointId = cpDoc.RootElement.GetProperty("checkpointId").GetString()!;
+            Assert.False(string.IsNullOrWhiteSpace(persistedCheckpointId));
+        }
+
+        // Fresh DI host over same Postgres DB
+        using var sp2 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx);
+        using var scope2 = sp2.CreateScope();
+        var runRepo2 = scope2.ServiceProvider.GetRequiredService<IWorkflowRunRepository>();
+        var runner2 = scope2.ServiceProvider.GetRequiredService<IWorkflowRunner>();
+
+        var loadedRun = await runRepo2.GetByIdAsync(WorkflowRunId.From(workflowRunId));
+        Assert.NotNull(loadedRun);
+
+        const string deliveredResult = """{"id":"CR-999","status":"PendingApproval"}""";
+        var finalState = await runner2.ResumeAndCompleteAsync(loadedRun, deliveredResult);
+        using var finalDoc = JsonDocument.Parse(finalState.Json);
+        Assert.Equal(persistedCheckpointId, finalDoc.RootElement.GetProperty("resumedCheckpointId").GetString());
+        Assert.Equal($"completed:{deliveredResult}", finalDoc.RootElement.GetProperty("completionOutput").GetString());
+
+        // Negative test: corrupted/missing checkpoint state must fail explicitly (no silent fresh run)
+        var corruptedRun = WorkflowRun.Start(Guid.NewGuid(), new Principal(PrincipalKind.User, "engineer-1"), null, DateTimeOffset.UtcNow);
+        corruptedRun.PauseForApproval(
+            ApprovalId.New(),
+            "create_change_request",
+            "P-101",
+            new SerializedAgentState("""{"checkpointId":"missing","pendingRequestId":"missing","checkpointsJson":"{}","indexJson":"{}"}"""),
+            DateTimeOffset.UtcNow);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => runner2.ResumeAndCompleteAsync(corruptedRun, deliveredResult));
+    }
 
     [Fact]
     public async Task EditAndApprove_ShortLivedToken_AndSeparationOfDuties()
@@ -715,7 +965,10 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         }
     }
 
-    private ServiceProvider BuildAppServices(HttpClient mockHttpClient, MutableUserContext userContext)
+    private ServiceProvider BuildAppServices(
+        HttpClient mockHttpClient,
+        MutableUserContext userContext,
+        Action<IServiceCollection>? configureExtraServices = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -756,6 +1009,7 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         services.AddSingleton<IUserTokenAccessor>(userContext);
         services.AddSingleton<IDocumentAclChecker>(new AllowAllDocumentAclChecker());
         services.AddSingleton(new MockInternalApiClient(mockHttpClient));
+        configureExtraServices?.Invoke(services);
 
         return services.BuildServiceProvider();
     }
@@ -888,10 +1142,11 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         }
     }
 
-    private sealed class DelayHandler(TimeSpan delay, HttpMessageHandler inner) : DelegatingHandler(inner)
+    private sealed class DelayHandler(TimeSpan delay, HttpMessageHandler inner, Action? onSend = null) : DelegatingHandler(inner)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            onSend?.Invoke();
             await Task.Delay(delay, cancellationToken);
             return await base.SendAsync(request, cancellationToken);
         }
@@ -913,4 +1168,32 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             return Task.FromResult(responses[idx]);
         }
     }
+
+    private sealed class FixedTokenExchangeStrategy(string token) : IUserTokenExchangeStrategy
+    {
+        public Task<Result<string>> ResolveTokenAsync(string incomingAccessToken, string targetAudience, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Success(token));
+    }
+
+    public sealed class SpyAuditHandler : INotificationHandler<ApprovalDecisionAudited>
+    {
+        public List<ApprovalDecisionAudited> Events { get; } = [];
+
+        public ValueTask Handle(ApprovalDecisionAudited notification, CancellationToken cancellationToken)
+        {
+            Events.Add(notification);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    public sealed class SpyDomainEventHandler : INotificationHandler<Hemou.Application.Common.DomainEventNotification>
+    {
+        public List<IDomainEvent> Events { get; } = [];
+
+        public ValueTask Handle(Hemou.Application.Common.DomainEventNotification notification, CancellationToken cancellationToken)
+        {
+            Events.Add(notification.DomainEvent);
+            return ValueTask.CompletedTask;
+        }
+    }
 }

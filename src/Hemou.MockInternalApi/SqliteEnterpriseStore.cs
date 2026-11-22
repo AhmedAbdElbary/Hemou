@@ -162,15 +162,15 @@ public sealed class SqliteEnterpriseStore
         CancellationToken cancellationToken = default)
     {
         const string operation = "POST /change-requests";
-        var requestedBy = string.IsNullOrWhiteSpace(body.RequestedBy) ? callerSubject : body.RequestedBy.Trim();
         var canonical = JsonSerializer.Serialize(new
         {
             assetTag = body.AssetTag.Trim(),
-            requestedBy,
+            requestedBy = body.RequestedBy?.Trim(),
             summary = body.Summary.Trim(),
             title = body.Title.Trim()
         }, JsonOptions);
         var payloadHash = ComputePayloadHash(operation, "change-requests", canonical);
+        var requestedBy = string.IsNullOrWhiteSpace(body.RequestedBy) ? callerSubject : body.RequestedBy.Trim();
 
         await _writeLock.WaitAsync(cancellationToken);
         try

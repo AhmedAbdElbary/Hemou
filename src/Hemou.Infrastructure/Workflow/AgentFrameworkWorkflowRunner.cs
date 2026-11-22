@@ -46,6 +46,9 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
             if (evt is RequestInfoEvent reqEvt)
             {
                 pendingRequestId = reqEvt.Request.RequestId;
+            }
+            else if (evt is SuperStepCompletedEvent && pendingRequestId is not null)
+            {
                 break;
             }
         }
@@ -107,14 +110,21 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
         await resumed.SendResponseAsync(response);
 
         string? completionOutput = null;
+        var seenEvents = new List<string>();
         await foreach (var evt in resumed.WatchStreamAsync(cancellationToken))
         {
+            seenEvents.Add(evt.GetType().Name);
             if (evt is WorkflowOutputEvent outputEvt)
             {
                 completionOutput = outputEvt.Data?.ToString();
                 break;
             }
+            if (evt is WorkflowErrorEvent errEvt)
+                throw new InvalidOperationException($"AF workflow failed on resume: {errEvt.Exception}");
         }
+
+        if (completionOutput is null)
+            throw new InvalidOperationException($"AF workflow resumed without output. Events: {string.Join(", ", seenEvents)}");
 
         var completedStateJson = JsonSerializer.Serialize(new
         {

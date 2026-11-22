@@ -19,7 +19,8 @@ public static class SecurityTestJwtIssuer
         string[] roles,
         string[]? groups = null,
         string scope = "openid profile email",
-        string audience = ApiAudience)
+        string audience = ApiAudience,
+        TimeSpan? lifetime = null)
     {
         var now = DateTime.UtcNow;
         var claims = new List<Claim>
@@ -41,7 +42,7 @@ public static class SecurityTestJwtIssuer
             audience: audience,
             claims: claims,
             notBefore: now.AddMinutes(-1),
-            expires: now.AddMinutes(15),
+            expires: now.Add(lifetime ?? TimeSpan.FromMinutes(15)),
             signingCredentials: new SigningCredentials(SecurityKey, SecurityAlgorithms.RsaSha256));
 
         return new JwtSecurityTokenHandler().WriteToken(token);

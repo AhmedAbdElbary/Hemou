@@ -1,3 +1,4 @@
+using Hemou.Application.Common;
 using Hemou.Application.Identity.Contracts;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Workflow;
@@ -19,6 +20,8 @@ public sealed class ReauthorizeApprovalHandler(
     ITokenLifetimeInspector tokenLifetimeInspector,
     ICurrentUserAccessor currentUserAccessor,
     IUserTokenAccessor userTokenAccessor,
+    IUnitOfWork unitOfWork,
+    IPublisher publisher,
     IApprovalEventBroadcaster broadcaster)
     : ICommandHandler<ReauthorizeApprovalCommand, Result<DecideApprovalOutcomeDto>>
 {
@@ -141,13 +144,33 @@ public sealed class ReauthorizeApprovalHandler(
                 ReauthorizationRequired: true));
         }
 
+        var resolvedToken = resolvedTokenResult.Value;
+        var resolvedScopes = JwtScopeReader.ExtractScopes(resolvedToken);
+        var resolvedLifetime = tokenLifetimeInspector.GetRemainingLifetime(resolvedToken);
+        if (!definition.RequiredScopes.All(s => resolvedScopes.Contains(s)) ||
+            !resolvedLifetime.HasValue ||
+            resolvedLifetime.Value < TimeSpan.FromSeconds(wfSettings.MinRemainingTokenLifetimeSeconds))
+        {
+            var checkNow = DateTimeOffset.UtcNow;
+            approval.PauseForReauthorization(
+                "Resolved dispatch token lacks required scopes, exp claim, or minimum remaining lifetime.",
+                checkNow);
+            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", checkNow, CancellationToken.None);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, checkNow));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
+                ReauthorizationRequired: true));
+        }
+
         approval.MarkDispatchAttempted(DateTimeOffset.UtcNow);
         await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
 
         Result<WriteToolExecutionResult> execResult;
         try
         {
-            execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedTokenResult.Value, CancellationToken.None);
+            execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedToken, CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
@@ -160,23 +183,37 @@ public sealed class ReauthorizeApprovalHandler(
 
         if (execResult.IsSuccess)
         {
-            approval.MarkExecuted(approverPrincipal, execNow);
-            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
-
             var run = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, CancellationToken.None);
+            SerializedAgentState? finalState = null;
             if (run is not null)
-            {
-                if (run.Status == WorkflowStatus.WaitingForApproval)
-                    run.Resume(execNow);
+                finalState = await workflowRunner.ResumeAndCompleteAsync(run, execResult.Value.ResponseJson, CancellationToken.None);
 
-                var finalState = await workflowRunner.ResumeAndCompleteAsync(run, execResult.Value.ResponseJson, CancellationToken.None);
-                run.Complete(finalState, execNow);
-                await workflowRunRepository.UpdateAsync(run, CancellationToken.None);
+            await unitOfWork.BeginAsync(CancellationToken.None);
+            try
+            {
+                approval.MarkExecuted(approverPrincipal, execNow);
+                if (run is not null)
+                {
+                    if (run.Status == WorkflowStatus.WaitingForApproval)
+                        run.Resume(execNow);
+
+                    run.Complete(finalState, execNow);
+                }
+
+                await unitOfWork.SaveChangesAsync(CancellationToken.None);
+                await unitOfWork.CommitAsync(CancellationToken.None);
+            }
+            catch
+            {
+                await unitOfWork.RollbackAsync(CancellationToken.None);
+                throw;
             }
 
+            await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, run, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Executed", execNow, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
             return Result.Success(new DecideApprovalOutcomeDto(
-                ApprovalDtoMapper.ToDetailDto(approval),
+                ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
                 ExecutionResponseJson: execResult.Value.ResponseJson));
         }
 
@@ -185,7 +222,7 @@ public sealed class ReauthorizeApprovalHandler(
             var freshDiffResult = await writeToolExecutor.BuildDiffAsync(
                 approval.ToolName,
                 approval.Diff.FinalValidatedArgsJson,
-                resolvedTokenResult.Value,
+                resolvedToken,
                 CancellationToken.None);
             if (freshDiffResult.IsSuccess)
             {
@@ -200,9 +237,11 @@ public sealed class ReauthorizeApprovalHandler(
                     null,
                     execNow);
                 await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+                await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+                await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", execNow, CancellationToken.None);
                 broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
                 return Result.Success(new DecideApprovalOutcomeDto(
-                    ApprovalDtoMapper.ToDetailDto(approval),
+                    ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
                     ReconfirmationRequired: true));
             }
 
@@ -210,9 +249,11 @@ public sealed class ReauthorizeApprovalHandler(
                 $"Precondition failed (412) and diff refresh failed ({freshDiffResult.Error.Message}); reauthorization required.",
                 execNow);
             await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", execNow, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
             return Result.Success(new DecideApprovalOutcomeDto(
-                ApprovalDtoMapper.ToDetailDto(approval),
+                ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
                 ReauthorizationRequired: true));
         }
 
@@ -220,22 +261,33 @@ public sealed class ReauthorizeApprovalHandler(
         {
             approval.PauseForReauthorization(execResult.Error.Message, execNow);
             await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", execNow, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
             return Result.Success(new DecideApprovalOutcomeDto(
-                ApprovalDtoMapper.ToDetailDto(approval),
+                ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
                 ReauthorizationRequired: true));
         }
 
-        approval.MarkFailed(execResult.Error.Message, execNow);
-        await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
-
         var failedRun = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, CancellationToken.None);
-        if (failedRun is not null && failedRun.Status is WorkflowStatus.Running or WorkflowStatus.WaitingForApproval)
+        await unitOfWork.BeginAsync(CancellationToken.None);
+        try
         {
-            failedRun.Fail(execNow);
-            await workflowRunRepository.UpdateAsync(failedRun, CancellationToken.None);
+            approval.MarkFailed(execResult.Error.Message, execNow);
+            if (failedRun is not null && failedRun.Status is WorkflowStatus.Running or WorkflowStatus.WaitingForApproval)
+                failedRun.Fail(execNow);
+
+            await unitOfWork.SaveChangesAsync(CancellationToken.None);
+            await unitOfWork.CommitAsync(CancellationToken.None);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(CancellationToken.None);
+            throw;
         }
 
+        await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, failedRun, CancellationToken.None);
+        await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Failed", execNow, CancellationToken.None);
         broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
         return Result.Failure<DecideApprovalOutcomeDto>(execResult.Error);
     }

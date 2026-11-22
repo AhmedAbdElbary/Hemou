@@ -263,6 +263,37 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task SseStream_WithShortLivedToken_TerminatesAtJwtExp_AndDeliversNothingAfterExpiry()
+    {
+        using var mockApi = CreateMockApiFactory();
+        using var api = CreateApiFactory(mockApi);
+        _ = api.Services;
+
+        var shortToken = SecurityTestJwtIssuer.IssueToken(
+            "approver-short-sse",
+            ["Approver"],
+            ["engineering-lead"],
+            scope: "changerequests:read changerequests:write",
+            lifetime: TimeSpan.FromSeconds(2));
+
+        using var sseClient = api.CreateClient();
+        sseClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", shortToken);
+
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/approvals/stream");
+        using var resp = await sseClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var stream = await resp.Content.ReadAsStreamAsync();
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var buffer = new StringBuilder();
+        await PumpStreamAsync(stream, buffer, timeoutCts.Token);
+
+        // Stream must terminate cleanly on its own at token exp (before 8s safety timeout)
+        Assert.False(timeoutCts.IsCancellationRequested);
+        Assert.Contains(": connected", buffer.ToString(), StringComparison.Ordinal);
+    }
+
     private static float[] CreateUnitVector()
     {
         var vec = new float[1024];

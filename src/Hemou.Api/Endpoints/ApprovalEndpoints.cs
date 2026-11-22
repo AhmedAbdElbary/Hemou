@@ -125,6 +125,7 @@ public static class ApprovalEndpoints
             IApprovalEventBroadcaster broadcaster,
             IToolRegistry toolRegistry,
             IDocumentAclChecker documentAclChecker,
+            ITokenLifetimeInspector tokenLifetimeInspector,
             ICurrentUserAccessor currentUserAccessor,
             IUserTokenAccessor userTokenAccessor,
             CancellationToken ct) =>
@@ -142,6 +143,14 @@ public static class ApprovalEndpoints
             if (user is null || string.IsNullOrWhiteSpace(token))
                 return Results.Unauthorized();
 
+            var remaining = tokenLifetimeInspector.GetRemainingLifetime(token);
+            if (!remaining.HasValue || remaining.Value <= TimeSpan.Zero)
+                return Results.Unauthorized();
+
+            using var expCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            expCts.CancelAfter(remaining.Value);
+            var streamCt = expCts.Token;
+
             var lastEventId = httpContext.Request.Headers.TryGetValue("Last-Event-ID", out var lei)
                 ? lei.ToString()
                 : null;
@@ -149,8 +158,8 @@ public static class ApprovalEndpoints
             httpContext.Response.StatusCode = StatusCodes.Status200OK;
             httpContext.Response.ContentType = "text/event-stream; charset=utf-8";
             httpContext.Response.Headers.CacheControl = "no-cache";
-            await httpContext.Response.WriteAsync(": connected\n\n", ct);
-            await httpContext.Response.Body.FlushAsync(ct);
+            await httpContext.Response.WriteAsync(": connected\n\n", streamCt);
+            await httpContext.Response.Body.FlushAsync(streamCt);
 
             try
             {
@@ -161,16 +170,21 @@ public static class ApprovalEndpoints
                     broadcaster,
                     toolRegistry,
                     documentAclChecker,
-                    ct))
+                    tokenLifetimeInspector,
+                    streamCt))
                 {
+                    var currentRemaining = tokenLifetimeInspector.GetRemainingLifetime(token);
+                    if (!currentRemaining.HasValue || currentRemaining.Value <= TimeSpan.Zero)
+                        break;
+
                     var json = JsonSerializer.Serialize(item.Data, SseJsonOptions);
                     await httpContext.Response.WriteAsync(
                         $"id: {item.EventId}\nevent: {item.EventType}\ndata: {json}\n\n",
-                        ct);
-                    await httpContext.Response.Body.FlushAsync(ct);
+                        streamCt);
+                    await httpContext.Response.Body.FlushAsync(streamCt);
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (streamCt.IsCancellationRequested)
             {
             }
 
@@ -185,6 +199,7 @@ public static class ApprovalEndpoints
         IApprovalEventBroadcaster broadcaster,
         IToolRegistry toolRegistry,
         IDocumentAclChecker documentAclChecker,
+        ITokenLifetimeInspector tokenLifetimeInspector,
         [EnumeratorCancellation] CancellationToken ct)
     {
         var callerSubjectPrincipal = $"user:{user.Subject}";
@@ -194,6 +209,9 @@ public static class ApprovalEndpoints
 
         await foreach (var evt in broadcaster.SubscribeAsync(lastEventId, ct))
         {
+            var rem = tokenLifetimeInspector.GetRemainingLifetime(bearerToken);
+            if (!rem.HasValue || rem.Value <= TimeSpan.Zero)
+                yield break;
             var isRequester = string.Equals(evt.RequesterPrincipal, callerSubjectPrincipal, StringComparison.Ordinal);
             if (!isRequester)
             {

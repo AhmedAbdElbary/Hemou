@@ -21,7 +21,8 @@ public sealed class StartWorkflowHandler(
     ICurrentUserAccessor currentUserAccessor,
     IUserTokenAccessor userTokenAccessor,
     IUnitOfWork unitOfWork,
-    IApprovalEventBroadcaster broadcaster)
+    IApprovalEventBroadcaster broadcaster,
+    IPublisher publisher)
     : ICommandHandler<StartWorkflowCommand, Result<ApprovalDetailDto>>
 {
     public async ValueTask<Result<ApprovalDetailDto>> Handle(
@@ -133,6 +134,7 @@ public sealed class StartWorkflowHandler(
             throw;
         }
 
+        await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, run, cancellationToken);
         broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
         return Result.Success(ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties));
     }
