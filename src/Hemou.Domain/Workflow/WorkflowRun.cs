@@ -114,6 +114,8 @@ public sealed class WorkflowRun : AggregateRoot<WorkflowRunId>
         Status = WorkflowStatus.Running;
         UpdatedAtUtc = utcNow;
         RowVersion++;
+
+        RaiseDomainEvent(new WorkflowResumed(Id, utcNow));
     }
 
     public void Complete(SerializedAgentState? finalState, DateTimeOffset utcNow)

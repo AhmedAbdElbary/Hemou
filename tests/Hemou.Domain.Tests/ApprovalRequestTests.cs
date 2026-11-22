@@ -78,7 +78,34 @@ public sealed class ApprovalRequestTests
 
         req.MarkExpired(afterExpiry);
         Assert.Equal(ApprovalStatus.Expired, req.Status);
+        Assert.Single(req.DomainEvents.OfType<ApprovalExpired>());
         Assert.Throws<InvalidOperationException>(() => req.MarkExecuted(Approver, afterExpiry));
+    }
+
+    [Fact]
+    public void MarkExpired_RejectsAwaitingReauthorizationAndDispatchPending()
+    {
+        var reqDispatch = CreatePending();
+        reqDispatch.ClaimForExecution(Approver, "\"v1\"", true, null, Now.AddMinutes(5));
+        Assert.Throws<InvalidOperationException>(() => reqDispatch.MarkExpired(Now.AddHours(2)));
+
+        reqDispatch.PauseForReauthorization("Token expired", Now.AddMinutes(6));
+        Assert.Throws<InvalidOperationException>(() => reqDispatch.MarkExpired(Now.AddHours(2)));
+
+        // ResumeFromReauthorization succeeds even after ExpiresAtUtc because decision was already made in time
+        reqDispatch.ResumeFromReauthorization(OtherApprover, true, Now.AddHours(2));
+        Assert.Equal(ApprovalStatus.DispatchPending, reqDispatch.Status);
+    }
+
+    [Fact]
+    public void MarkFailed_RaisesApprovalExecutionFailed()
+    {
+        var req = CreatePending();
+        req.ClaimForExecution(Approver, "\"v1\"", true, null, Now.AddMinutes(1));
+        req.MarkFailed("Validation error", Now.AddMinutes(2));
+
+        Assert.Equal(ApprovalStatus.Failed, req.Status);
+        Assert.Single(req.DomainEvents.OfType<ApprovalExecutionFailed>());
     }
 
     [Fact]

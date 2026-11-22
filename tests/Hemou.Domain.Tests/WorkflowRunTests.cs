@@ -46,6 +46,7 @@ public sealed class WorkflowRunTests
 
         run.Resume(Now.AddSeconds(10));
         Assert.Equal(WorkflowStatus.Running, run.Status);
+        Assert.Single(run.DomainEvents.OfType<WorkflowResumed>());
     }
 
     [Theory]
@@ -75,9 +76,13 @@ public sealed class WorkflowRunTests
 
     [Theory]
     [InlineData("""{"access_token":"secret"}""")]
+    [InlineData("""{"accessToken":"secret"}""")]
+    [InlineData("""{"AccessToken":"secret"}""")]
+    [InlineData("""{"access\u005Ftoken":"secret"}""")]
+    [InlineData("""{"nested":{"items":[{"client-secret":"secret"}]}}""")]
     [InlineData("""{"refresh_token":"secret"}""")]
     [InlineData("""{"header":"Bearer abcdef"}""")]
-    [InlineData("""{"jwt":"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJl"}""")]
+    [InlineData("""{"nested":{"jwt":"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.c2lnbmF0dXJl"}}""")]
     public void SerializedAgentState_RejectsBearerOrRefreshTokenPatterns(string unsafeJson)
     {
         Assert.Throws<InvalidOperationException>(() => new SerializedAgentState(unsafeJson));

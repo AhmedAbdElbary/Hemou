@@ -204,7 +204,6 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         if (Status != ApprovalStatus.AwaitingReauthorization)
             throw new InvalidOperationException($"Can only resume from AwaitingReauthorization status, but is '{Status}'.");
 
-        EnsureNotExpired(utcNow);
         EnsureSeparationOfDuties(approverPrincipal, enforceSeparationOfDuties);
 
         Status = ApprovalStatus.DispatchPending;
@@ -260,7 +259,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
 
     public void MarkExpired(DateTimeOffset utcNow)
     {
-        if (Status is not (ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired or ApprovalStatus.AwaitingReauthorization))
+        if (Status is not (ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired))
             throw new InvalidOperationException($"Cannot expire approval request from status '{Status}'.");
 
         if (utcNow < ExpiresAtUtc)
@@ -268,6 +267,8 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
 
         Status = ApprovalStatus.Expired;
         RowVersion++;
+
+        RaiseDomainEvent(new ApprovalExpired(Id, WorkflowRunId, utcNow));
     }
 
     public void MarkFailed(string reason, DateTimeOffset utcNow)
@@ -278,6 +279,8 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         Status = ApprovalStatus.Failed;
         DecisionNote = reason;
         RowVersion++;
+
+        RaiseDomainEvent(new ApprovalExecutionFailed(Id, WorkflowRunId, reason, utcNow));
     }
 
     private void EnsureNotExpired(DateTimeOffset utcNow)
