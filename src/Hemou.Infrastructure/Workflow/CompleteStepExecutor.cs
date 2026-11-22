@@ -4,11 +4,13 @@ namespace Hemou.Infrastructure.Workflow;
 
 internal sealed class CompleteStepExecutor() : Executor<string, string>("complete-step")
 {
-    public override ValueTask<string> HandleAsync(
+    public override async ValueTask<string> HandleAsync(
         string message,
         IWorkflowContext context,
         CancellationToken cancellationToken = default)
     {
-        return ValueTask.FromResult($"completed:{message}");
+        var output = $"completed:{message}";
+        await context.YieldOutputAsync(output, cancellationToken);
+        return output;
     }
 }
