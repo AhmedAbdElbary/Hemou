@@ -11,6 +11,9 @@
   },
   "private": true,
   "packageManager": "npm@10.9.2",
+  "overrides": {
+    "cross-spawn": "^7.1.0"
+  },
   "dependencies": {
     "@angular/common": "^21.2.0",
     "@angular/compiler": "^21.2.0",
