@@ -86,6 +86,13 @@ public sealed class ReauthorizeApprovalHandler(
         }
 
         var wfSettings = workflowsSettingsProvider.GetSettings();
+        if (command.ExpectedRowVersion != approval.RowVersion ||
+            !string.Equals(command.ExpectedPayloadHash, approval.PayloadHash, StringComparison.Ordinal))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.stale_confirmation",
+                "Approval request was modified since it was reviewed. Refresh and confirm the updated diff."));
+        }
         var remainingLifetime = tokenLifetimeInspector.GetRemainingLifetime(userToken);
         if (remainingLifetime.HasValue &&
             remainingLifetime.Value < TimeSpan.FromSeconds(wfSettings.MinRemainingTokenLifetimeSeconds))

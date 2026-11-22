@@ -43,6 +43,8 @@ test('US-5: Engineer drafts CR, Approver edits & confirms, live SSE updates Engi
     decidedAtUtc: null,
     executedAtUtc: currentStatus === 'Executed' ? new Date().toISOString() : null,
     decisionNote: null,
+    rowVersion: currentStatus === 'Pending' ? 1 : currentStatus === 'ReconfirmationRequired' ? 2 : 3,
+    separationOfDutiesEnforced: true,
   });
 
   const engineerContext = await browser.newContext();

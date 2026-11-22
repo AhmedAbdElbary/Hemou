@@ -122,7 +122,7 @@ import { I18nService } from '../../../core/i18n/i18n.service';
             }
           </div>
         }
-      } @else if (isRequesterSelf()) {
+      } @else if (separationOfDutiesEnforced() && isRequesterSelf()) {
         <div class="sod-hint">{{ i18n.t('approvals.sodRequesterHint') }}</div>
       }
     </section>
@@ -255,6 +255,10 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
   protected readonly expiresAtUtc = computed(() => this.liveDetail()?.expiresAtUtc ?? this.detail()?.expiresAtUtc ?? this.initialEvent()?.expiresAtUtc ?? '');
   protected readonly status = computed(() => this.liveStatus() ?? this.liveDetail()?.status ?? this.detail()?.status ?? this.initialEvent()?.status ?? 'Pending');
 
+  protected readonly separationOfDutiesEnforced = computed(() =>
+    this.liveDetail()?.separationOfDutiesEnforced ?? this.detail()?.separationOfDutiesEnforced ?? true,
+  );
+
   protected readonly isRequesterSelf = computed(() => {
     const sub = this.auth.subject();
     const req = this.requesterPrincipal();
@@ -265,7 +269,8 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
     const isApprover = this.auth.hasAnyRole(['Approver', 'Admin']);
     const st = this.status();
     const actionable = st === 'Pending' || st === 'ReconfirmationRequired' || st === 'AwaitingReauthorization';
-    return isApprover && actionable && !this.isRequesterSelf();
+    const sodBlocked = this.separationOfDutiesEnforced() && this.isRequesterSelf();
+    return isApprover && actionable && !sodBlocked;
   });
 
   protected readonly expiryCountdown = computed(() => {
@@ -332,14 +337,15 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
 
   protected async reauthorizeAndRetry(): Promise<void> {
     const id = this.approvalId();
-    if (!id) {
+    const current = this.liveDetail() ?? this.detail();
+    if (!id || !current) {
       return;
     }
     this.busy.set(true);
     this.errorMessage.set(null);
     try {
       await this.auth.forceRefreshToken();
-      this.approvalsService.reauthorize(id).subscribe({
+      this.approvalsService.reauthorize(id, current.rowVersion, current.payloadHash).subscribe({
         next: (outcome) => this.applyOutcome(outcome),
         error: (err) => this.handleError(err),
       });
@@ -351,15 +357,18 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
 
   private runDecision(action: 'Approve' | 'EditAndApprove' | 'Confirm' | 'Reject', editedArgs?: string): void {
     const id = this.approvalId();
-    if (!id) {
+    const current = this.liveDetail() ?? this.detail();
+    if (!id || !current) {
       return;
     }
     this.busy.set(true);
     this.errorMessage.set(null);
-    this.approvalsService.decide(id, action, editedArgs ?? null, this.decisionNoteDraft || null).subscribe({
-      next: (outcome) => this.applyOutcome(outcome),
-      error: (err) => this.handleError(err),
-    });
+    this.approvalsService
+      .decide(id, action, current.rowVersion, current.payloadHash, editedArgs ?? null, this.decisionNoteDraft || null)
+      .subscribe({
+        next: (outcome) => this.applyOutcome(outcome),
+        error: (err) => this.handleError(err),
+      });
   }
 
   private applyOutcome(outcome: DecideApprovalOutcomeDto): void {
@@ -375,7 +384,12 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
 
   private handleError(err: unknown): void {
     this.busy.set(false);
-    const problem = (err as { error?: { detail?: string; title?: string } })?.error;
+    const problem = (err as { status?: number; error?: { detail?: string; title?: string; approval?: ApprovalDetailDto } })?.error;
+    if (problem?.approval) {
+      this.liveDetail.set(problem.approval);
+      this.liveStatus.set(problem.approval.status);
+      this.editing.set(false);
+    }
     this.errorMessage.set(problem?.detail || problem?.title || this.i18n.t('approvals.actionFailed'));
   }
 

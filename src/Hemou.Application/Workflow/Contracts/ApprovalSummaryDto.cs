@@ -13,4 +13,6 @@ public sealed record ApprovalSummaryDto(
     DateTimeOffset ExpiresAtUtc,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? DecidedAtUtc,
-    DateTimeOffset? ExecutedAtUtc);
+    DateTimeOffset? ExecutedAtUtc,
+    int RowVersion = 1,
+    bool SeparationOfDutiesEnforced = true);

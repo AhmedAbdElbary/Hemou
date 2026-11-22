@@ -28,6 +28,8 @@ export class ApprovalsService {
   decide(
     id: string,
     action: ApprovalDecisionAction,
+    expectedRowVersion: number,
+    expectedPayloadHash: string,
     editedArgsJson?: string | null,
     decisionNote?: string | null,
   ): Observable<DecideApprovalOutcomeDto> {
@@ -42,16 +44,25 @@ export class ApprovalsService {
       `${this.baseUrl}/api/approvals/${encodeURIComponent(id)}/decision`,
       {
         action: actionNumericMap[action],
+        expectedRowVersion,
+        expectedPayloadHash,
         editedArgsJson: editedArgsJson ?? null,
         decisionNote: decisionNote ?? null,
       },
     );
   }
 
-  reauthorize(id: string): Observable<DecideApprovalOutcomeDto> {
+  reauthorize(
+    id: string,
+    expectedRowVersion: number,
+    expectedPayloadHash: string,
+  ): Observable<DecideApprovalOutcomeDto> {
     return this.http.post<DecideApprovalOutcomeDto>(
       `${this.baseUrl}/api/approvals/${encodeURIComponent(id)}/reauthorize`,
-      {},
+      {
+        expectedRowVersion,
+        expectedPayloadHash,
+      },
     );
   }
 

@@ -142,26 +142,42 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         Assert.DoesNotContain(approvalId.ToString(), await (await unrelatedClient.GetAsync("/api/approvals")).Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await unrelatedClient.GetAsync($"/api/approvals/{approvalId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await unrelatedClient.GetAsync($"/api/workflows/{workflowRunId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await unrelatedClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new { action = 0 })).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await unrelatedClient.PostAsync($"/api/approvals/{approvalId}/reauthorize", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await unrelatedClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new { action = 0, expectedRowVersion = 1, expectedPayloadHash = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await unrelatedClient.PostAsJsonAsync($"/api/approvals/{approvalId}/reauthorize", new { expectedRowVersion = 1, expectedPayloadHash = "x" })).StatusCode);
 
         // 5. Restricted Approver (has Approver role + write scope, but LACKS document ACL) denied on list/detail/workflow/decision/reauthorize
         Assert.DoesNotContain(approvalId.ToString(), await (await restrictedSseClient.GetAsync("/api/approvals")).Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await restrictedSseClient.GetAsync($"/api/approvals/{approvalId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await restrictedSseClient.GetAsync($"/api/workflows/{workflowRunId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await restrictedSseClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new { action = 0 })).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await restrictedSseClient.PostAsync($"/api/approvals/{approvalId}/reauthorize", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await restrictedSseClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new { action = 0, expectedRowVersion = 1, expectedPayloadHash = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await restrictedSseClient.PostAsJsonAsync($"/api/approvals/{approvalId}/reauthorize", new { expectedRowVersion = 1, expectedPayloadHash = "x" })).StatusCode);
 
-        // 6. Authorized Approver approves -> executed once; second approve -> 409 Conflict (never twice)
+        // 6. Authorized Approver approves -> executed once; stale rowVersion -> 409; second approve -> 409 Conflict (never twice)
         using var authApproverClient = api.CreateClient();
         authApproverClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", authorizedApproverToken);
 
         using var authDetailResp = await authApproverClient.GetAsync($"/api/approvals/{approvalId}");
         Assert.Equal(HttpStatusCode.OK, authDetailResp.StatusCode);
+        var detailDto = await authDetailResp.Content.ReadFromJsonAsync<ApprovalDetailDto>();
+        Assert.NotNull(detailDto);
+
+        // Stale rowVersion / payloadHash -> 409 workflow.stale_confirmation with refreshed approval in extensions
+        using var staleResp = await authApproverClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new
+        {
+            action = ApprovalDecisionAction.Approve,
+            expectedRowVersion = detailDto.RowVersion,
+            expectedPayloadHash = "stale-hash"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, staleResp.StatusCode);
+        var staleBody = await staleResp.Content.ReadAsStringAsync();
+        Assert.Contains("workflow.stale_confirmation", staleBody, StringComparison.Ordinal);
+        Assert.Contains(detailDto.PayloadHash, staleBody, StringComparison.Ordinal);
 
         using var approveResp = await authApproverClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new
         {
             action = ApprovalDecisionAction.Approve,
+            expectedRowVersion = detailDto.RowVersion,
+            expectedPayloadHash = detailDto.PayloadHash,
             decisionNote = "Approved in QA-2"
         });
         Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
@@ -170,7 +186,9 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
 
         using var secondApproveResp = await authApproverClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new
         {
-            action = ApprovalDecisionAction.Approve
+            action = ApprovalDecisionAction.Approve,
+            expectedRowVersion = detailDto.RowVersion + 1,
+            expectedPayloadHash = detailDto.PayloadHash
         });
         Assert.Equal(HttpStatusCode.Conflict, secondApproveResp.StatusCode);
 
@@ -218,7 +236,9 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         var selfApprovalId = ExtractApprovalIdFromChatSse(await selfChatResp.Content.ReadAsStringAsync());
         using var sodResp = await selfClient.PostAsJsonAsync($"/api/approvals/{selfApprovalId}/decision", new
         {
-            action = ApprovalDecisionAction.Approve
+            action = ApprovalDecisionAction.Approve,
+            expectedRowVersion = 1,
+            expectedPayloadHash = "x"
         });
         Assert.Equal(HttpStatusCode.Forbidden, sodResp.StatusCode);
 

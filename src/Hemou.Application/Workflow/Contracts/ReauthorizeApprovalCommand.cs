@@ -4,4 +4,6 @@ using Mediator;
 namespace Hemou.Application.Workflow.Contracts;
 
 public sealed record ReauthorizeApprovalCommand(
-    Guid ApprovalId) : ICommand<Result<DecideApprovalOutcomeDto>>;
+    Guid ApprovalId,
+    int ExpectedRowVersion,
+    string ExpectedPayloadHash) : ICommand<Result<DecideApprovalOutcomeDto>>;

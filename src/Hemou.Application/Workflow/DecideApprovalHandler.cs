@@ -99,6 +99,14 @@ public sealed class DecideApprovalHandler(
                 "Requester cannot approve or reject their own approval request."));
         }
 
+        if (command.ExpectedRowVersion != approval.RowVersion ||
+            !string.Equals(command.ExpectedPayloadHash, approval.PayloadHash, StringComparison.Ordinal))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.stale_confirmation",
+                "Approval request was modified since it was reviewed. Refresh and confirm the updated diff."));
+        }
+
         if (now >= approval.ExpiresAtUtc)
         {
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(

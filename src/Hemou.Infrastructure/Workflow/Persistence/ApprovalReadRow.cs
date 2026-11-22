@@ -24,4 +24,5 @@ internal sealed class ApprovalReadRow
     public DateTimeOffset? DecidedAtUtc { get; init; }
     public DateTimeOffset? ExecutedAtUtc { get; init; }
     public string? DecisionNote { get; init; }
+    public int RowVersion { get; init; }
 }

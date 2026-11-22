@@ -44,19 +44,71 @@ public static class ApprovalEndpoints
             CancellationToken ct) =>
         {
             var result = await mediator.Send(
-                new DecideApprovalCommand(id, request.Action, request.EditedArgsJson, request.DecisionNote),
+                new DecideApprovalCommand(
+                    id,
+                    request.Action,
+                    request.ExpectedRowVersion,
+                    request.ExpectedPayloadHash,
+                    request.EditedArgsJson,
+                    request.DecisionNote),
                 ct);
 
-            return result.IsSuccess ? Results.Ok(result.Value) : MapWorkflowError(result.Error);
+            if (result.IsSuccess)
+                return Results.Ok(result.Value);
+
+            if (result.Error.Code == "workflow.stale_confirmation")
+            {
+                var refreshed = await mediator.Send(new GetApprovalDetailQuery(id), ct);
+                return Results.Problem(
+                    title: "Conflict",
+                    detail: result.Error.Message,
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?>
+                    {
+                        ["code"] = result.Error.Code,
+                        ["approval"] = refreshed
+                    });
+            }
+
+            return MapWorkflowError(result.Error);
         }).RequireAuthorization(HemouAuthorizationPolicies.RequireApprover);
 
         app.MapPost("/api/approvals/{id:guid}/reauthorize", async (
             Guid id,
+            ReauthorizeApprovalHttpRequest? request,
             IMediator mediator,
             CancellationToken ct) =>
         {
-            var result = await mediator.Send(new ReauthorizeApprovalCommand(id), ct);
-            return result.IsSuccess ? Results.Ok(result.Value) : MapWorkflowError(result.Error);
+            if (request is null)
+            {
+                return Results.Problem(
+                    title: "Bad Request",
+                    detail: "ExpectedRowVersion and ExpectedPayloadHash are required.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var result = await mediator.Send(
+                new ReauthorizeApprovalCommand(id, request.ExpectedRowVersion, request.ExpectedPayloadHash),
+                ct);
+
+            if (result.IsSuccess)
+                return Results.Ok(result.Value);
+
+            if (result.Error.Code == "workflow.stale_confirmation")
+            {
+                var refreshed = await mediator.Send(new GetApprovalDetailQuery(id), ct);
+                return Results.Problem(
+                    title: "Conflict",
+                    detail: result.Error.Message,
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?>
+                    {
+                        ["code"] = result.Error.Code,
+                        ["approval"] = refreshed
+                    });
+            }
+
+            return MapWorkflowError(result.Error);
         }).RequireAuthorization(HemouAuthorizationPolicies.RequireApprover);
 
         app.MapGet("/api/workflows/{id:guid}", async (

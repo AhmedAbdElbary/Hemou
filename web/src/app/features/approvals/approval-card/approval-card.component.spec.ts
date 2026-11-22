@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ApprovalDetailDto } from '../../../core/approvals/approval.models';
 import { ApprovalsService } from '../../../core/approvals/approvals.service';
@@ -31,6 +31,8 @@ function makeDetail(overrides: Partial<ApprovalDetailDto> = {}): ApprovalDetailD
     decidedAtUtc: null,
     executedAtUtc: null,
     decisionNote: null,
+    rowVersion: 1,
+    separationOfDutiesEnforced: true,
     ...overrides,
   };
 }
@@ -116,8 +118,57 @@ describe('ApprovalCardComponent', () => {
     submitBtn.click();
     fixture.detectChanges();
 
-    expect(mockApprovals.decide).toHaveBeenCalledWith('apr-1', 'EditAndApprove', expect.any(String), null);
+    expect(mockApprovals.decide).toHaveBeenCalledWith('apr-1', 'EditAndApprove', 1, 'a'.repeat(64), expect.any(String), null);
     expect(el.textContent).toContain('ReconfirmationRequired');
     expect(Array.from(el.querySelectorAll('button')).some((b) => b.textContent?.includes('Confirm'))).toBe(true);
+  });
+
+  it('re-renders refreshed diff on 409 stale_confirmation and allows controls when separationOfDutiesEnforced is false', () => {
+    const mockAuth = {
+      subject: () => 'engineer-1',
+      hasAnyRole: () => true,
+      forceRefreshToken: vi.fn().mockResolvedValue('tok'),
+    };
+    const refreshed = makeDetail({
+      rowVersion: 2,
+      payloadHash: 'b'.repeat(64),
+      status: 'ReconfirmationRequired',
+      afterStateJson: '{"title":"Updated by another approver"}',
+    });
+    const mockApprovals = {
+      getDetail: vi.fn().mockReturnValue(of(makeDetail({ separationOfDutiesEnforced: false }))),
+      decide: vi.fn().mockReturnValue(
+        throwError(() => ({
+          status: 409,
+          error: {
+            detail: 'Approval request was modified since it was reviewed.',
+            approval: refreshed,
+          },
+        })),
+      ),
+      reauthorize: vi.fn(),
+    };
+
+    TestBed.configureTestingModule({
+      imports: [ApprovalCardComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: mockAuth },
+        { provide: ApprovalsService, useValue: mockApprovals },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(ApprovalCardComponent);
+    fixture.componentRef.setInput('detail', makeDetail({ separationOfDutiesEnforced: false }));
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Approve')!;
+    expect(approveBtn).toBeTruthy();
+    approveBtn.click();
+    fixture.detectChanges();
+
+    expect(el.textContent).toContain('Updated by another approver');
+    expect(el.textContent).toContain('ReconfirmationRequired');
   });
 });

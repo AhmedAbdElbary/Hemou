@@ -8,7 +8,8 @@ namespace Hemou.Infrastructure.Workflow.Persistence;
 public sealed class DapperApprovalReadStore(
     NpgsqlDataSource dataSource,
     IToolRegistry toolRegistry,
-    IDocumentAclChecker documentAclChecker) : IApprovalReadStore
+    IDocumentAclChecker documentAclChecker,
+    IWorkflowsSettingsProvider workflowsSettingsProvider) : IApprovalReadStore
 {
     public async Task<IReadOnlyList<ApprovalSummaryDto>> ListApprovalsAsync(
         string callerSubject,
@@ -37,7 +38,8 @@ public sealed class DapperApprovalReadStore(
                     expires_at AS ExpiresAtUtc,
                     created_at AS CreatedAtUtc,
                     decided_at AS DecidedAtUtc,
-                    executed_at AS ExecutedAtUtc
+                    executed_at AS ExecutedAtUtc,
+                    row_version AS RowVersion
                 FROM workflow.approval_requests
                 WHERE requester_principal = @RequesterPrincipal OR @IsApprover = TRUE
                 ORDER BY created_at DESC;
@@ -45,6 +47,7 @@ public sealed class DapperApprovalReadStore(
                 new { RequesterPrincipal = requesterPrincipal, IsApprover = isApprover },
                 cancellationToken: cancellationToken))).ToArray();
 
+        var sodEnforced = workflowsSettingsProvider.GetSettings().EnforceSeparationOfDuties;
         var authorized = new List<ApprovalSummaryDto>(rows.Length);
         foreach (var row in rows)
         {
@@ -64,7 +67,9 @@ public sealed class DapperApprovalReadStore(
                 row.ExpiresAtUtc,
                 row.CreatedAtUtc,
                 row.DecidedAtUtc,
-                row.ExecutedAtUtc));
+                row.ExecutedAtUtc,
+                row.RowVersion,
+                sodEnforced));
         }
 
         return authorized;
@@ -106,7 +111,8 @@ public sealed class DapperApprovalReadStore(
                     created_at AS CreatedAtUtc,
                     decided_at AS DecidedAtUtc,
                     executed_at AS ExecutedAtUtc,
-                    decision_note AS DecisionNote
+                    decision_note AS DecisionNote,
+                    row_version AS RowVersion
                 FROM workflow.approval_requests
                 WHERE id = @Id
                   AND (requester_principal = @RequesterPrincipal OR @IsApprover = TRUE)
@@ -143,7 +149,9 @@ public sealed class DapperApprovalReadStore(
             row.CreatedAtUtc,
             row.DecidedAtUtc,
             row.ExecutedAtUtc,
-            row.DecisionNote);
+            row.DecisionNote,
+            row.RowVersion,
+            workflowsSettingsProvider.GetSettings().EnforceSeparationOfDuties);
     }
 
     public async Task<WorkflowRunDto?> GetWorkflowRunAsync(

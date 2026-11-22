@@ -134,6 +134,6 @@ public sealed class StartWorkflowHandler(
         }
 
         broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
-        return Result.Success(ApprovalDtoMapper.ToDetailDto(approval));
+        return Result.Success(ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties));
     }
 }

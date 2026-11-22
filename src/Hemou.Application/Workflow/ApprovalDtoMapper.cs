@@ -5,7 +5,7 @@ namespace Hemou.Application.Workflow;
 
 internal static class ApprovalDtoMapper
 {
-    public static ApprovalDetailDto ToDetailDto(ApprovalRequest request) =>
+    public static ApprovalDetailDto ToDetailDto(ApprovalRequest request, bool separationOfDutiesEnforced = true) =>
         new(
             request.Id.Value,
             request.WorkflowRunId.Value,
@@ -28,7 +28,9 @@ internal static class ApprovalDtoMapper
             request.CreatedAtUtc,
             request.DecidedAtUtc,
             request.ExecutedAtUtc,
-            request.DecisionNote);
+            request.DecisionNote,
+            request.RowVersion,
+            separationOfDutiesEnforced);
 
     public static ApprovalStatusChangedEvent ToStatusChangedEvent(ApprovalRequest request, DateTimeOffset occurredAtUtc) =>
         new(

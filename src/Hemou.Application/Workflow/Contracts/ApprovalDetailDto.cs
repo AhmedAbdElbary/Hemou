@@ -22,4 +22,6 @@ public sealed record ApprovalDetailDto(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? DecidedAtUtc,
     DateTimeOffset? ExecutedAtUtc,
-    string? DecisionNote);
+    string? DecisionNote,
+    int RowVersion = 1,
+    bool SeparationOfDutiesEnforced = true);

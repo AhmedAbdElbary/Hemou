@@ -20,6 +20,8 @@ describe('ApprovalsInboxComponent', () => {
             requesterPrincipal: 'user:eng-1',
             expiresAtUtc: new Date(Date.now() + 3600_000).toISOString(),
             createdAtUtc: new Date().toISOString(),
+            rowVersion: 1,
+            separationOfDutiesEnforced: true,
           },
           {
             id: 'apr-done',
@@ -30,6 +32,8 @@ describe('ApprovalsInboxComponent', () => {
             requesterPrincipal: 'user:eng-1',
             expiresAtUtc: new Date(Date.now() + 3600_000).toISOString(),
             createdAtUtc: new Date().toISOString(),
+            rowVersion: 2,
+            separationOfDutiesEnforced: true,
           },
         ]),
       ),
@@ -49,6 +53,8 @@ describe('ApprovalsInboxComponent', () => {
           payloadHash: 'a'.repeat(64),
           expiresAtUtc: new Date(Date.now() + 3600_000).toISOString(),
           createdAtUtc: new Date().toISOString(),
+          rowVersion: 1,
+          separationOfDutiesEnforced: true,
         }),
       ),
     };

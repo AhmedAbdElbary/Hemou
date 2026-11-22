@@ -14,6 +14,8 @@ export interface ApprovalSummaryDto {
   createdAtUtc: string;
   decidedAtUtc?: string | null;
   executedAtUtc?: string | null;
+  rowVersion: number;
+  separationOfDutiesEnforced: boolean;
 }
 
 export interface ApprovalDetailDto {
@@ -39,6 +41,8 @@ export interface ApprovalDetailDto {
   decidedAtUtc?: string | null;
   executedAtUtc?: string | null;
   decisionNote?: string | null;
+  rowVersion: number;
+  separationOfDutiesEnforced: boolean;
 }
 
 export interface DecideApprovalOutcomeDto {
