@@ -26,7 +26,7 @@ flowchart TB
 
 ## Quick Start (3 Commands)
 
-> **Prerequisites:** Docker Engine / Docker Desktop with ~4.8 GB RAM allocated for CPU-only local models.
+> **Prerequisites:** .NET 10 SDK, Docker Engine / Docker Desktop with ~4.8 GB RAM allocated for CPU-only local models (plus `python3` if running `scripts/demo.sh`).
 
 ```bash
 cp .env.example .env

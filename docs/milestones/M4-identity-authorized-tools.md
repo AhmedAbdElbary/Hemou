@@ -63,7 +63,7 @@ Role combination rule: when a user holds multiple roles, effective permissions a
 | `GET /api/me` | Authenticated (any role) | Caller's own JWT claims | `401` if unauthenticated |
 | `GET /api/knowledge/documents`, `GET /api/knowledge/documents/{id}` | `RequireReader` (any role) | Document ACL pre-filter | `401` unauth; `404` if not authorized to document (avoids existence leak) |
 | `GET /api/knowledge/documents/{id}/revisions` | `RequireReader` | Per-revision Document ACL filter (hides restricted sibling revisions) | `401` unauth; `404` if no authorized revision exists |
-| `GET /api/knowledge/documents/{id}/chunks` | `RequireReader` | Document ACL check | `401` unauth; `404` if not authorized to document |
+| `GET /api/knowledge/documents/{id}/chunks` | `RequireAdmin` | Document ACL check | `401` unauth; `403` non-Admin; `404` if not authorized to document |
 | `GET /api/knowledge/documents/{id}/preview`, `GET /api/knowledge/documents/{id}/download` | `RequireReader` | Document ACL check | `401` unauth; `404` if not authorized to document |
 | `PUT /api/knowledge/documents/{id}/acl` (ACL overrides) | `RequireAdmin` | Admin role required | `401` unauth; `403` non-Admin |
 | `GET /api/knowledge/review-queue`, `POST /api/knowledge/review-queue/{id}/decision` | `RequireDocumentController` (`DocumentController` or `Admin`) | Document ACL check on target document | `401` unauth; `403` wrong role; `404` if lacking document ACL |

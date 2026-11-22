@@ -14,7 +14,7 @@
    - `Admin` does **not** bypass document-level ACLs on content reads (`404 Not Found`); explicit ACL overrides (`PUT /api/knowledge/documents/{id}/acl`) are persisted (`0008_document_acl_overrides.sql`) and audited.
    - Conversation ownership is bound strictly to `user:{sub}`.
 3. **User-Delegated Tool Execution (Zero Service-Account Elevation):**
-   - `Workflow` validates tool existence, `Read` classification, JSON schema (`JsonSchema.Net`, MIT), per-user rate limit, and timeout before any HTTP call.
+   - `Workflow` validates tool existence, `Read` classification, JSON schema (pure BCL `System.Text.Json` `JsonSchemaToolArgumentValidator`, zero external schema dependencies), per-user rate limit, and timeout before any HTTP call.
    - `MockInternalApiClient` forwards the signed-in user's token (`PassThrough` default) or exchanges it (`Rfc8693TokenExchangeStrategy`) — never a service-account credential — and `MockInternalApi` independently validates audience and `scope` claims.
 
 ## Consequences

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Prerequisites: .NET 10 SDK, Docker Engine / Docker Desktop, curl, and python3.
 set -euo pipefail
 
 if [ ! -f .env ]; then

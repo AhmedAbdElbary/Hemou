@@ -33,6 +33,7 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Chat:AbstentionFallbackMinVectorScore` | `ChatSettings` | `0.35` | `[Range(0.0, 1.0)]` | Minimum cosine similarity when reranker is disabled/timed out |
 | `Hemou:Chat:AbstentionFallbackRequireKeywordHit` | `ChatSettings` | `true` | `bool` | Require an FTS hit alongside vector score in fallback mode |
 | `Hemou:Chat:MaxToolCallsPerTurn` | `ChatSettings` | `3` | `[Range(0, 10)]` | Maximum read-only tool calls per chat turn |
+| `Hemou:Chat:MaxToolResultTokens` | `ChatSettings` | `1024` | `[Range(64, 16000)]` | Token cap per tool output payload before post-tool prompt re-budgeting |
 | `Hemou:Cors:AllowedOrigins` | `CorsSettings` | `["http://localhost:4200"]` | `[MinLength(1)]` | Allowed CORS origins |
 | `Hemou:BlobStore:Provider` | `BlobStoreOptions` | `"LocalFileSystem"` | `[Required]`, `LocalFileSystem` \| `S3` | Blob storage backend |
 | `Hemou:BlobStore:LocalRootPath` | `BlobStoreOptions` | `".data/blobs"` (`"../../.data/blobs"` in Dev) | Required when `LocalFileSystem` | Root directory for local blob store |

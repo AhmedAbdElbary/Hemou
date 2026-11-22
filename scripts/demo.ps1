@@ -1,4 +1,5 @@
 #!/usr/bin/env pwsh
+# Prerequisites: .NET 10 SDK and Docker Engine / Docker Desktop.
 $ErrorActionPreference = 'Stop'
 
 if (-not (Test-Path '.env')) {

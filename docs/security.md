@@ -9,15 +9,15 @@
 2. **Endpoint-to-Policy Matrix:**
    - `GET /api/health`, `GET /api/health/ai`: Anonymous (`503` on unhealthy dependency, zero secrets exposed).
    - `GET /api/me`: Authenticated (any role).
-   - `GET /api/knowledge/documents`, `/{id}`, `/{id}/chunks`, `/{id}/preview`, `/{id}/download`: `RequireReader` + Document ACL pre-filter (`404` on denial).
-   - `POST /api/knowledge/documents/reprocess`, `PUT /api/knowledge/documents/{id}/acl`: `RequireAdmin` (`403` non-Admin).
+   - `GET /api/knowledge/documents`, `/{id}`, `/{id}/preview`, `/{id}/download`: `RequireReader` + Document ACL pre-filter (`404` on denial).
+   - `GET /api/knowledge/documents/{id}/chunks`, `POST /api/knowledge/documents/reprocess`, `PUT /api/knowledge/documents/{id}/acl`: `RequireAdmin` (`403` non-Admin; `/chunks` returns `404` if Admin lacks Document ACL).
    - `GET /api/review/items`, `POST /api/review/items/{id}/decision`, `POST /api/ingestion/uploads`: `RequireDocumentController` (`DocumentController` or `Admin`).
    - `POST /api/ingestion/jobs`, `GET /api/ingestion/jobs`: `RequireAdmin`.
    - `GET /api/ingestion/jobs/{id}`: `RequireReader` + Admin OR job `created_by == sub` (`403` otherwise).
    - `POST /api/chat/stream`, `GET/PATCH/DELETE /api/chat/conversations*`: `RequireReader` + strict `owner_principal == user:{sub}` + Document/chunk ACL verification (`404` on mismatch).
 
 3. **User-Delegated Tool Execution & Untrusted-Data Delimiters (`Workflow`):**
-   - `Workflow` validates tool name, `Read` classification (all `Write` tools rejected in M4), JSON schema (`JsonSchema.Net`), per-user rate limit keyed by `sub`, and timeout before any HTTP call.
+   - `Workflow` validates tool name, `Read` classification (all `Write` tools rejected in M4), JSON schema (pure BCL `System.Text.Json` `JsonSchemaToolArgumentValidator`, failing closed on unknown keywords at startup), per-user rate limit keyed by `sub`, and timeout before any HTTP call.
    - `MockInternalApiClient` sends the signed-in user's token (`PassThrough` default) or exchanges it (`Rfc8693TokenExchangeStrategy`) — never a service-account credential. `Hemou.MockInternalApi` independently validates audience and space-delimited `scope` claims (`assets:read`, `workorders:read`, `changerequests:read`).
    - Retrieved chunks and tool outputs are wrapped in per-call random nonce `<untrusted_source nonce="...">` delimiters with `<` and nonce occurrences escaped (`RagPromptBuilder.EscapeDelimiters`).
 
