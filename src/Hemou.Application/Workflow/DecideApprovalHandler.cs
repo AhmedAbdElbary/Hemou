@@ -310,6 +310,10 @@ public sealed class DecideApprovalHandler(
     {
         _ = cancellationToken;
         var now = DateTimeOffset.UtcNow;
+        now = DateTimeOffset.UtcNow;
+        approval.MarkDispatchAttempted(now);
+        await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+
         Result<WriteToolExecutionResult> execResult;
         try
         {

@@ -63,6 +63,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
     public IdempotencyKey IdempotencyKey { get; private set; } = null!;
     public string PayloadHash { get; private set; } = string.Empty;
     public DateTimeOffset? ExecutionIntentRecordedAtUtc { get; private set; }
+    public DateTimeOffset? DispatchAttemptedAtUtc { get; private set; }
     public DateTimeOffset ExpiresAtUtc { get; private set; }
     public DateTimeOffset? DecidedAtUtc { get; private set; }
     public DateTimeOffset? ExecutedAtUtc { get; private set; }
@@ -194,6 +195,15 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         RaiseDomainEvent(new ApprovalPausedForReauthorization(Id, WorkflowRunId, reason, utcNow));
     }
 
+    public void MarkDispatchAttempted(DateTimeOffset utcNow)
+    {
+        if (Status != ApprovalStatus.DispatchPending)
+            throw new InvalidOperationException($"Can only mark dispatch attempted from DispatchPending status, but is '{Status}'.");
+
+        DispatchAttemptedAtUtc ??= utcNow;
+        RowVersion++;
+    }
+
     public void ResumeFromReauthorization(
         Principal approverPrincipal,
         bool enforceSeparationOfDuties,
@@ -203,6 +213,9 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
 
         if (Status != ApprovalStatus.AwaitingReauthorization)
             throw new InvalidOperationException($"Can only resume from AwaitingReauthorization status, but is '{Status}'.");
+
+        if (DispatchAttemptedAtUtc is null)
+            EnsureNotExpired(utcNow);
 
         EnsureSeparationOfDuties(approverPrincipal, enforceSeparationOfDuties);
 
@@ -259,7 +272,9 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
 
     public void MarkExpired(DateTimeOffset utcNow)
     {
-        if (Status is not (ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired))
+        var canExpire = Status is ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired ||
+                        (Status == ApprovalStatus.AwaitingReauthorization && DispatchAttemptedAtUtc is null);
+        if (!canExpire)
             throw new InvalidOperationException($"Cannot expire approval request from status '{Status}'.");
 
         if (utcNow < ExpiresAtUtc)

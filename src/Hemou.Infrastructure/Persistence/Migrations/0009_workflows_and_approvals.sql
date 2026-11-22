@@ -56,6 +56,7 @@ CREATE TABLE workflow.approval_requests (
     idempotency_key text NOT NULL,
     payload_hash char(64) NOT NULL,
     execution_intent_recorded_at timestamptz NULL,
+    dispatch_attempted_at timestamptz NULL,
     expires_at timestamptz NOT NULL,
     decided_at timestamptz NULL,
     executed_at timestamptz NULL,

@@ -141,6 +141,9 @@ public sealed class ReauthorizeApprovalHandler(
                 ReauthorizationRequired: true));
         }
 
+        approval.MarkDispatchAttempted(DateTimeOffset.UtcNow);
+        await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+
         Result<WriteToolExecutionResult> execResult;
         try
         {

@@ -48,6 +48,8 @@ public sealed class ApprovalExpirySweepService(
         var candidates = new List<ApprovalRequest>();
         candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.Pending, cancellationToken));
         candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.ReconfirmationRequired, cancellationToken));
+        candidates.AddRange((await repo.ListByStatusAsync(ApprovalStatus.AwaitingReauthorization, cancellationToken))
+            .Where(a => a.DispatchAttemptedAtUtc is null));
 
         foreach (var approval in candidates)
         {

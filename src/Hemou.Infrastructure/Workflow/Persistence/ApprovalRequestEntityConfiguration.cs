@@ -70,6 +70,7 @@ public sealed class ApprovalRequestEntityConfiguration : IEntityTypeConfiguratio
 
         builder.Property(x => x.PayloadHash).HasColumnName("payload_hash").IsRequired();
         builder.Property(x => x.ExecutionIntentRecordedAtUtc).HasColumnName("execution_intent_recorded_at");
+        builder.Property(x => x.DispatchAttemptedAtUtc).HasColumnName("dispatch_attempted_at");
         builder.Property(x => x.ExpiresAtUtc).HasColumnName("expires_at").IsRequired();
         builder.Property(x => x.DecidedAtUtc).HasColumnName("decided_at");
         builder.Property(x => x.ExecutedAtUtc).HasColumnName("executed_at");
