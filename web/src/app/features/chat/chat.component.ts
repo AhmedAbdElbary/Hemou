@@ -264,6 +264,10 @@ export class ChatComponent implements OnInit {
     if (error instanceof TypeError) {
       return this.i18n.t('chat.errors.unreachable');
     }
+    const sessionExpiredMsg = this.i18n.t('chat.errors.sessionExpiredMidStream');
+    if (error instanceof Error && error.message === sessionExpiredMsg) {
+      return sessionExpiredMsg;
+    }
     return this.i18n.t('chat.errors.streamGeneric');
   }
 

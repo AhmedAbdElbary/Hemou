@@ -374,7 +374,7 @@ sequenceDiagram
     UI->>API: POST /api/chat/stream (Authorization: Bearer JWT)
     API->>API: Validate JWT (iss, aud, sig, exp) & map Principals
     API->>WF: Mediator InvokeReadToolCommand
-    WF->>WF: Check registry, Read-only, JsonSchema.Net, rate limit, timeout
+    WF->>WF: Check registry, Read-only, System.Text.Json BCL validator, rate limit, timeout
     alt TokenForwardingMode = PassThrough (default)
         WF->>MOCK: GET /assets/P-101 (Bearer user JWT)
     else TokenForwardingMode = Rfc8693

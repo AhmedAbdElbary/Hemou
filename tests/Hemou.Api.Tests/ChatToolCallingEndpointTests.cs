@@ -242,6 +242,66 @@ public sealed class ChatToolCallingEndpointTests
             m.Text.Contains("</untrusted_source", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ChatStream_NearFullBasePromptAndHugeToolOutput_NeverDispatchesOverBudgetSecondCall()
+    {
+        var capturedCalls = new List<IList<ChatMessage>>();
+        var toolChat = new ToolProposingChatClient(
+            capturedCalls,
+            [new FunctionCallContent("call-near-limit", "get_asset_details", new Dictionary<string, object?> { ["tag"] = "P-101" })]);
+        var executor = new StubToolExecutor("get_asset_details", new string('Y', 20_000));
+
+        var unitVec = Enumerable.Repeat(0.1f, 1024).ToArray();
+        using var baseFactory = new HemouApiFactory();
+        baseFactory.EmbeddingGenerator.GenerateHandler = (vals, _, _) =>
+            Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(
+                vals.Select(_ => new Embedding<float>(unitVec)).ToList()));
+
+        // ContextWindow=4096, Reserve=512 -> maxPrompt=3584. Use a ~3500-token user message so base+reserve is ~4091
+        // and even a minimal tool-output wrapper would exceed 4096.
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Chat:ContextWindowTokens", "4096");
+            b.UseSetting("Hemou:Chat:OutputReserveTokens", "512");
+            b.UseSetting("Hemou:Chat:MaxMessageLength", "20000");
+            b.UseSetting("Hemou:Chat:MaxToolResultTokens", "512");
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IChatClient>();
+                services.AddSingleton<IChatClient>(toolChat);
+                services.RemoveAll<IReadToolExecutor>();
+                services.AddScoped<IReadToolExecutor>(_ => executor);
+                services.RemoveAll<IHybridSearchReadStore>();
+                services.RemoveAll<IMetadataQueryReadStore>();
+                services.RemoveAll<IChunkAclVerifier>();
+                services.RemoveAll<IConversationRepository>();
+                services.RemoveAll<IUnitOfWork>();
+                services.AddSingleton<IHybridSearchReadStore, InMemoryHybridSearchReadStore>();
+                services.AddSingleton<IMetadataQueryReadStore, InMemoryMetadataQueryReadStore>();
+                services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
+                services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
+                services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+            });
+        });
+
+        using var client = CreateAuthenticatedClient(factory, "eng-1", ["Engineer"], ["engineering"]);
+        var nearLimitMessage = string.Join(" ", Enumerable.Repeat("pump", 2200));
+        using var resp = await client.PostAsJsonAsync("/api/chat/stream", new { conversationId = "", message = nearLimitMessage });
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        // Either abstained cleanly without a 2nd LLM call, or if dispatched, strictly <= 4096.
+        if (capturedCalls.Count > 1)
+        {
+            var estimator = new Hemou.Application.Conversation.CharsPerTokenEstimator();
+            var assembledTokens = capturedCalls[1].Sum(m => estimator.EstimateTokens(m.Text ?? string.Empty));
+            Assert.True(assembledTokens + 512 <= 4096, $"Expected {assembledTokens} + 512 <= 4096.");
+        }
+        else
+        {
+            Assert.Single(capturedCalls);
+        }
+    }
+
     private static HttpClient CreateAuthenticatedClient(
         WebApplicationFactory<Program> factory,
         string subject,

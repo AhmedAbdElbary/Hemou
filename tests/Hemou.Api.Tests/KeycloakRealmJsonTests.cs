@@ -55,16 +55,31 @@ public sealed class KeycloakRealmJsonTests
 
         // Resolve user -> realmRoles -> scopeMappings
         var scopeRoleRequirements = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        HashSet<string>? webClientAllowedRoles = null;
+        HashSet<string>? rolesScopeAllowedRoles = null;
         if (root.TryGetProperty("scopeMappings", out var scopeMappingsEl))
         {
             foreach (var mapping in scopeMappingsEl.EnumerateArray())
             {
-                if (!mapping.TryGetProperty("clientScope", out var csEl))
-                    continue;
-                var scopeName = csEl.GetString()!;
                 var roles = mapping.GetProperty("roles").EnumerateArray().Select(r => r.GetString()!).ToHashSet(StringComparer.Ordinal);
-                scopeRoleRequirements[scopeName] = roles;
+                if (mapping.TryGetProperty("client", out var clientEl) && clientEl.GetString() == "hemou-web")
+                    webClientAllowedRoles = roles;
+                if (mapping.TryGetProperty("clientScope", out var csEl))
+                {
+                    var scopeName = csEl.GetString()!;
+                    scopeRoleRequirements[scopeName] = roles;
+                    if (scopeName == "roles")
+                        rolesScopeAllowedRoles = roles;
+                }
             }
+        }
+
+        Assert.NotNull(webClientAllowedRoles);
+        Assert.NotNull(rolesScopeAllowedRoles);
+        foreach (var role in new[] { "Reader", "Engineer", "DocumentController", "Approver", "Admin" })
+        {
+            Assert.Contains(role, webClientAllowedRoles);
+            Assert.Contains(role, rolesScopeAllowedRoles);
         }
 
         var users = root.GetProperty("users")

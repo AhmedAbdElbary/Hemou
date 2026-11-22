@@ -456,6 +456,14 @@
   ],
   "scopeMappings": [
     {
+      "client": "hemou-web",
+      "roles": ["Reader", "Engineer", "DocumentController", "Approver", "Admin"]
+    },
+    {
+      "clientScope": "roles",
+      "roles": ["Reader", "Engineer", "DocumentController", "Approver", "Admin"]
+    },
+    {
       "clientScope": "workorders:read",
       "roles": ["Engineer", "Approver", "Admin"]
     },

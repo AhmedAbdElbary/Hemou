@@ -642,7 +642,11 @@ public sealed class StreamChatReplyHandler(
                 }
             }
 
-            RebudgetPostToolMessages(messages, toolPayloads, promptNonce, ragSettings);
+            if (!RebudgetPostToolMessages(messages, toolPayloads, promptNonce, ragSettings))
+            {
+                logger.LogWarning("Post-tool prompt exceeded context window budget ({ContextWindowTokens}); abstaining without dispatching second LLM call.", ragSettings.ContextWindowTokens);
+                return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, modelId, conversationId);
+            }
 
             var finalOptions = new ChatOptions
             {
@@ -705,7 +709,7 @@ public sealed class StreamChatReplyHandler(
         return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents);
     }
 
-    private void RebudgetPostToolMessages(
+    private bool RebudgetPostToolMessages(
         List<ChatMessage> messages,
         List<(string ToolName, string Kind, string Payload)> toolPayloads,
         string promptNonce,
@@ -766,10 +770,11 @@ public sealed class StreamChatReplyHandler(
                 continue;
             }
 
-            break;
+            return false;
         }
 
         messages.AddRange(toolMessages);
+        return true;
     }
 
     private string TrimToTokenCap(string text, int maxTokens, string marker)
@@ -789,27 +794,5 @@ public sealed class StreamChatReplyHandler(
         }
 
         return lo == 0 ? marker.TrimStart() : text[..lo] + marker;
-    }
-
-    private sealed class BufferedAsyncEnumerator(
-        IReadOnlyList<ChatResponseUpdate> items,
-        Exception? trailingException = null)
-        : IAsyncEnumerator<ChatResponseUpdate>
-    {
-        private int _index = -1;
-
-        public ChatResponseUpdate Current => items[_index];
-
-        public ValueTask<bool> MoveNextAsync()
-        {
-            _index++;
-            if (_index < items.Count)
-                return ValueTask.FromResult(true);
-            if (trailingException is not null)
-                throw trailingException;
-            return ValueTask.FromResult(false);
-        }
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }
