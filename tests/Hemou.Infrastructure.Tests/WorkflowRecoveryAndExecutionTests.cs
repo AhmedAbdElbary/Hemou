@@ -622,6 +622,51 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
     }
 
     [Fact]
+    public async Task Precondition412_WhenFreshDiffFails_PausesForReauthorizationInsteadOfFailed()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "workorders:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "workorders:read workorders:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            approvalId = (await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "update_work_order",
+                """{"id":"WO-1001","priority":"High"}""",
+                []))).Value.Id;
+        }
+
+        // First GET returns 200 (v1) so initial diff check passes; PATCH returns 412; second GET (fresh diff) returns 503
+        var seqClient = new HttpClient(new SequenceStatusHandler(
+            [
+                new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"id":"WO-1001","assetTag":"P-101","title":"T","priority":"Open","status":"Open","assignedTeam":"Team","dueDate":"2026-12-10"}""", System.Text.Encoding.UTF8, "application/json"),
+                    Headers = { ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"") }
+                },
+                new HttpResponseMessage(HttpStatusCode.PreconditionFailed),
+                new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            ]))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var spSeq = BuildAppServices(seqClient, approverCtx);
+        using var scopeSeq = spSeq.CreateScope();
+        var decide = await scopeSeq.ServiceProvider.GetRequiredService<ISender>()
+            .Send(new DecideApprovalCommand(approvalId, ApprovalDecisionAction.Approve));
+
+        Assert.True(decide.IsSuccess);
+        Assert.True(decide.Value.ReauthorizationRequired);
+        Assert.Equal("AwaitingReauthorization", decide.Value.Approval.Status);
+    }
+
+    [Fact]
     public async Task EditAndApprove_ShortLivedToken_AndSeparationOfDuties()
     {
         var engineerCtx = new MutableUserContext();
@@ -848,5 +893,16 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(statusCode));
+    }
+
+    private sealed class SequenceStatusHandler(IReadOnlyList<HttpResponseMessage> responses) : HttpMessageHandler
+    {
+        private int _index;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var idx = Math.Min(_index++, responses.Count - 1);
+            return Task.FromResult(responses[idx]);
+        }
     }
 }

@@ -364,6 +364,15 @@ public sealed class DecideApprovalHandler(
                     ApprovalDtoMapper.ToDetailDto(approval),
                     ReconfirmationRequired: true));
             }
+
+            approval.PauseForReauthorization(
+                $"Precondition failed (412) and diff refresh failed ({freshDiffResult.Error.Message}); reauthorization required.",
+                now);
+            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ReauthorizationRequired: true));
         }
 
         if (errorCode is "workflow.upstream_unauthorized" or "workflow.upstream_error" or "workflow.timeout")

@@ -108,9 +108,17 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         using var authSseResp = await authSseClient.SendAsync(authSseReq, HttpCompletionOption.ResponseHeadersRead, streamCts.Token);
         Assert.Equal(HttpStatusCode.OK, authSseResp.StatusCode);
 
+        using var unrelatedSseClient = api.CreateClient();
+        unrelatedSseClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", unrelatedUserToken);
+        using var unrelatedSseReq = new HttpRequestMessage(HttpMethod.Get, "/api/approvals/stream");
+        using var unrelatedSseResp = await unrelatedSseClient.SendAsync(unrelatedSseReq, HttpCompletionOption.ResponseHeadersRead, streamCts.Token);
+        Assert.Equal(HttpStatusCode.OK, unrelatedSseResp.StatusCode);
+
         var restrictedLiveBuffer = new StringBuilder();
+        var unrelatedLiveBuffer = new StringBuilder();
         var authLiveBuffer = new StringBuilder();
         var restrictedReadTask = PumpStreamAsync(await restrictedSseResp.Content.ReadAsStreamAsync(streamCts.Token), restrictedLiveBuffer, streamCts.Token);
+        var unrelatedReadTask = PumpStreamAsync(await unrelatedSseResp.Content.ReadAsStreamAsync(streamCts.Token), unrelatedLiveBuffer, streamCts.Token);
         var authReadTask = PumpStreamAsync(await authSseResp.Content.ReadAsStreamAsync(streamCts.Token), authLiveBuffer, streamCts.Token);
 
         // 3. Engineer triggers chat -> model selects create_change_request -> approval_required SSE emitted
@@ -169,14 +177,16 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         // 7. Give live stream pumps a moment to drain, then cancel and assert outside catch (non-vacuous)
         await Task.Delay(300);
         streamCts.Cancel();
-        await Task.WhenAll(restrictedReadTask, authReadTask);
+        await Task.WhenAll(restrictedReadTask, unrelatedReadTask, authReadTask);
 
         var authLiveText = authLiveBuffer.ToString();
         var restrictedLiveText = restrictedLiveBuffer.ToString();
+        var unrelatedLiveText = unrelatedLiveBuffer.ToString();
 
         Assert.Contains(approvalId.ToString(), authLiveText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Executed", authLiveText, StringComparison.Ordinal);
         Assert.DoesNotContain(approvalId.ToString(), restrictedLiveText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(approvalId.ToString(), unrelatedLiveText, StringComparison.OrdinalIgnoreCase);
 
         // 8. Replay SSE from a REAL earlier event id: authorized approver receives subsequent event(s); restricted approver & unrelated user receive 0
         var firstEventId = ExtractFirstEventId(authLiveText);

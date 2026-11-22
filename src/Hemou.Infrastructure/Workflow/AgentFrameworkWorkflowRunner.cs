@@ -78,7 +78,7 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
         var completionSummary = JsonSerializer.Serialize(new
         {
             workflowRunId = run.Id.Value,
-            resumedFromCheckpointId = checkpointId,
+            previousCheckpointId = checkpointId,
             phase = "completed"
         }, JsonOptions);
 
@@ -93,7 +93,7 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
         {
             workflowRunId = run.Id.Value,
             phase = "completed",
-            resumedFromCheckpointId = checkpointId,
+            previousCheckpointId = checkpointId,
             completionCheckpointId = store.LatestCheckpointInfo?.CheckpointId,
             executedAtUtc = DateTimeOffset.UtcNow
         }, JsonOptions);
