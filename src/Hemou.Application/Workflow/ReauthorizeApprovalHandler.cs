@@ -22,9 +22,11 @@ public sealed class ReauthorizeApprovalHandler(
     IUserTokenAccessor userTokenAccessor,
     IUnitOfWork unitOfWork,
     IPublisher publisher,
-    IApprovalEventBroadcaster broadcaster)
+    IApprovalEventBroadcaster broadcaster,
+    TimeProvider? timeProvider = null)
     : ICommandHandler<ReauthorizeApprovalCommand, Result<DecideApprovalOutcomeDto>>
 {
+    private TimeProvider Clock => timeProvider ?? TimeProvider.System;
     public async ValueTask<Result<DecideApprovalOutcomeDto>> Handle(
         ReauthorizeApprovalCommand command,
         CancellationToken cancellationToken)
@@ -106,7 +108,7 @@ public sealed class ReauthorizeApprovalHandler(
         }
 
         var approverPrincipal = new Principal(PrincipalKind.User, user.Subject);
-        var now = DateTimeOffset.UtcNow;
+        var now = Clock.GetUtcNow();
         var expectedRowVersion = approval.RowVersion;
 
         try
@@ -115,6 +117,20 @@ public sealed class ReauthorizeApprovalHandler(
         }
         catch (InvalidOperationException ex)
         {
+            if (now >= approval.ExpiresAtUtc &&
+                approval.Status == ApprovalStatus.AwaitingReauthorization &&
+                approval.DispatchAttemptedAtUtc is null)
+            {
+                approval.MarkExpired(now);
+                await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+                await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+                await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", now, CancellationToken.None);
+                broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.approval_expired",
+                    "Approval request expired before first dispatch."));
+            }
+
             var code = wfSettings.EnforceSeparationOfDuties && approverPrincipal == approval.RequesterPrincipal
                 ? "workflow.separation_of_duties_violation"
                 : "workflow.invalid_state";
@@ -164,7 +180,20 @@ public sealed class ReauthorizeApprovalHandler(
                 ReauthorizationRequired: true));
         }
 
-        approval.MarkDispatchAttempted(DateTimeOffset.UtcNow);
+        var dispatchNow = Clock.GetUtcNow();
+        if (approval.DispatchAttemptedAtUtc is null && dispatchNow >= approval.ExpiresAtUtc)
+        {
+            approval.MarkExpired(dispatchNow);
+            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", dispatchNow, CancellationToken.None);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, dispatchNow));
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.approval_expired",
+                "Approval request expired before first dispatch."));
+        }
+
+        approval.MarkDispatchAttempted(dispatchNow);
         await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
 
         Result<WriteToolExecutionResult> execResult;

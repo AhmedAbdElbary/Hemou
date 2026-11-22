@@ -85,12 +85,15 @@ public sealed class ApprovalRequestTests
     [Fact]
     public void MarkExpired_And_ResumeFromReauthorization_EnforceNoFirstDispatchAfterExpiry_AllowReconciliation()
     {
-        // 1. DispatchPending cannot expire
-        var reqDispatch = CreatePending();
-        reqDispatch.ClaimForExecution(Approver, "\"v1\"", true, null, Now.AddMinutes(5));
-        Assert.Throws<InvalidOperationException>(() => reqDispatch.MarkExpired(Now.AddHours(2)));
+        // 1. Dispatched DispatchPending cannot expire
+        var reqDispatchedPending = CreatePending();
+        reqDispatchedPending.ClaimForExecution(Approver, "\"v1\"", true, null, Now.AddMinutes(5));
+        reqDispatchedPending.MarkDispatchAttempted(Now.AddMinutes(5));
+        Assert.Throws<InvalidOperationException>(() => reqDispatchedPending.MarkExpired(Now.AddHours(2)));
 
         // 2. Never-dispatched AwaitingReauthorization CANNOT resume at/after ExpiresAtUtc, CAN expire
+        var reqDispatch = CreatePending();
+        reqDispatch.ClaimForExecution(Approver, "\"v1\"", true, null, Now.AddMinutes(5));
         reqDispatch.PauseForReauthorization("Crashed before dispatch", Now.AddMinutes(6));
         Assert.Throws<InvalidOperationException>(() =>
             reqDispatch.ResumeFromReauthorization(OtherApprover, true, Now.AddHours(1))); // exact boundary
@@ -109,6 +112,14 @@ public sealed class ApprovalRequestTests
         Assert.Throws<InvalidOperationException>(() => reqDispatched.MarkExpired(Now.AddHours(2)));
         reqDispatched.ResumeFromReauthorization(OtherApprover, true, Now.AddHours(2));
         Assert.Equal(ApprovalStatus.DispatchPending, reqDispatched.Status);
+        reqDispatched.MarkDispatchAttempted(Now.AddHours(2));
+
+        // 4. First MarkDispatchAttempted at/after ExpiresAtUtc throws
+        var reqLateAttempt = CreatePending();
+        reqLateAttempt.ClaimForExecution(Approver, "\"v1\"", true, null, Now.AddMinutes(5));
+        Assert.Throws<InvalidOperationException>(() => reqLateAttempt.MarkDispatchAttempted(Now.AddHours(1)));
+        reqLateAttempt.MarkExpired(Now.AddHours(1));
+        Assert.Equal(ApprovalStatus.Expired, reqLateAttempt.Status);
     }
 
     [Fact]

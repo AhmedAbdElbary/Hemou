@@ -23,9 +23,11 @@ public sealed class DecideApprovalHandler(
     IUserTokenAccessor userTokenAccessor,
     IUnitOfWork unitOfWork,
     IPublisher publisher,
-    IApprovalEventBroadcaster broadcaster)
+    IApprovalEventBroadcaster broadcaster,
+    TimeProvider? timeProvider = null)
     : ICommandHandler<DecideApprovalCommand, Result<DecideApprovalOutcomeDto>>
 {
+    private TimeProvider Clock => timeProvider ?? TimeProvider.System;
     public async ValueTask<Result<DecideApprovalOutcomeDto>> Handle(
         DecideApprovalCommand command,
         CancellationToken cancellationToken)
@@ -93,7 +95,7 @@ public sealed class DecideApprovalHandler(
 
         var approverPrincipal = new Principal(PrincipalKind.User, user.Subject);
         var wfSettings = workflowsSettingsProvider.GetSettings();
-        var now = DateTimeOffset.UtcNow;
+        var now = Clock.GetUtcNow();
 
         if (wfSettings.EnforceSeparationOfDuties && approverPrincipal == approval.RequesterPrincipal)
         {
@@ -281,16 +283,28 @@ public sealed class DecideApprovalHandler(
                 ReconfirmationRequired: true));
         }
 
+        var claimNow = Clock.GetUtcNow();
         var expectedRowVersion = approval.RowVersion;
         try
         {
             if (command.Action == ApprovalDecisionAction.Confirm)
-                approval.ConfirmReconfirmation(approverPrincipal, currentDiff.TargetVersionETag, wfSettings.EnforceSeparationOfDuties, command.DecisionNote, now);
+                approval.ConfirmReconfirmation(approverPrincipal, currentDiff.TargetVersionETag, wfSettings.EnforceSeparationOfDuties, command.DecisionNote, claimNow);
             else
-                approval.ClaimForExecution(approverPrincipal, currentDiff.TargetVersionETag, wfSettings.EnforceSeparationOfDuties, command.DecisionNote, now);
+                approval.ClaimForExecution(approverPrincipal, currentDiff.TargetVersionETag, wfSettings.EnforceSeparationOfDuties, command.DecisionNote, claimNow);
         }
         catch (InvalidOperationException ex)
         {
+            if (claimNow >= approval.ExpiresAtUtc && approval.DispatchAttemptedAtUtc is null &&
+                approval.Status is ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired)
+            {
+                approval.MarkExpired(claimNow);
+                await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+                await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+                await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", claimNow, CancellationToken.None);
+                broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, claimNow));
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.approval_expired", "Approval request has expired."));
+            }
+
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
         }
 
@@ -302,7 +316,7 @@ public sealed class DecideApprovalHandler(
                 "Approval request was already claimed or modified concurrently."));
         }
 
-        broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+        broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, claimNow));
 
         return await DispatchAndFinalizeAsync(
             approval,
@@ -322,7 +336,19 @@ public sealed class DecideApprovalHandler(
         CancellationToken cancellationToken)
     {
         _ = cancellationToken;
-        var now = DateTimeOffset.UtcNow;
+        var now = Clock.GetUtcNow();
+
+        if (approval.DispatchAttemptedAtUtc is null && now >= approval.ExpiresAtUtc)
+        {
+            approval.MarkExpired(now);
+            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", now, CancellationToken.None);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.approval_expired",
+                "Approval request expired before first dispatch."));
+        }
 
         var resolvedLifetime = tokenLifetimeInspector.GetRemainingLifetime(resolvedToken);
         if (!HasAllRequiredScopes(resolvedToken, definition.RequiredScopes) ||

@@ -43,7 +43,8 @@ public sealed class EfApprovalRequestRepository(
                 row_version = @new_row_version
             WHERE id = @id
               AND status IN ('Pending', 'ReconfirmationRequired', 'AwaitingReauthorization')
-              AND row_version = @expected_row_version;
+              AND row_version = @expected_row_version
+              AND payload_hash = @payload_hash;
             """,
             conn);
 
@@ -55,6 +56,7 @@ public sealed class EfApprovalRequestRepository(
         cmd.Parameters.AddWithValue("new_row_version", request.RowVersion);
         cmd.Parameters.AddWithValue("id", request.Id.Value);
         cmd.Parameters.AddWithValue("expected_row_version", expectedRowVersion);
+        cmd.Parameters.AddWithValue("payload_hash", request.PayloadHash);
 
         var affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
         if (affected != 1)

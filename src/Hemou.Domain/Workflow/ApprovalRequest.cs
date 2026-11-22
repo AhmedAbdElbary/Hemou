@@ -200,6 +200,9 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         if (Status != ApprovalStatus.DispatchPending)
             throw new InvalidOperationException($"Can only mark dispatch attempted from DispatchPending status, but is '{Status}'.");
 
+        if (DispatchAttemptedAtUtc is null)
+            EnsureNotExpired(utcNow);
+
         DispatchAttemptedAtUtc ??= utcNow;
         RowVersion++;
     }
@@ -273,7 +276,8 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
     public void MarkExpired(DateTimeOffset utcNow)
     {
         var canExpire = Status is ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired ||
-                        (Status == ApprovalStatus.AwaitingReauthorization && DispatchAttemptedAtUtc is null);
+                        (Status is ApprovalStatus.AwaitingReauthorization or ApprovalStatus.DispatchPending &&
+                         DispatchAttemptedAtUtc is null);
         if (!canExpire)
             throw new InvalidOperationException($"Cannot expire approval request from status '{Status}'.");
 

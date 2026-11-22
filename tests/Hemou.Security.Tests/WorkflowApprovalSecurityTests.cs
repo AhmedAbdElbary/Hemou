@@ -173,6 +173,16 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
         Assert.Contains("workflow.stale_confirmation", staleBody, StringComparison.Ordinal);
         Assert.Contains(detailDto.PayloadHash, staleBody, StringComparison.Ordinal);
 
+        // Omitted expectedRowVersion/expectedPayloadHash -> fails closed (400/409) and never dispatches
+        using var omittedDecisionResp = await authApproverClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new
+        {
+            action = ApprovalDecisionAction.Approve
+        });
+        Assert.True(omittedDecisionResp.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict);
+
+        using var omittedReauthResp = await authApproverClient.PostAsJsonAsync($"/api/approvals/{approvalId}/reauthorize", new { });
+        Assert.True(omittedReauthResp.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict);
+
         using var approveResp = await authApproverClient.PostAsJsonAsync($"/api/approvals/{approvalId}/decision", new
         {
             action = ApprovalDecisionAction.Approve,

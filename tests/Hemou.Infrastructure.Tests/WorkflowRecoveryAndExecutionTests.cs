@@ -903,6 +903,157 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
 
         await Assert.ThrowsAnyAsync<Exception>(() => runner2.ResumeAndCompleteAsync(corruptedRun, deliveredResult));
     }
+
+    [Fact]
+    public async Task DecideApproval_ClockAdvancesPastExpiryDuringAsyncPrep_ExpiresCleanlyWithoutDispatch()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        var appToken = IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10));
+        approverCtx.Set("approver-1", [HemouRole.Approver], appToken);
+
+        Guid approvalId;
+        DateTimeOffset expiresAt;
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var start = await scope1.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Delayed decide expiry","summary":"Expires during async prep"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+            expiresAt = start.Value.ExpiresAtUtc;
+        }
+
+        var clock = new AdvanceableTimeProvider(expiresAt.AddMinutes(-5));
+        using var sp2 = BuildAppServices(
+            _mockFactory.CreateDefaultClient(),
+            approverCtx,
+            services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddSingleton<IUserTokenExchangeStrategy>(new ClockAdvancingTokenExchangeStrategy(
+                    appToken,
+                    () => clock.SetUtcNow(expiresAt.AddSeconds(1))));
+            });
+
+        using var scope2 = sp2.CreateScope();
+        var decide = await DecideLatestAsync(scope2.ServiceProvider, approvalId, ApprovalDecisionAction.Approve);
+        Assert.True(decide.IsFailure);
+        Assert.Equal("workflow.approval_expired", decide.Error.Code);
+
+        var reloaded = await scope2.ServiceProvider.GetRequiredService<IApprovalRequestRepository>()
+            .GetByIdAsync(ApprovalId.From(approvalId));
+        Assert.NotNull(reloaded);
+        Assert.Equal(ApprovalStatus.Expired, reloaded.Status);
+        Assert.Null(reloaded.DispatchAttemptedAtUtc);
+    }
+
+    [Fact]
+    public async Task ReauthorizeApproval_ClockAdvancesPastExpiryDuringTokenExchange_ExpiresNeverDispatched_ReconcilesAlreadyDispatched()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        var appToken = IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10));
+        approverCtx.Set("approver-1", [HemouRole.Approver], appToken);
+
+        Guid neverDispatchedId;
+        Guid alreadyDispatchedId;
+        string alreadyDispatchedKey;
+        DateTimeOffset expiresAt;
+
+        using (var sp1 = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var scope1 = sp1.CreateScope();
+            var sender = scope1.ServiceProvider.GetRequiredService<ISender>();
+            var start1 = await sender.Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Never dispatched reauth","summary":"Should expire"}""",
+                []));
+            neverDispatchedId = start1.Value.Id;
+            expiresAt = start1.Value.ExpiresAtUtc;
+
+            var start2 = await sender.Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Already dispatched reauth","summary":"Should reconcile"}""",
+                []));
+            alreadyDispatchedId = start2.Value.Id;
+            alreadyDispatchedKey = start2.Value.IdempotencyKey;
+        }
+
+        // Put #1 into AwaitingReauthorization with dispatch_attempted_at = NULL
+        // Put #2 into AwaitingReauthorization with dispatch_attempted_at != NULL and commit CR in Mock
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'AwaitingReauthorization', approver_principal = 'user:approver-1', decided_at = now(), execution_intent_recorded_at = now()
+                WHERE id = @Id1;
+
+                UPDATE workflow.approval_requests
+                SET status = 'AwaitingReauthorization', approver_principal = 'user:approver-1', decided_at = now(), execution_intent_recorded_at = now(), dispatch_attempted_at = now()
+                WHERE id = @Id2;
+                """,
+                new { Id1 = neverDispatchedId, Id2 = alreadyDispatchedId });
+        }
+
+        using (var mockClient = _mockFactory.CreateClient())
+        {
+            mockClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", appToken);
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/change-requests")
+            {
+                Content = new StringContent("""{"assetTag":"P-101","title":"Already dispatched reauth","summary":"Should reconcile","requestedBy":"engineer-1"}""", System.Text.Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("Idempotency-Key", alreadyDispatchedKey);
+            using var resp = await mockClient.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+        }
+
+        var clock1 = new AdvanceableTimeProvider(expiresAt.AddMinutes(-5));
+        using (var spNever = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx, services =>
+        {
+            services.AddSingleton<TimeProvider>(clock1);
+            services.AddSingleton<IUserTokenExchangeStrategy>(new ClockAdvancingTokenExchangeStrategy(
+                appToken,
+                () => clock1.SetUtcNow(expiresAt.AddSeconds(1))));
+        }))
+        {
+            using var scopeNever = spNever.CreateScope();
+            var reauthNever = await ReauthorizeLatestAsync(scopeNever.ServiceProvider, neverDispatchedId);
+            Assert.True(reauthNever.IsFailure);
+            Assert.Equal("workflow.approval_expired", reauthNever.Error.Code);
+
+            var reloaded = await scopeNever.ServiceProvider.GetRequiredService<IApprovalRequestRepository>()
+                .GetByIdAsync(ApprovalId.From(neverDispatchedId));
+            Assert.NotNull(reloaded);
+            Assert.Equal(ApprovalStatus.Expired, reloaded.Status);
+        }
+
+        var clock2 = new AdvanceableTimeProvider(expiresAt.AddMinutes(-5));
+        using (var spDispatched = BuildAppServices(_mockFactory.CreateDefaultClient(), approverCtx, services =>
+        {
+            services.AddSingleton<TimeProvider>(clock2);
+            services.AddSingleton<IUserTokenExchangeStrategy>(new ClockAdvancingTokenExchangeStrategy(
+                appToken,
+                () => clock2.SetUtcNow(expiresAt.AddSeconds(1))));
+        }))
+        {
+            using var scopeDispatched = spDispatched.CreateScope();
+            var reauthDispatched = await ReauthorizeLatestAsync(scopeDispatched.ServiceProvider, alreadyDispatchedId);
+            Assert.True(reauthDispatched.IsSuccess, reauthDispatched.IsFailure ? reauthDispatched.Error.Message : "");
+            Assert.Equal("Executed", reauthDispatched.Value.Approval.Status);
+        }
+    }
 
     [Fact]
     public async Task EditAndApprove_ShortLivedToken_AndSeparationOfDuties()
@@ -1194,6 +1345,24 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         {
             Events.Add(notification.DomainEvent);
             return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class AdvanceableTimeProvider(DateTimeOffset initialUtcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialUtcNow;
+
+        public void SetUtcNow(DateTimeOffset value) => _utcNow = value;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+    }
+
+    private sealed class ClockAdvancingTokenExchangeStrategy(string token, Action onResolve) : IUserTokenExchangeStrategy
+    {
+        public Task<Result<string>> ResolveTokenAsync(string incomingAccessToken, string targetAudience, CancellationToken cancellationToken = default)
+        {
+            onResolve();
+            return Task.FromResult(Result.Success(token));
         }
     }
 }
