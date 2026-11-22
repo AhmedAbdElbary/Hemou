@@ -131,7 +131,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
     {
         ArgumentNullException.ThrowIfNull(regeneratedDiff);
 
-        if (Status is not (ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired))
+        if (Status is not (ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired or ApprovalStatus.DispatchPending))
             throw new InvalidOperationException($"Cannot require reconfirmation from status '{Status}'.");
 
         EnsureNotExpired(utcNow);

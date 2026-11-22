@@ -4,7 +4,7 @@ using Hemou.Domain.Workflow;
 
 namespace Hemou.Infrastructure.Workflow;
 
-public sealed class InMemoryToolRegistry : IToolRegistry, IReadToolCatalog
+public sealed class InMemoryToolRegistry : IToolRegistry, IReadToolCatalog, IWorkflowToolCatalog
 {
     private readonly Dictionary<string, ToolDefinition> _tools;
     private readonly IToolsSettingsProvider _settingsProvider;
@@ -76,6 +76,15 @@ public sealed class InMemoryToolRegistry : IToolRegistry, IReadToolCatalog
         var settings = _settingsProvider.GetSettings();
         return _tools.Values
             .Where(t => t.Classification == ToolClassification.Read && settings.IsEnabled(t.Name))
+            .Select(t => new ToolDescriptorDto(t.Name, t.Description, t.ParametersSchemaJson))
+            .ToArray();
+    }
+
+    public IReadOnlyList<ToolDescriptorDto> ListEnabledTools()
+    {
+        var settings = _settingsProvider.GetSettings();
+        return _tools.Values
+            .Where(t => settings.IsEnabled(t.Name))
             .Select(t => new ToolDescriptorDto(t.Name, t.Description, t.ParametersSchemaJson))
             .ToArray();
     }

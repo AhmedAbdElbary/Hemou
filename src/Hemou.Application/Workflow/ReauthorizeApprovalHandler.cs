@@ -1,0 +1,186 @@
+using Hemou.Application.Identity.Contracts;
+using Hemou.Application.Workflow.Contracts;
+using Hemou.Domain.Identity;
+using Hemou.Domain.Workflow;
+using Hemou.SharedKernel;
+using Mediator;
+
+namespace Hemou.Application.Workflow;
+
+public sealed class ReauthorizeApprovalHandler(
+    IApprovalRequestRepository approvalRequestRepository,
+    IWorkflowRunRepository workflowRunRepository,
+    IToolRegistry toolRegistry,
+    IToolsSettingsProvider toolsSettingsProvider,
+    IWorkflowsSettingsProvider workflowsSettingsProvider,
+    IUserTokenExchangeStrategy tokenExchangeStrategy,
+    IWriteToolExecutor writeToolExecutor,
+    IWorkflowRunner workflowRunner,
+    IDocumentAclChecker documentAclChecker,
+    ITokenLifetimeInspector tokenLifetimeInspector,
+    ICurrentUserAccessor currentUserAccessor,
+    IUserTokenAccessor userTokenAccessor,
+    IApprovalEventBroadcaster broadcaster)
+    : ICommandHandler<ReauthorizeApprovalCommand, Result<DecideApprovalOutcomeDto>>
+{
+    public async ValueTask<Result<DecideApprovalOutcomeDto>> Handle(
+        ReauthorizeApprovalCommand command,
+        CancellationToken cancellationToken)
+    {
+        var user = currentUserAccessor.GetCurrentUser();
+        if (user is null)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.unauthorized",
+                "Authenticated user is required."));
+        }
+
+        var isApprover = user.Roles.Any(r => r is HemouRole.Approver or HemouRole.Admin);
+        if (!isApprover)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.forbidden",
+                "Approver role is required to reauthorize approval requests."));
+        }
+
+        var approval = await approvalRequestRepository.GetByIdAsync(ApprovalId.From(command.ApprovalId), cancellationToken);
+        if (approval is null)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.approval_not_found",
+                "Approval request was not found."));
+        }
+
+        var definition = toolRegistry.Get(approval.ToolName);
+        if (definition is null)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.unknown_tool",
+                $"Tool '{approval.ToolName}' is not registered."));
+        }
+
+        var userToken = userTokenAccessor.GetAccessToken();
+        if (string.IsNullOrWhiteSpace(userToken))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.missing_user_token",
+                "User bearer token is required."));
+        }
+
+        var tokenScopes = JwtScopeReader.ExtractScopes(userToken);
+        if (!definition.RequiredScopes.All(s => tokenScopes.Contains(s)))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.forbidden",
+                $"Caller lacks required tool scope(s): {string.Join(", ", definition.RequiredScopes)}."));
+        }
+
+        var callerPrincipals = new List<string>(1 + user.Roles.Count) { $"user:{user.Subject}" };
+        foreach (var role in user.Roles)
+            callerPrincipals.Add($"role:{role}");
+
+        if (!await documentAclChecker.HasAccessToAllAsync(approval.InvolvedDocumentIds, callerPrincipals, cancellationToken))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.forbidden",
+                "Caller lacks ACL access to one or more involved documents."));
+        }
+
+        var wfSettings = workflowsSettingsProvider.GetSettings();
+        var remainingLifetime = tokenLifetimeInspector.GetRemainingLifetime(userToken);
+        if (remainingLifetime.HasValue &&
+            remainingLifetime.Value < TimeSpan.FromSeconds(wfSettings.MinRemainingTokenLifetimeSeconds))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.reauthorization_required",
+                "Approver token remaining lifetime is below the minimum threshold."));
+        }
+
+        var approverPrincipal = new Principal(PrincipalKind.User, user.Subject);
+        var now = DateTimeOffset.UtcNow;
+        var expectedRowVersion = approval.RowVersion;
+
+        try
+        {
+            approval.ResumeFromReauthorization(approverPrincipal, wfSettings.EnforceSeparationOfDuties, now);
+        }
+        catch (InvalidOperationException ex)
+        {
+            var code = wfSettings.EnforceSeparationOfDuties && approverPrincipal == approval.RequesterPrincipal
+                ? "workflow.separation_of_duties_violation"
+                : "workflow.invalid_state";
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(code, ex.Message));
+        }
+
+        var claimed = await approvalRequestRepository.TryClaimAsync(approval, expectedRowVersion, cancellationToken);
+        if (!claimed)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.concurrent_claim_conflict",
+                "Approval request was modified concurrently."));
+        }
+
+        var toolsSettings = toolsSettingsProvider.GetSettings();
+        var resolvedTokenResult = await tokenExchangeStrategy.ResolveTokenAsync(
+            userToken,
+            toolsSettings.TargetAudience,
+            cancellationToken);
+        if (resolvedTokenResult.IsFailure)
+        {
+            approval.PauseForReauthorization(resolvedTokenResult.Error.Message, DateTimeOffset.UtcNow);
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, DateTimeOffset.UtcNow));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ReauthorizationRequired: true));
+        }
+
+        var execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedTokenResult.Value, cancellationToken);
+        var execNow = DateTimeOffset.UtcNow;
+
+        if (execResult.IsSuccess)
+        {
+            approval.MarkExecuted(approverPrincipal, execNow);
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+
+            var run = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
+            if (run is not null)
+            {
+                if (run.Status == WorkflowStatus.WaitingForApproval)
+                    run.Resume(execNow);
+
+                var finalState = await workflowRunner.ResumeAndCompleteAsync(run, execResult.Value.ResponseJson, cancellationToken);
+                run.Complete(finalState, execNow);
+                await workflowRunRepository.UpdateAsync(run, cancellationToken);
+            }
+
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ExecutionResponseJson: execResult.Value.ResponseJson));
+        }
+
+        if (execResult.Error.Code is "workflow.upstream_unauthorized" or "workflow.upstream_error" or "workflow.timeout")
+        {
+            approval.PauseForReauthorization(execResult.Error.Message, execNow);
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ReauthorizationRequired: true));
+        }
+
+        approval.MarkFailed(execResult.Error.Message, execNow);
+        await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+
+        var failedRun = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
+        if (failedRun is not null && failedRun.Status is WorkflowStatus.Running or WorkflowStatus.WaitingForApproval)
+        {
+            failedRun.Fail(execNow);
+            await workflowRunRepository.UpdateAsync(failedRun, cancellationToken);
+        }
+
+        broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
+        return Result.Failure<DecideApprovalOutcomeDto>(execResult.Error);
+    }
+}

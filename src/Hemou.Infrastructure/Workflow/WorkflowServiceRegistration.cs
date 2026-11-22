@@ -1,5 +1,7 @@
 using Hemou.Application.Workflow;
 using Hemou.Application.Workflow.Contracts;
+using Hemou.Domain.Workflow;
+using Hemou.Infrastructure.Workflow.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -23,13 +25,21 @@ public static class WorkflowServiceRegistration
             .ValidateOnStart();
 
         services.AddSingleton<IToolsSettingsProvider, ConfiguredToolsSettingsProvider>();
+        services.AddSingleton<IWorkflowsSettingsProvider, ConfiguredWorkflowsSettingsProvider>();
         services.AddSingleton<InMemoryToolRegistry>();
         services.AddSingleton<IToolRegistry>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
         services.AddSingleton<IReadToolCatalog>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
+        services.AddSingleton<IWorkflowToolCatalog>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
         services.AddSingleton<JsonSchemaToolArgumentValidator>();
         services.AddSingleton<IToolArgumentValidator>(sp => sp.GetRequiredService<JsonSchemaToolArgumentValidator>());
         services.AddHostedService<ToolSchemaStartupValidator>();
         services.AddSingleton<IUserToolRateLimiter, SlidingWindowUserToolRateLimiter>();
+        services.AddSingleton<ITokenLifetimeInspector, JwtTokenLifetimeInspector>();
+        services.AddSingleton<IApprovalEventBroadcaster, InMemoryApprovalEventBroadcaster>();
+        services.AddSingleton<IWorkflowRunner, AgentFrameworkWorkflowRunner>();
+        services.AddHostedService<WorkflowStartupRecoveryHostedService>();
+        services.AddSingleton<ApprovalExpirySweepService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ApprovalExpirySweepService>());
 
         var mode = configuration.GetSection(ToolsOptions.SectionName)
             .GetValue<string>(nameof(ToolsOptions.TokenForwardingMode)) ?? "PassThrough";
@@ -50,6 +60,10 @@ public static class WorkflowServiceRegistration
         services.AddScoped<IReadToolExecutor, GetChangeRequestTool>();
         services.AddScoped<CreateChangeRequestTool>();
         services.AddScoped<UpdateWorkOrderTool>();
+        services.AddScoped<IWriteToolExecutor, ApprovalWriteToolExecutor>();
+        services.AddScoped<IDocumentAclChecker, KnowledgeDocumentAclChecker>();
+        services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
+        services.AddScoped<IApprovalRequestRepository, EfApprovalRequestRepository>();
 
         return services;
     }

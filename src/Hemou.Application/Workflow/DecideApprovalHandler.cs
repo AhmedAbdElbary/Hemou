@@ -1,0 +1,359 @@
+using Hemou.Application.Identity.Contracts;
+using Hemou.Application.Workflow.Contracts;
+using Hemou.Domain.Identity;
+using Hemou.Domain.Workflow;
+using Hemou.SharedKernel;
+using Mediator;
+
+namespace Hemou.Application.Workflow;
+
+public sealed class DecideApprovalHandler(
+    IApprovalRequestRepository approvalRequestRepository,
+    IWorkflowRunRepository workflowRunRepository,
+    IToolRegistry toolRegistry,
+    IToolArgumentValidator argumentValidator,
+    IToolsSettingsProvider toolsSettingsProvider,
+    IWorkflowsSettingsProvider workflowsSettingsProvider,
+    IUserTokenExchangeStrategy tokenExchangeStrategy,
+    IWriteToolExecutor writeToolExecutor,
+    IWorkflowRunner workflowRunner,
+    IDocumentAclChecker documentAclChecker,
+    ITokenLifetimeInspector tokenLifetimeInspector,
+    ICurrentUserAccessor currentUserAccessor,
+    IUserTokenAccessor userTokenAccessor,
+    IApprovalEventBroadcaster broadcaster)
+    : ICommandHandler<DecideApprovalCommand, Result<DecideApprovalOutcomeDto>>
+{
+    public async ValueTask<Result<DecideApprovalOutcomeDto>> Handle(
+        DecideApprovalCommand command,
+        CancellationToken cancellationToken)
+    {
+        var user = currentUserAccessor.GetCurrentUser();
+        if (user is null)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.unauthorized",
+                "Authenticated user is required."));
+        }
+
+        var isApprover = user.Roles.Any(r => r is HemouRole.Approver or HemouRole.Admin);
+        if (!isApprover)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.forbidden",
+                "Approver role is required to decide approval requests."));
+        }
+
+        var approval = await approvalRequestRepository.GetByIdAsync(ApprovalId.From(command.ApprovalId), cancellationToken);
+        if (approval is null)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.approval_not_found",
+                "Approval request was not found."));
+        }
+
+        var definition = toolRegistry.Get(approval.ToolName);
+        if (definition is null)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.unknown_tool",
+                $"Tool '{approval.ToolName}' is not registered."));
+        }
+
+        var userToken = userTokenAccessor.GetAccessToken();
+        if (string.IsNullOrWhiteSpace(userToken))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.missing_user_token",
+                "User bearer token is required."));
+        }
+
+        if (!HasAllRequiredScopes(userToken, definition.RequiredScopes))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.forbidden",
+                $"Caller lacks required tool scope(s): {string.Join(", ", definition.RequiredScopes)}."));
+        }
+
+        var callerPrincipals = BuildCallerPrincipals(user.Subject, user.Roles);
+        var hasDocAccess = await documentAclChecker.HasAccessToAllAsync(
+            approval.InvolvedDocumentIds,
+            callerPrincipals,
+            cancellationToken);
+        if (!hasDocAccess)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.forbidden",
+                "Caller lacks ACL access to one or more involved documents."));
+        }
+
+        var approverPrincipal = new Principal(PrincipalKind.User, user.Subject);
+        var wfSettings = workflowsSettingsProvider.GetSettings();
+        var now = DateTimeOffset.UtcNow;
+
+        if (wfSettings.EnforceSeparationOfDuties && approverPrincipal == approval.RequesterPrincipal)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.separation_of_duties_violation",
+                "Requester cannot approve or reject their own approval request."));
+        }
+
+        if (now >= approval.ExpiresAtUtc)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.approval_expired",
+                "Approval request has expired."));
+        }
+
+        if (command.Action == ApprovalDecisionAction.Reject)
+        {
+            try
+            {
+                approval.Reject(approverPrincipal, wfSettings.EnforceSeparationOfDuties, command.DecisionNote, now);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
+            }
+
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            var runToCancel = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
+            if (runToCancel is not null &&
+                runToCancel.Status is WorkflowStatus.Running or WorkflowStatus.WaitingForApproval)
+            {
+                runToCancel.Cancel(now);
+                await workflowRunRepository.UpdateAsync(runToCancel, cancellationToken);
+            }
+
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+            return Result.Success(new DecideApprovalOutcomeDto(ApprovalDtoMapper.ToDetailDto(approval)));
+        }
+
+        var remainingLifetime = tokenLifetimeInspector.GetRemainingLifetime(userToken);
+        if (remainingLifetime.HasValue &&
+            remainingLifetime.Value < TimeSpan.FromSeconds(wfSettings.MinRemainingTokenLifetimeSeconds))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.reauthorization_required",
+                "Approver token remaining lifetime is below the minimum threshold. Reauthorize and retry."));
+        }
+
+        var toolsSettings = toolsSettingsProvider.GetSettings();
+        var resolvedTokenResult = await tokenExchangeStrategy.ResolveTokenAsync(
+            userToken,
+            toolsSettings.TargetAudience,
+            cancellationToken);
+        if (resolvedTokenResult.IsFailure)
+            return Result.Failure<DecideApprovalOutcomeDto>(resolvedTokenResult.Error);
+
+        var resolvedToken = resolvedTokenResult.Value;
+
+        if (command.Action == ApprovalDecisionAction.EditAndApprove)
+        {
+            if (string.IsNullOrWhiteSpace(command.EditedArgsJson))
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.invalid_edited_args",
+                    "EditedArgsJson is required for EditAndApprove."));
+            }
+
+            var validation = argumentValidator.Validate(definition.ParametersSchemaJson, command.EditedArgsJson);
+            if (validation.IsFailure)
+                return Result.Failure<DecideApprovalOutcomeDto>(validation.Error);
+
+            var editedDiffResult = await writeToolExecutor.BuildDiffAsync(
+                approval.ToolName,
+                command.EditedArgsJson,
+                resolvedToken,
+                cancellationToken);
+            if (editedDiffResult.IsFailure)
+                return Result.Failure<DecideApprovalOutcomeDto>(editedDiffResult.Error);
+
+            var newHash = PayloadHasher.ComputeSha256Hex(
+                approval.ToolName,
+                approval.TargetResource,
+                editedDiffResult.Value.FinalValidatedArgsJson);
+
+            try
+            {
+                approval.RequireReconfirmation(
+                    editedDiffResult.Value,
+                    newHash,
+                    command.DecisionNote ?? "Arguments edited by approver; reconfirmation required.",
+                    command.EditedArgsJson,
+                    now);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
+            }
+
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ReconfirmationRequired: true));
+        }
+
+        var currentDiffResult = await writeToolExecutor.BuildDiffAsync(
+            approval.ToolName,
+            approval.Diff.FinalValidatedArgsJson,
+            resolvedToken,
+            cancellationToken);
+        if (currentDiffResult.IsFailure)
+            return Result.Failure<DecideApprovalOutcomeDto>(currentDiffResult.Error);
+
+        var currentDiff = currentDiffResult.Value;
+        if (approval.Diff.TargetVersionETag is not null &&
+            !string.Equals(approval.Diff.TargetVersionETag, currentDiff.TargetVersionETag, StringComparison.Ordinal))
+        {
+            var driftHash = PayloadHasher.ComputeSha256Hex(
+                approval.ToolName,
+                approval.TargetResource,
+                currentDiff.FinalValidatedArgsJson);
+
+            approval.RequireReconfirmation(
+                currentDiff,
+                driftHash,
+                $"Target version drifted from {approval.Diff.TargetVersionETag} to {currentDiff.TargetVersionETag}.",
+                null,
+                now);
+
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ReconfirmationRequired: true));
+        }
+
+        var expectedRowVersion = approval.RowVersion;
+        try
+        {
+            if (command.Action == ApprovalDecisionAction.Confirm)
+                approval.ConfirmReconfirmation(approverPrincipal, currentDiff.TargetVersionETag, wfSettings.EnforceSeparationOfDuties, command.DecisionNote, now);
+            else
+                approval.ClaimForExecution(approverPrincipal, currentDiff.TargetVersionETag, wfSettings.EnforceSeparationOfDuties, command.DecisionNote, now);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
+        }
+
+        var claimed = await approvalRequestRepository.TryClaimAsync(approval, expectedRowVersion, cancellationToken);
+        if (!claimed)
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.concurrent_claim_conflict",
+                "Approval request was already claimed or modified concurrently."));
+        }
+
+        broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+
+        return await DispatchAndFinalizeAsync(
+            approval,
+            approverPrincipal,
+            resolvedToken,
+            cancellationToken);
+    }
+
+    private async Task<Result<DecideApprovalOutcomeDto>> DispatchAndFinalizeAsync(
+        ApprovalRequest approval,
+        Principal executorPrincipal,
+        string resolvedToken,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedToken, cancellationToken);
+
+        if (execResult.IsSuccess)
+        {
+            approval.MarkExecuted(executorPrincipal, now);
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+
+            var run = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
+            if (run is not null)
+            {
+                if (run.Status == WorkflowStatus.WaitingForApproval)
+                    run.Resume(now);
+
+                var finalState = await workflowRunner.ResumeAndCompleteAsync(run, execResult.Value.ResponseJson, cancellationToken);
+                run.Complete(finalState, now);
+                await workflowRunRepository.UpdateAsync(run, cancellationToken);
+            }
+
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ExecutionResponseJson: execResult.Value.ResponseJson));
+        }
+
+        var errorCode = execResult.Error.Code;
+
+        if (errorCode == "workflow.upstream_precondition_failed")
+        {
+            var freshDiffResult = await writeToolExecutor.BuildDiffAsync(
+                approval.ToolName,
+                approval.Diff.FinalValidatedArgsJson,
+                resolvedToken,
+                cancellationToken);
+            if (freshDiffResult.IsSuccess)
+            {
+                var freshHash = PayloadHasher.ComputeSha256Hex(
+                    approval.ToolName,
+                    approval.TargetResource,
+                    freshDiffResult.Value.FinalValidatedArgsJson);
+                approval.RequireReconfirmation(
+                    freshDiffResult.Value,
+                    freshHash,
+                    "Upstream precondition failed (412); target changed before execution.",
+                    null,
+                    now);
+                await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+                broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+                return Result.Success(new DecideApprovalOutcomeDto(
+                    ApprovalDtoMapper.ToDetailDto(approval),
+                    ReconfirmationRequired: true));
+            }
+        }
+
+        if (errorCode is "workflow.upstream_unauthorized" or "workflow.upstream_error" or "workflow.timeout")
+        {
+            approval.PauseForReauthorization(execResult.Error.Message, now);
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(approval),
+                ReauthorizationRequired: true));
+        }
+
+        approval.MarkFailed(execResult.Error.Message, now);
+        await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+
+        var failedRun = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
+        if (failedRun is not null && failedRun.Status is WorkflowStatus.Running or WorkflowStatus.WaitingForApproval)
+        {
+            failedRun.Fail(now);
+            await workflowRunRepository.UpdateAsync(failedRun, cancellationToken);
+        }
+
+        broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
+        return Result.Failure<DecideApprovalOutcomeDto>(execResult.Error);
+    }
+
+    private static bool HasAllRequiredScopes(string bearerToken, IReadOnlyList<string> requiredScopes)
+    {
+        if (requiredScopes.Count == 0)
+            return true;
+
+        var tokenScopes = JwtScopeReader.ExtractScopes(bearerToken);
+        return requiredScopes.All(s => tokenScopes.Contains(s));
+    }
+
+    private static IReadOnlyList<string> BuildCallerPrincipals(string subject, IReadOnlyCollection<HemouRole> roles)
+    {
+        var list = new List<string>(1 + roles.Count) { $"user:{subject}" };
+        foreach (var role in roles)
+            list.Add($"role:{role}");
+        return list;
+    }
+}

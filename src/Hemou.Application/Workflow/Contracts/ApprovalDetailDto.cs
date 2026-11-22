@@ -1,0 +1,25 @@
+namespace Hemou.Application.Workflow.Contracts;
+
+public sealed record ApprovalDetailDto(
+    Guid Id,
+    Guid WorkflowRunId,
+    string ToolName,
+    string TargetResource,
+    string? TargetVersionETag,
+    string BeforeStateJson,
+    string AfterStateJson,
+    string FinalValidatedArgsJson,
+    string? EditedArgsJson,
+    IReadOnlyList<Guid> InvolvedDocumentIds,
+    string Status,
+    string RequesterPrincipal,
+    string? ApproverPrincipal,
+    string? ExecutorPrincipal,
+    string IdempotencyKey,
+    string PayloadHash,
+    DateTimeOffset? ExecutionIntentRecordedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset? DecidedAtUtc,
+    DateTimeOffset? ExecutedAtUtc,
+    string? DecisionNote);
