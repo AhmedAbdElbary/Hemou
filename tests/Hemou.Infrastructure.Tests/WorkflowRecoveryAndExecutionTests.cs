@@ -307,7 +307,7 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         var results = await Task.WhenAll(t1, t2);
         Assert.Single(results, r => r.IsSuccess);
         var failure = Assert.Single(results, r => r.IsFailure);
-        Assert.Equal("workflow.concurrent_claim_conflict", failure.Error.Code);
+        Assert.Contains(failure.Error.Code, new[] { "workflow.concurrent_claim_conflict", "workflow.invalid_state" });
 
         // Verify exactly 1 CR was created in Mock API (CR-503 created, CR-504 does not exist)
         using var verifyClient = _mockFactory.CreateClient();

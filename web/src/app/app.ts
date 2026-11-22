@@ -22,6 +22,6 @@ export class App {
   );
 
   protected readonly canAccessApprovals = computed(() =>
-    this.auth.hasAnyRole(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin']),
+    this.auth.hasAnyRole(['Approver', 'Admin']),
   );
 }

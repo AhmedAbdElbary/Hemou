@@ -24,7 +24,7 @@ export const routes: Routes = [
   },
   {
     path: 'approvals',
-    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    canActivate: [roleGuard(['Approver', 'Admin'])],
     loadComponent: () =>
       import('./features/approvals/approvals-inbox/approvals-inbox.component').then((m) => m.ApprovalsInboxComponent),
   },

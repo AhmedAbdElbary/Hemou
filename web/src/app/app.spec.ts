@@ -21,6 +21,11 @@ describe('App', () => {
     let links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
     expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library']);
 
+    auth.setTestSession('eng-1', ['Engineer']);
+    fixture.detectChanges();
+    links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library']);
+
     auth.setTestSession('admin-1', ['Admin']);
     fixture.detectChanges();
 
