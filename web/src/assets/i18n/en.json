@@ -25,7 +25,8 @@
       "requestFailedPrefix": "Request failed (HTTP",
       "unreachable": "Could not reach the Hemou API. Check that the backend is running and try again.",
       "streamGeneric": "Something went wrong while streaming the response.",
-      "noDetails": "No details provided."
+      "noDetails": "No details provided.",
+      "sessionExpiredMidStream": "Your session expired while streaming. Please sign in again."
     },
     "filters": {
       "documentType": "Document type",

@@ -103,11 +103,16 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
         using var secDocResp = await client.GetAsync($"/api/knowledge/documents/{docBId}");
         Assert.Equal(HttpStatusCode.NotFound, secDocResp.StatusCode);
 
-        // Chunks on restricted doc return 404; chunks on accessible doc succeed
-        using var secChunksResp = await client.GetAsync($"/api/knowledge/documents/{docBId}/chunks");
+        // Chunks on restricted doc return 404; chunks on accessible doc succeed (Admin + ACL)
+        using var adminClient = factory.CreateClient();
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("admin-chunks-1", ["Admin"], ["engineering"]));
+
+        using var secChunksResp = await adminClient.GetAsync($"/api/knowledge/documents/{docBId}/chunks");
         Assert.Equal(HttpStatusCode.NotFound, secChunksResp.StatusCode);
 
-        using var pubChunksResp = await client.GetAsync($"/api/knowledge/documents/{docAId}/chunks");
+        using var pubChunksResp = await adminClient.GetAsync($"/api/knowledge/documents/{docAId}/chunks");
         Assert.Equal(HttpStatusCode.OK, pubChunksResp.StatusCode);
 
         // Revision history on accessible doc omits restricted sibling

@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
+import { I18nService } from '../i18n/i18n.service';
 import { ChatStreamEvent } from './chat-stream-event';
 import { ChatStreamHttpError } from './chat-stream-http-error';
 import { SseParser } from './sse-parser';
@@ -16,6 +17,7 @@ export interface ChatFilterOptions {
 })
 export class ChatStreamService {
   private readonly auth = inject(AuthService);
+  private readonly i18n = inject(I18nService);
   private readonly url = `${environment.apiBaseUrl}/api/chat/stream`;
 
   async *stream(
@@ -50,11 +52,17 @@ export class ChatStreamService {
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const parser = new SseParser();
     let receivedTerminalEvent = false;
+    let handledSessionExpiry = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
           if (!receivedTerminalEvent) {
+            if (!signal?.aborted && (await this.auth.isCurrentTokenExpiredOrMissing())) {
+              handledSessionExpiry = true;
+              this.auth.promptRelogin();
+              throw new Error(this.i18n.t('chat.errors.sessionExpiredMidStream'));
+            }
             throw new Error('The chat stream ended unexpectedly without a completion event.');
           }
           return;
@@ -66,6 +74,12 @@ export class ChatStreamService {
           yield event;
         }
       }
+    } catch (err) {
+      if (!handledSessionExpiry && !signal?.aborted && (await this.auth.isCurrentTokenExpiredOrMissing())) {
+        this.auth.promptRelogin();
+        throw new Error(this.i18n.t('chat.errors.sessionExpiredMidStream'));
+      }
+      throw err;
     } finally {
       reader.cancel().catch(() => undefined);
     }

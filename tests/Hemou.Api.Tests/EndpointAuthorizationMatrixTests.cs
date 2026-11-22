@@ -189,9 +189,72 @@ public sealed class EndpointAuthorizationMatrixTests(ApiPostgresFixture postgres
             new { allowedPrincipals = new[] { "user:admin-sub", "group:restricted-docs" } });
         Assert.Equal(HttpStatusCode.NoContent, overrideResp.StatusCode);
 
-        // Now Admin can read the document
+        // Now Admin can read the document and chunks
         Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync($"/api/knowledge/documents/{docId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync($"/api/knowledge/documents/{docId}/chunks")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await adminClient.GetAsync($"/api/knowledge/documents/{docId}/download")).StatusCode);
+    }
+
+    public static IEnumerable<object[]> FiveRoleRouteMatrix()
+    {
+        var id = Guid.Empty;
+        var allRoles = new[] { "Reader", "Engineer", "DocumentController", "Approver", "Admin" };
+        var docCtrlOrAdmin = new HashSet<string>(StringComparer.Ordinal) { "DocumentController", "Admin" };
+        var adminOnly = new HashSet<string>(StringComparer.Ordinal) { "Admin" };
+
+        var routes = new (string Method, string Path, ISet<string>? AllowedRoles)[]
+        {
+            ("GET", "/api/me", null),
+            ("GET", "/api/knowledge/documents", null),
+            ("GET", $"/api/knowledge/documents/{id}", null),
+            ("GET", $"/api/knowledge/documents/{id}/chunks", adminOnly),
+            ("GET", $"/api/knowledge/documents/{id}/preview", null),
+            ("GET", $"/api/knowledge/documents/{id}/download", null),
+            ("POST", "/api/knowledge/documents/reprocess", adminOnly),
+            ("PUT", $"/api/knowledge/documents/{id}/acl", adminOnly),
+            ("GET", "/api/review/items", docCtrlOrAdmin),
+            ("POST", $"/api/review/items/{id}/decision", docCtrlOrAdmin),
+            ("POST", "/api/ingestion/uploads", docCtrlOrAdmin),
+            ("POST", "/api/ingestion/jobs", adminOnly),
+            ("GET", "/api/ingestion/jobs", adminOnly),
+            ("GET", $"/api/ingestion/jobs/{id}", adminOnly),
+            ("POST", "/api/chat/stream", null),
+            ("GET", "/api/chat/conversations", null),
+            ("GET", $"/api/chat/conversations/{id}", null),
+            ("PATCH", $"/api/chat/conversations/{id}", null),
+            ("DELETE", $"/api/chat/conversations/{id}", null)
+        };
+
+        foreach (var (method, path, allowed) in routes)
+        {
+            foreach (var role in allRoles)
+            {
+                var expectAllowed = allowed is null || allowed.Contains(role);
+                yield return [method, path, role, expectAllowed];
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FiveRoleRouteMatrix))]
+    public async Task AllProtectedRoutes_EnforceExactRbacPolicyAcrossAllFiveRoles(
+        string method,
+        string path,
+        string role,
+        bool expectPolicyAllowed)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = ConfigureMatrixFactory(baseFactory);
+        using var client = CreateClientWithToken(factory, $"user-{role}", [role], ["operations"]);
+
+        using var req = BuildRequest(method, path);
+        using var resp = await client.SendAsync(req);
+
+        Assert.NotEqual(HttpStatusCode.Unauthorized, resp.StatusCode);
+        if (expectPolicyAllowed)
+            Assert.NotEqual(HttpStatusCode.Forbidden, resp.StatusCode);
+        else
+            Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
     }
 
     [Fact]

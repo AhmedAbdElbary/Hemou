@@ -1,7 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { setupMockOidc, signInWithMockOidc } from './oidc-auth.fixture';
 
 // US-4 smoke test: "Show all drawings for pump skid P-101"
 test('US-4: filters document library by Drawing type and pump skid P-101', async ({ page }) => {
+  await setupMockOidc(page, ['Reader'], 'reader');
+  await page.route('**/api/chat/conversations', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
   const allDocs = [
     {
       id: 'doc-p101-1',
@@ -60,7 +65,8 @@ test('US-4: filters document library by Drawing type and pump skid P-101', async
     });
   });
 
-  await page.goto('/library');
+  await signInWithMockOidc(page, 'reader');
+  await page.locator('nav a[href="/library"]').click();
   await expect(page.locator('table tbody tr')).toHaveCount(2);
 
   await page.getByLabel('Filter by document type').selectOption('Drawing');

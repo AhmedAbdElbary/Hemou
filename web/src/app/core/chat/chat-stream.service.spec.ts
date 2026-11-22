@@ -10,6 +10,7 @@ describe('ChatStreamService', () => {
     getValidAccessToken: ReturnType<typeof vi.fn>;
     forceRefreshToken: ReturnType<typeof vi.fn>;
     promptRelogin: ReturnType<typeof vi.fn>;
+    isCurrentTokenExpiredOrMissing: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -17,6 +18,7 @@ describe('ChatStreamService', () => {
       getValidAccessToken: vi.fn().mockResolvedValue('jwt-token-initial'),
       forceRefreshToken: vi.fn().mockResolvedValue('jwt-token-refreshed'),
       promptRelogin: vi.fn(),
+      isCurrentTokenExpiredOrMissing: vi.fn().mockResolvedValue(false),
     };
 
     TestBed.configureTestingModule({
@@ -110,6 +112,31 @@ describe('ChatStreamService', () => {
     }).rejects.toThrow();
 
     expect(mockAuth.forceRefreshToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces localized session-expired error and prompts re-login without re-POSTing on mid-stream disconnect', async () => {
+    let fetchCount = 0;
+    mockAuth.isCurrentTokenExpiredOrMissing.mockResolvedValue(true);
+    globalThis.fetch = async () => {
+      fetchCount++;
+      return mockSseResponse(['event: delta\ndata: {"type":"delta","content":"Partial"}\n\n']);
+    };
+
+    const events: ChatStreamEvent[] = [];
+    let caught: unknown;
+    try {
+      for await (const event of service.stream('c1', 'hi')) {
+        events.push(event);
+      }
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(fetchCount).toBe(1);
+    expect(mockAuth.forceRefreshToken).not.toHaveBeenCalled();
+    expect(mockAuth.promptRelogin).toHaveBeenCalledTimes(1);
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain('session expired');
   });
 
   it('never uses EventSource (uses fetch with Authorization header)', async () => {

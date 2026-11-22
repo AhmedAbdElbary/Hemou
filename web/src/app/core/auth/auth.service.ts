@@ -95,6 +95,15 @@ export class AuthService {
     return token;
   }
 
+  async isCurrentTokenExpiredOrMissing(): Promise<boolean> {
+    if (!this.oidc) {
+      return !this.isAuthenticated();
+    }
+
+    const token = await firstValueFrom(this.oidc.getAccessToken());
+    return !token || this.isTokenExpiringSoon(token);
+  }
+
   async forceRefreshToken(): Promise<string | null> {
     if (!this.oidc) {
       this.promptRelogin();
