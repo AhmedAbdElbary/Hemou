@@ -561,6 +561,30 @@ public sealed class StreamChatReplyHandler(
             catch (Exception ex)
             {
                 await updates.DisposeAsync();
+                if (bufferedUpdates.Any(u => !string.IsNullOrEmpty(u.Text)))
+                {
+                    var remainingOnErr = new List<ChatResponseUpdate>();
+                    foreach (var u in bufferedUpdates)
+                    {
+                        if (firstToken is null && !string.IsNullOrEmpty(u.Text))
+                            firstToken = u.Text;
+                        else
+                            remainingOnErr.Add(u);
+                    }
+
+                    if (persistUserTurnAsync is not null)
+                        await persistUserTurnAsync(cancellationToken);
+
+                    return StreamChatReplyResult.Started(
+                        new BufferedAsyncEnumerator(remainingOnErr, ex),
+                        firstToken,
+                        modelId,
+                        conversationId,
+                        citations,
+                        persistAssistantTurnAsync,
+                        toolCallEvents);
+                }
+
                 logger.LogError(ex, "AI provider failed before the first token was streamed.");
                 return StreamChatReplyResult.FailedBeforeFirstToken(ex);
             }
@@ -767,7 +791,9 @@ public sealed class StreamChatReplyHandler(
         return lo == 0 ? marker.TrimStart() : text[..lo] + marker;
     }
 
-    private sealed class BufferedAsyncEnumerator(IReadOnlyList<ChatResponseUpdate> items)
+    private sealed class BufferedAsyncEnumerator(
+        IReadOnlyList<ChatResponseUpdate> items,
+        Exception? trailingException = null)
         : IAsyncEnumerator<ChatResponseUpdate>
     {
         private int _index = -1;
@@ -777,7 +803,11 @@ public sealed class StreamChatReplyHandler(
         public ValueTask<bool> MoveNextAsync()
         {
             _index++;
-            return ValueTask.FromResult(_index < items.Count);
+            if (_index < items.Count)
+                return ValueTask.FromResult(true);
+            if (trailingException is not null)
+                throw trailingException;
+            return ValueTask.FromResult(false);
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

@@ -29,6 +29,7 @@ public sealed class ChatStreamEndpointTests
 
         return baseFactory.WithWebHostBuilder(b =>
         {
+            b.UseSetting("Hemou:Chat:MaxToolCallsPerTurn", "0");
             if (!string.IsNullOrWhiteSpace(aiEndpoint))
                 b.UseSetting("Hemou:Ai:Endpoint", aiEndpoint);
 

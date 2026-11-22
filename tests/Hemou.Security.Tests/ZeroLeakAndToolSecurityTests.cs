@@ -63,7 +63,7 @@ public sealed class ZeroLeakAndToolSecurityTests : IAsyncLifetime
         Assert.DoesNotContain(restrictedDocId.ToString(), listBody, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Restricted Pump Spec", listBody, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(HttpStatusCode.NotFound, (await opsClient.GetAsync($"/api/knowledge/documents/{restrictedDocId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await opsClient.GetAsync($"/api/knowledge/documents/{restrictedDocId}/chunks")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await opsClient.GetAsync($"/api/knowledge/documents/{restrictedDocId}/chunks")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await opsClient.GetAsync($"/api/knowledge/documents/{restrictedDocId}/preview")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await opsClient.GetAsync($"/api/knowledge/documents/{restrictedDocId}/download")).StatusCode);
 
