@@ -1,5 +1,5 @@
 import { SafeHtml } from '@angular/platform-browser';
-import { CitationEventDto, ToolCallEventDto } from './chat-stream-event';
+import { ApprovalRequiredEventDto, CitationEventDto, ToolCallEventDto } from './chat-stream-event';
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -7,6 +7,7 @@ export interface ChatMessage {
   renderedHtml?: SafeHtml;
   citations?: CitationEventDto[];
   toolCalls?: ToolCallEventDto[];
+  approvalRequired?: ApprovalRequiredEventDto;
   isError?: boolean;
   isRedacted?: boolean;
   stopped?: boolean;

@@ -1,3 +1,4 @@
+using Hemou.Application.Workflow.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,6 +14,8 @@ public static class KnowledgeQueriesServiceRegistration
             .Bind(configuration.GetSection(LibraryQueryOptions.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
+
+        services.AddScoped<IDocumentAclChecker, KnowledgeDocumentAclChecker>();
 
         return services;
     }

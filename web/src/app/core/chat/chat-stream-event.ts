@@ -19,11 +19,24 @@ export interface ToolCallEventDto {
   status: string;
 }
 
+export interface ApprovalRequiredEventDto {
+  approvalId: string;
+  workflowRunId: string;
+  toolName: string;
+  targetResource: string;
+  targetVersionETag?: string | null;
+  beforeStateJson: string;
+  afterStateJson: string;
+  expiresAtUtc: string;
+  status: string;
+}
+
 export interface ChatStreamEvent {
-  type: 'delta' | 'citation' | 'tool_call' | 'done' | 'error';
+  type: 'delta' | 'citation' | 'tool_call' | 'approval_required' | 'done' | 'error';
   content?: string;
   modelId?: string;
   citation?: CitationEventDto;
   toolCall?: ToolCallEventDto;
+  approvalRequired?: ApprovalRequiredEventDto;
   conversationId?: string;
 }

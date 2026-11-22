@@ -63,6 +63,7 @@
   "nav": {
     "chat": "Chat",
     "library": "Library",
+    "approvals": "Approvals",
     "review": "Review",
     "jobs": "Jobs"
   },
@@ -85,5 +86,38 @@
     "prefix": "Tool",
     "statusSucceeded": "Succeeded",
     "statusFailed": "Failed"
+  },
+  "approvals": {
+    "inboxTitle": "Approvals Inbox",
+    "pendingTab": "Pending",
+    "historyTab": "History",
+    "loading": "Loading approvals…",
+    "empty": "No approval requests found.",
+    "version": "Version",
+    "requester": "Requester",
+    "expires": "Expires in",
+    "viewWorkflow": "View workflow",
+    "beforeState": "Before",
+    "afterState": "After",
+    "executedResult": "Execution result",
+    "reconfirmationNotice": "Diff updated (edited or target version drifted). Review the new diff and confirm to execute.",
+    "reauthorizationNotice": "Session reauthorization is required before this approved action can be retried.",
+    "editedArgsLabel": "Edited arguments (JSON)",
+    "decisionNoteLabel": "Decision note",
+    "decisionNotePlaceholder": "Optional decision note",
+    "approve": "Approve",
+    "editAndApprove": "Edit & Approve",
+    "submitEdit": "Save edit & review diff",
+    "confirm": "Confirm",
+    "reject": "Reject",
+    "reauthorizeAndRetry": "Reauthorize & Retry",
+    "sodRequesterHint": "Separation of duties: you requested this action, so another Approver must decide it.",
+    "reauthorizeFailed": "Could not refresh your session token. Please sign in again.",
+    "actionFailed": "Approval decision failed.",
+    "backToInbox": "Back to Approvals",
+    "workflowTitle": "Workflow Run",
+    "workflowNotFound": "Workflow run not found or access denied.",
+    "status": "Status",
+    "stepsHeading": "Steps"
   }
 }

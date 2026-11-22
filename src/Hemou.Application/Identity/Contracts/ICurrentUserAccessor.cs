@@ -9,4 +9,16 @@ public interface ICurrentUserAccessor
     AuthenticatedUser? GetCurrentUser();
 
     AuthenticatedUser GetRequiredUser();
+
+    CallerIdentityDto? GetCurrentCallerIdentity()
+    {
+        var user = GetCurrentUser();
+        if (user is null)
+            return null;
+
+        return new CallerIdentityDto(
+            user.Subject,
+            user.Roles.Select(r => r.ToString()).ToArray(),
+            user.AllPrincipals.Select(p => p.ToString()).ToArray());
+    }
 }

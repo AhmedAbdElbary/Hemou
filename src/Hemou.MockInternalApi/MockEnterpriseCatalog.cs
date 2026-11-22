@@ -84,6 +84,10 @@ public sealed class MockEnterpriseCatalog
             new DateOnly(2026, 10, 28))
     ];
 
+    public IReadOnlyList<AssetRecord> ListAllAssets() => Assets;
+
+    public IReadOnlyList<ChangeRequestRecord> ListAllChangeRequests() => ChangeRequests;
+
     public AssetRecord? GetAsset(string tag) =>
         Assets.FirstOrDefault(a => string.Equals(a.Tag, tag, StringComparison.OrdinalIgnoreCase));
 

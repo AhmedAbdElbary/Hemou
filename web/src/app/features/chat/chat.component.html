@@ -31,6 +31,9 @@
           @if (message.toolCalls?.length) {
             <app-tool-call-badge [toolCalls]="message.toolCalls!" />
           }
+          @if (message.approvalRequired) {
+            <app-approval-card [initialEvent]="message.approvalRequired" />
+          }
           @if (message.isRedacted) {
             <div class="redacted-banner" role="status">{{ i18n.t('chat.redactedNotice') }}</div>
           } @else if (message.text) {

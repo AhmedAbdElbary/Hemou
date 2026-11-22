@@ -29,3 +29,16 @@
 5. **Safe File Handling & Download Hardening:**
    - `POST /api/ingestion/uploads` enforces `RequestSizeLimit` / `MultipartBodyLengthLimit` and `MaxUploadBytes` (`413`), magic-byte sniffing (`MagicByteContentSniffer`, `415` on spoofed extension or denied/unsupported format), and SHA-256 content-addressed storage.
    - Downloads stream with `Content-Disposition: attachment` (sanitized filename, RFC 5987), stored `Content-Type`, and `X-Content-Type-Options: nosniff`.
+
+6. **M5 Workflow Approval Gate, Separation of Duties & SSE Authorization (`QA-2`):**
+   - `Write`-classified tools (`create_change_request`, `update_work_order`) never execute inline during chat; `StartWorkflowCommand` persists a `WaitingForApproval` `WorkflowRun` and `Pending` `ApprovalRequest` bound to a canonical `PayloadHash` (`PayloadHasher`) and `IdempotencyKey`.
+   - `IWriteToolExecutor` rejects any `ApprovalRequest` not in `DispatchPending`.
+   - `DecideApprovalCommand` and `ReauthorizeApprovalCommand` enforce `Approver` role, required tool write scope (`changerequests:write` / `workorders:write`, mapped only to `Approver` and `Admin` in `hemou-realm.json`), `IDocumentAclChecker` on every `involved_document_id`, `MinRemainingTokenLifetimeSeconds`, and Separation of Duties (`403` when `EnforceSeparationOfDuties=true` and `approver == requester`).
+   - `EditAndApprove` forbids target-resource retargeting (`400 workflow.target_change_forbidden`), re-validates JSON schema, and transitions to `ReconfirmationRequired` requiring an explicit `Confirm` call.
+   - All `Approve`, `EditAndApprove`, `Confirm`, `Reject`, and `Reauthorize` requests bind to `ExpectedRowVersion` and `ExpectedPayloadHash` (`409 workflow.stale_confirmation` with refreshed `ApprovalDetailDto` on mismatch).
+   - `DispatchAttemptedAtUtc` prohibits first dispatch after `ExpiresAtUtc` while permitting idempotent outcome reconciliation for already-dispatched requests.
+   - Resolved/exchanged dispatch tokens are re-validated (scopes, `exp` claim, `MinRemainingTokenLifetimeSeconds`) immediately before HTTP dispatch, failing closed to `AwaitingReauthorization`.
+   - `GET /api/approvals` returns `200 OK` with an ACL-filtered list; `GET /api/approvals/{id}` and `GET /api/workflows/{id}` return `404` for unauthorized callers (preventing existence leaks).
+   - `GET /api/approvals/stream` requires `Authorization: Bearer` header (rejecting `access_token` query parameters with `401`), terminates at the caller's JWT `exp`, and re-evaluates caller ownership or (`Approver` ∧ tool write scope ∧ document ACL) **per event** on both live delivery and `Last-Event-ID` replay.
+   - Zero bearer or refresh tokens are persisted in `workflow.*` tables (`SerializedAgentState` enforces a recursive JSON property-name denylist and JWT regex).
+   - `Hemou.MockInternalApi` enforces `If-Match` (`428` missing, `412` stale) and commits mutations + `(idempotency_key, operation, payload_hash)` in a single SQLite transaction (`422` on conflicting payload reuse).

@@ -9,6 +9,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<MockEnterpriseCatalog>();
+builder.Services.AddOptions<MockInternalApiStorageOptions>()
+    .Bind(builder.Configuration.GetSection(MockInternalApiStorageOptions.SectionName));
+builder.Services.AddSingleton<SqliteEnterpriseStore>();
 
 builder.Services.AddOptions<MockInternalApiAuthOptions>()
     .Bind(builder.Configuration.GetSection(MockInternalApiAuthOptions.SectionName))
@@ -51,7 +54,9 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy("RequireAssetsRead", policy => ConfigureScopePolicy(policy, MockInternalApiScopes.AssetsRead))
     .AddPolicy("RequireWorkOrdersRead", policy => ConfigureScopePolicy(policy, MockInternalApiScopes.WorkOrdersRead))
-    .AddPolicy("RequireChangeRequestsRead", policy => ConfigureScopePolicy(policy, MockInternalApiScopes.ChangeRequestsRead));
+    .AddPolicy("RequireWorkOrdersWrite", policy => ConfigureScopePolicy(policy, MockInternalApiScopes.WorkOrdersWrite))
+    .AddPolicy("RequireChangeRequestsRead", policy => ConfigureScopePolicy(policy, MockInternalApiScopes.ChangeRequestsRead))
+    .AddPolicy("RequireChangeRequestsWrite", policy => ConfigureScopePolicy(policy, MockInternalApiScopes.ChangeRequestsWrite));
 
 var app = builder.Build();
 
@@ -62,22 +67,116 @@ app.UseAuthorization();
 app.MapGet("/health", () => Results.Ok(new { Service = "Hemou.MockInternalApi", Status = "Healthy" }))
     .AllowAnonymous();
 
-app.MapGet("/assets/{tag}", (string tag, MockEnterpriseCatalog catalog) =>
+app.MapGet("/assets/{tag}", async (string tag, SqliteEnterpriseStore store, HttpResponse response, CancellationToken ct) =>
 {
-    var asset = catalog.GetAsset(tag);
-    return asset is null ? Results.NotFound() : Results.Ok(asset);
+    var asset = await store.GetAssetAsync(tag, ct);
+    if (asset is null)
+        return Results.NotFound();
+
+    response.Headers.ETag = asset.ETag;
+    return Results.Ok(asset.Record);
 }).RequireAuthorization("RequireAssetsRead");
 
-app.MapGet("/work-orders", (string? assetTag, MockEnterpriseCatalog catalog) =>
+app.MapGet("/work-orders", async (string? assetTag, SqliteEnterpriseStore store, HttpResponse response, CancellationToken ct) =>
 {
-    return Results.Ok(catalog.ListWorkOrders(assetTag));
+    var result = await store.ListWorkOrdersAsync(assetTag, ct);
+    response.Headers.ETag = result.ETag;
+    return Results.Ok(result.Record);
 }).RequireAuthorization("RequireWorkOrdersRead");
 
-app.MapGet("/change-requests/{id}", (string id, MockEnterpriseCatalog catalog) =>
+app.MapGet("/work-orders/{id}", async (string id, SqliteEnterpriseStore store, HttpResponse response, CancellationToken ct) =>
 {
-    var cr = catalog.GetChangeRequest(id);
-    return cr is null ? Results.NotFound() : Results.Ok(cr);
+    var wo = await store.GetWorkOrderAsync(id, ct);
+    if (wo is null)
+        return Results.NotFound();
+
+    response.Headers.ETag = wo.ETag;
+    return Results.Ok(wo.Record);
+}).RequireAuthorization("RequireWorkOrdersRead");
+
+app.MapGet("/change-requests/{id}", async (string id, SqliteEnterpriseStore store, HttpResponse response, CancellationToken ct) =>
+{
+    var cr = await store.GetChangeRequestAsync(id, ct);
+    if (cr is null)
+        return Results.NotFound();
+
+    response.Headers.ETag = cr.ETag;
+    return Results.Ok(cr.Record);
 }).RequireAuthorization("RequireChangeRequestsRead");
+
+app.MapPost("/change-requests", async (
+    CreateChangeRequestBody body,
+    HttpRequest request,
+    HttpResponse response,
+    ClaimsPrincipal user,
+    SqliteEnterpriseStore store,
+    CancellationToken ct) =>
+{
+    if (!request.Headers.TryGetValue("Idempotency-Key", out var keyValues) ||
+        string.IsNullOrWhiteSpace(keyValues.ToString()))
+    {
+        return Results.Problem(
+            title: "Missing Idempotency-Key",
+            detail: "The Idempotency-Key header is required for write operations.",
+            statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    if (string.IsNullOrWhiteSpace(body.AssetTag) ||
+        string.IsNullOrWhiteSpace(body.Title) ||
+        string.IsNullOrWhiteSpace(body.Summary))
+    {
+        return Results.Problem(
+            title: "Invalid Request",
+            detail: "AssetTag, Title, and Summary are required.",
+            statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    var callerSubject = user.FindFirstValue("sub") ?? "unknown";
+    var result = await store.CreateChangeRequestAsync(keyValues.ToString().Trim(), body, callerSubject, ct);
+    if (!string.IsNullOrWhiteSpace(result.ETag))
+        response.Headers.ETag = result.ETag;
+
+    return Results.Content(result.ResponseJson, "application/json", statusCode: result.StatusCode);
+}).RequireAuthorization("RequireChangeRequestsWrite");
+
+app.MapPatch("/work-orders/{id}", async (
+    string id,
+    PatchWorkOrderBody body,
+    HttpRequest request,
+    HttpResponse response,
+    SqliteEnterpriseStore store,
+    CancellationToken ct) =>
+{
+    if (!request.Headers.TryGetValue("If-Match", out var ifMatchValues) ||
+        string.IsNullOrWhiteSpace(ifMatchValues.ToString()))
+    {
+        return Results.Problem(
+            title: "Precondition Required",
+            detail: "The If-Match header is required for PATCH operations.",
+            statusCode: StatusCodes.Status428PreconditionRequired);
+    }
+
+    if (!request.Headers.TryGetValue("Idempotency-Key", out var keyValues) ||
+        string.IsNullOrWhiteSpace(keyValues.ToString()))
+    {
+        return Results.Problem(
+            title: "Missing Idempotency-Key",
+            detail: "The Idempotency-Key header is required for write operations.",
+            statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    var result = await store.UpdateWorkOrderAsync(
+        id,
+        keyValues.ToString().Trim(),
+        ifMatchValues.ToString().Trim(),
+        body,
+        ct);
+
+    if (!string.IsNullOrWhiteSpace(result.ETag))
+        response.Headers.ETag = result.ETag;
+
+    return Results.Content(result.ResponseJson, "application/json", statusCode: result.StatusCode);
+}).RequireAuthorization("RequireWorkOrdersWrite");
 
 app.Run();
 

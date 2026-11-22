@@ -8,6 +8,7 @@ import { ConversationService, ConversationSummaryDto } from '../../core/chat/con
 import { I18nService } from '../../core/i18n/i18n.service';
 import { sanitizeMarkdownToHtml } from '../../core/security/markdown-sanitizer';
 import { SourcePreviewDrawerComponent } from '../preview/source-preview-drawer/source-preview-drawer.component';
+import { ApprovalCardComponent } from '../approvals/approval-card/approval-card.component';
 import { ChatFilterBarComponent } from './chat-filter-bar/chat-filter-bar.component';
 import { CitationChipsComponent } from './citation-chips/citation-chips.component';
 import { ConversationSidebarComponent } from './conversation-sidebar/conversation-sidebar.component';
@@ -23,6 +24,7 @@ const REDACTED_MARKER = '[Content redacted: source access revoked]';
     CitationChipsComponent,
     SourcePreviewDrawerComponent,
     ToolCallBadgeComponent,
+    ApprovalCardComponent,
   ],
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.css',
@@ -192,6 +194,12 @@ export class ChatComponent implements OnInit {
           this.updateLastMessage((m) => ({
             ...m,
             toolCalls: [...(m.toolCalls ?? []), tc],
+          }));
+        } else if (event.type === 'approval_required' && event.approvalRequired) {
+          const ar = event.approvalRequired;
+          this.updateLastMessage((m) => ({
+            ...m,
+            approvalRequired: ar,
           }));
         } else if (event.type === 'citation' && event.citation) {
           const cit = event.citation;

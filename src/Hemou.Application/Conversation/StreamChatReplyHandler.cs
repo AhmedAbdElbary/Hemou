@@ -24,7 +24,8 @@ public sealed class StreamChatReplyHandler(
     AbstentionPolicy abstentionPolicy,
     IUnitOfWork unitOfWork,
     ILogger<StreamChatReplyHandler> logger,
-    IReadToolCatalog? readToolCatalog = null)
+    IReadToolCatalog? readToolCatalog = null,
+    IWorkflowToolCatalog? workflowToolCatalog = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
     private const string RedactedNotice = "[Content redacted: source access revoked]";
@@ -510,8 +511,8 @@ public sealed class StreamChatReplyHandler(
         Func<string, CancellationToken, Task>? persistAssistantTurnAsync,
         CancellationToken cancellationToken)
     {
-        var enabledTools = ragSettings.MaxToolCallsPerTurn > 0 && readToolCatalog is not null
-            ? readToolCatalog.ListEnabledReadTools()
+        var enabledTools = ragSettings.MaxToolCallsPerTurn > 0
+            ? (workflowToolCatalog?.ListEnabledTools() ?? readToolCatalog?.ListEnabledReadTools() ?? [])
             : [];
 
         var options = new ChatOptions
@@ -538,6 +539,7 @@ public sealed class StreamChatReplyHandler(
         string? firstToken = null;
         var proposedToolCalls = new List<FunctionCallContent>();
         var toolCallEvents = new List<ToolCallEventDto>();
+        var approvalRequests = new List<ApprovalRequiredEventDto>();
 
         if (enabledTools.Count > 0)
         {
@@ -612,16 +614,60 @@ public sealed class StreamChatReplyHandler(
                     conversationId,
                     citations,
                     persistAssistantTurnAsync,
-                    toolCallEvents);
+                    toolCallEvents,
+                    approvalRequests);
             }
 
             var toolPayloads = new List<(string ToolName, string Kind, string Payload)>();
             var maxCalls = Math.Max(0, ragSettings.MaxToolCallsPerTurn);
+            var involvedDocumentIds = citations?.Select(c => c.DocumentId).Distinct().ToArray() ?? [];
             foreach (var call in proposedToolCalls.Take(maxCalls))
             {
                 var argsJson = call.Arguments is null
                     ? "{}"
                     : JsonSerializer.Serialize(call.Arguments);
+
+                var descriptor = enabledTools.FirstOrDefault(t => string.Equals(t.Name, call.Name, StringComparison.OrdinalIgnoreCase));
+                if (descriptor?.IsWrite == true)
+                {
+                    var wfResult = await sender.Send(
+                        new StartWorkflowCommand(
+                            conversationId ?? Guid.NewGuid(),
+                            call.Name,
+                            argsJson,
+                            involvedDocumentIds),
+                        cancellationToken);
+
+                    if (wfResult.IsSuccess)
+                    {
+                        var dto = wfResult.Value;
+                        approvalRequests.Add(new ApprovalRequiredEventDto(
+                            dto.Id,
+                            dto.WorkflowRunId,
+                            dto.ToolName,
+                            dto.TargetResource,
+                            dto.TargetVersionETag,
+                            dto.BeforeStateJson,
+                            dto.AfterStateJson,
+                            dto.ExpiresAtUtc,
+                            dto.Status));
+                        toolCallEvents.Add(new ToolCallEventDto(
+                            call.Name,
+                            $"Submitted write tool '{call.Name}' for human approval ({dto.Id}).",
+                            "awaiting_approval"));
+                        toolPayloads.Add((call.Name, "tool_output", $"Action '{call.Name}' on '{dto.TargetResource}' paused for approval (approvalId={dto.Id})."));
+                    }
+                    else
+                    {
+                        toolCallEvents.Add(new ToolCallEventDto(
+                            call.Name,
+                            $"Write tool '{call.Name}' could not be drafted ({wfResult.Error.Code}).",
+                            "failed"));
+                        toolPayloads.Add((call.Name, "tool_error", wfResult.Error.Message));
+                    }
+
+                    continue;
+                }
 
                 var toolResult = await sender.Send(new InvokeReadToolCommand(call.Name, argsJson), cancellationToken);
                 if (toolResult.IsSuccess)
@@ -706,7 +752,7 @@ public sealed class StreamChatReplyHandler(
         if (persistUserTurnAsync is not null)
             await persistUserTurnAsync(cancellationToken);
 
-        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents);
+        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents, approvalRequests);
     }
 
     private bool RebudgetPostToolMessages(

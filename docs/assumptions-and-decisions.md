@@ -274,6 +274,95 @@ sequenceDiagram
     H->>U: SaveChangesAsync() + CommitAsync()
 ```
 
+---
+
+## Milestone M5: Assumptions and Decisions
+
+Authoritative spec: [docs/milestones/M5-workflows-approvals.md](milestones/M5-workflows-approvals.md) · ADR: [docs/adr/0009-agent-framework-workflows-and-approval-gates.md](adr/0009-agent-framework-workflows-and-approval-gates.md).
+Note: `docs/db/erd.md` is **not** edited by M5; the persistent Neon ERD session syncs migration `0009_workflows_and_approvals.sql` post-audit.
+
+| ID | Assumption / Decision | Rationale | Impact | How to Revisit |
+| :--- | :--- | :--- | :--- | :--- |
+| `M5-A1` | Mock write routes follow M4 convention (`POST /change-requests`, `PATCH /work-orders/{id}`, `GET /work-orders/{id}`) rather than `/api/...`. | Consistency with existing GET routes and `MockInternalApiClient`. | No route-prefix churn. | Add `/api` prefix or route aliases if Mock API is fronted by a gateway. |
+| `M5-A2` | Durable Mock store uses `Microsoft.Data.Sqlite` (`10.0.15`, MIT; bumped from `10.0.0` to avoid NU1903 GHSA-2m69-gcr7-jv3q on `SQLitePCLRaw.lib.e_sqlite3` `2.1.11`), seeded from `MockEnterpriseCatalog` on first run; mutation + idempotency commit in a single transaction. | Atomic mutation + idempotency across Mock restarts without an extra container. | Single-node SQLite file (`MockInternalApi:Storage:DatabasePath`). | Replace `SqliteEnterpriseStore` with Postgres/external API connector. |
+| `M5-A3` | `Microsoft.Agents.AI.Workflows` (`1.28.0`, MIT) is referenced only in `Hemou.Infrastructure` behind `IWorkflowRunner`. | Preserves Domain purity and decouples Application from preview/fast-moving AF APIs. | Zero AF types in Domain/Application. | Swap `AgentFrameworkWorkflowRunner` behind `IWorkflowRunner`. |
+| `M5-A4` | Startup recovery (`WorkflowStartupRecoveryHostedService`) never auto-dispatches: `DispatchPending` → `AwaitingReauthorization`. | Zero bearer/refresh tokens are persisted, so background dispatch is impossible and unsafe. | Requires explicit `Approver` reauthorization; Mock idempotency makes replay safe. | Keep permanent (security invariant). |
+| `M5-A5` | Atomic claim uses conditional SQL `UPDATE` on `status` + `row_version` (`TryClaimAsync`); loser gets `409 Conflict`. `EfApprovalRequestRepository.UpdateAsync` maps `DbUpdateConcurrencyException` to `ConcurrencyConflictException` (`409`). | Postgres-native optimistic concurrency without distributed locks or outbox (M6). | Concurrent decision/reject/edit races fail cleanly with `409`. | Revisit if multi-region active-active is introduced. |
+| `M5-A6` | SSE fan-out uses in-process `InMemoryApprovalEventBroadcaster` + bounded 256-event `Last-Event-ID` replay buffer. | Meets single-instance real-time push without Redis/SignalR. | Single-instance only; events lost across API restarts. | Replace with Postgres `LISTEN/NOTIFY` or Redis backplane in M11. |
+| `M5-A7` | Approver read/decide access requires `Approver`/`Admin` role ∧ tool write scope in caller token ∧ document ACL on all `involved_document_ids`. | Reuses M4 ACLs and scopes without bypassing document security. | Approvers without doc ACL or write scope are denied. | Adjust policy in `DecideApprovalHandler` / `DapperApprovalReadStore`. |
+| `M5-A8` | `payload_hash` = SHA-256 hex of canonical sorted-key JSON `{operation, target, finalArgs}` via shared `PayloadHasher` (`Hemou.SharedKernel`). | Deterministic, key-order independent, edit-sensitive. | Conflicting `Idempotency-Key` reuse returns `422`. | Version the hash envelope if canonicalization rules change. |
+| `M5-A9` | Strong ETag `"v{n}"` on Mock GET/write responses; missing `If-Match` on `PATCH` → `428`; create has `targetVersionETag = null`. | RFC 9110 / 6585 optimistic concurrency. | Stale `If-Match` returns `412` → `ReconfirmationRequired`. | Extend to `POST` if parent-resource preconditions are added. |
+| `M5-A10` | Defaults: `EnforceSeparationOfDuties=true`, `ApprovalExpiryMinutes=60`, `MinRemainingTokenLifetimeSeconds=60`, `ExpirySweepIntervalSeconds=60`, `MaxStepsPerRun=10`. | Secure by default; validated on startup via `WorkflowsOptions`. | All thresholds configurable via `Hemou:Workflows:*`. | Override per environment in `appsettings.*.json`. |
+| `M5-A11` | US-5 Playwright e2e (`web/e2e/us5-change-request.spec.ts`) uses `setupMockOidc` + deterministic API/SSE route stubs matching M3/M4 e2e. | Small local LLM tool-calling is non-deterministic in headless browser CI. | Deterministic two-context Engineer + Approver e2e. | Add live Compose smoke test in staging. |
+| `M5-A12` | Single DbUp migration `0009_workflows_and_approvals.sql` creates `workflow` schema (`workflow_runs`, `workflow_steps`, `approval_requests`). | Keeps M5 schema atomic and within spec budget. | Additive migration. | Add `0010+` for future schema changes. |
+| `M5-A13` | `docs/db/erd.md` is owned by the persistent Neon ERD session and not edited in M5. | Prevents merge conflicts with automated ERD sync. | ERD updated post-audit. | Synced by Neon ERD session. |
+| `M5-A14` | ACL filtering on `ListApprovalsQuery` / `GetApprovalDetailQuery` / `GetWorkflowRunQuery` is enforced via `IDocumentAclChecker` post-filter (no cross-context SQL joins); unauthorized detail returns `404`. | Preserves `BoundedContextIsolationTests` (`Workflow` never depends on `Knowledge` or `Retrieval`). | Over-fetch/pagination trade-off on large approval lists. | Introduce a `workflow`-owned ACL projection in M6+ if list pagination scales. |
+| `M5-A15` | **Resolved:** `AgentFrameworkWorkflowRunner` uses a 2-executor + `RequestPort` graph (`DraftStepExecutor` → `RequestPort("approval")` → `CompleteStepExecutor`), persisting the AF `ICheckpointStore<JsonElement>` state in `serialized_agent_state` (with raw JSON strings so Postgres `jsonb` preserves `$type` metadata) and restoring via `InProcessExecution.ResumeStreamingAsync` + `SendResponseAsync`. | `RunStreamingAsync` pausing at `RequestInfoEvent` + `SuperStepCompletedEvent` produces a genuine resumable AF checkpoint across fresh DI hosts. | True AF pause/resume verified with Postgres Testcontainers. | Graph can be extended with additional executors/ports as needed. |
+| `M5-A16` | All decision (`Approve`, `EditAndApprove`, `Confirm`, `Reject`) and `Reauthorize` requests bind to `ExpectedRowVersion` and `ExpectedPayloadHash`; mismatches return `409 workflow.stale_confirmation` with the refreshed `ApprovalDetailDto`. | Prevents stale client confirmations from executing another approver's unseen edits. | UI re-renders refreshed diff and requires explicit re-confirmation. | Keep permanent (security invariant). |
+| `M5-A17` | `dispatch_attempted_at` distinguishes never-dispatched `AwaitingReauthorization` (subject to `ExpiresAtUtc` and expiry sweep) from already-dispatched requests (eligible for post-expiry idempotent outcome reconciliation). | Prevents initiating a first write after the approval deadline while preserving safe recovery after lost HTTP responses. | Requires migration `0009` `dispatch_attempted_at` column. | Keep permanent (security invariant). |
+| `M5-A18` | `StartWorkflowHandler`, `DecideApprovalHandler`, and `ReauthorizeApprovalHandler` explicitly publish `DomainEventNotification`s and redacted `ApprovalDecisionAudited` notifications via `IPublisher` after persistence (no DB txn held across HTTP). | Workflow commands are not `ITransactionalCommand`, so `UnitOfWorkBehavior` does not auto-dispatch domain events. | Structured audit logs emitted without long DB transactions; durable outbox arrives in M6. | Migrate to M6 transactional outbox + hash chain. |
+| `M5-A19` | `GET /api/approvals/stream` links a `CancellationTokenSource` to the bearer JWT `exp` and re-checks remaining lifetime before every live/replayed write; Angular `ApprovalRealtimeService` reconnects with a refreshed token. | Prevents open SSE connections from outliving JWT expiration. | Short-lived tokens terminate cleanly at `exp`. | Keep permanent (security invariant). |
+| `M5-A20` | Frontend OIDC environments (`environment.ts`, `environment.development.ts`) request optional write scopes (`workorders:write`, `changerequests:write`), while Keycloak `scopeMappings` restrict them to `Approver`/`Admin`; `web/package.json` overrides `cross-spawn` to `^7.1.0` (`7.1.2`, MIT). | Enables real Keycloak Approver logins for US-5 and resolves inherited `cross-spawn` GHSA-ghv9-86vm-4v8m without downgrading Angular. | Zero Angular downgrade; 51/51 Vitest + 4/4 Playwright green. | Remove override when `@angular/cli` transitive updates. |
+
+### Deviations Recorded During M5
+
+- `Microsoft.Data.Sqlite` pinned to `10.0.15` (instead of `10.0.0`) to resolve NuGet audit `NU1903` (`GHSA-2m69-gcr7-jv3q`).
+- Added `GET /work-orders/{id}` in `Hemou.MockInternalApi` for single-record ETag lookup in `UpdateWorkOrderTool`.
+- `KeycloakRealmJsonTests` extended to resolve `optionalClientScopes` for `workorders:write` and `changerequests:write`.
+- Added `CallerIdentityDto` in `Hemou.Application.Identity.Contracts`, moved `IWorkflowToolCatalog` and `IDocumentAclChecker` into `Hemou.Application.Workflow.Contracts`, and placed `KnowledgeDocumentAclChecker` in `Hemou.Infrastructure.Knowledge.Queries` to satisfy `BoundedContextIsolationTests`.
+- Used EF Core `ComplexProperty` for `ActionDiff` in `ApprovalRequestEntityConfiguration` to satisfy `PersistenceSchemaConventionTests`.
+- `InMemoryToolRegistry.ListEnabledTools()` excludes the M4 placeholder `create_work_order` so `ZeroLeakAndToolSecurityTests` preserves `workflow.write_tool_forbidden`.
+
+### ApprovalRequest State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending : StartWorkflowCommand
+    Pending --> ReconfirmationRequired : EditAndApprove / Target ETag Drift
+    ReconfirmationRequired --> ReconfirmationRequired : EditAndApprove / Drift
+    Pending --> DispatchPending : Approve (atomic claim)
+    ReconfirmationRequired --> DispatchPending : Confirm (atomic claim)
+    DispatchPending --> AwaitingReauthorization : 401 / Timeout / Crash / Startup Recovery
+    AwaitingReauthorization --> DispatchPending : ReauthorizeApprovalCommand
+    DispatchPending --> ReconfirmationRequired : 412 Precondition Failed
+    DispatchPending --> Executed : Mock API 2xx
+    DispatchPending --> Failed : Deterministic 4xx
+    Pending --> Rejected : Reject
+    ReconfirmationRequired --> Rejected : Reject
+    Pending --> Expired : Expiry Sweep
+    ReconfirmationRequired --> Expired : Expiry Sweep
+```
+
+### Crash Recovery Sequence
+
+```mermaid
+sequenceDiagram
+    actor Approver
+    participant API as Hemou.Api (Decide / Reauthorize)
+    participant DB as Postgres (workflow.approval_requests)
+    participant MOCK as Hemou.MockInternalApi (SQLite)
+
+    Approver->>API: POST /api/approvals/{id}/decision (Approve)
+    API->>DB: TryClaimAsync (Pending -> DispatchPending, row_version + 1)
+    API->>MOCK: POST /change-requests (Idempotency-Key + Bearer)
+    MOCK->>MOCK: Single SQLite Txn (CR-503 + idempotency_records)
+    Note over API,MOCK: API crashes before MarkExecuted (DB stays DispatchPending)
+    API->>DB: Startup Recovery (DispatchPending -> AwaitingReauthorization)
+    Approver->>API: POST /api/approvals/{id}/reauthorize (fresh JWT)
+    API->>DB: TryClaimAsync (AwaitingReauthorization -> DispatchPending)
+    API->>MOCK: POST /change-requests (SAME Idempotency-Key)
+    MOCK-->>API: 201 Created (Idempotent replay of CR-503)
+    API->>DB: MarkExecuted (Executed, executor_principal)
+```
+
+### Known Gaps
+
+1. **Single-instance SSE replay buffer (`M5-A6`):** Multi-instance API deployments require Postgres `LISTEN/NOTIFY` or a distributed backplane (planned for M11).
+2. **ACL post-filter pagination (`M5-A14`):** `ListApprovalsQuery` post-filters by `IDocumentAclChecker` in the application layer; large approval tables will benefit from a `workflow`-owned ACL projection later.
+3. **Outbox & tamper-evident hash chain:** M5 raises `WriteToolExecuted` / `ApprovalGranted` / `ApprovalRejected` domain events; M6 adds the transactional outbox and hash-chained audit log.
+4. **No background auto-dispatch after restart (`M5-A4`):** Because zero tokens are stored, `AwaitingReauthorization` requires an `Approver` to click **Reauthorize & Retry**.
+5. **Single-node SQLite Mock store (`M5-A2`):** `Hemou.MockInternalApi` is a single-node test/demo double, not a clustered enterprise backend.
+
 ### Known Gaps & Follow-Ups (M2)
 
 1. **No OCR for scanned PDFs (`FR-ING-4`):** M2 assumes digital selectable-text PDFs; scanned PDFs route to `NeedsOcr` (OCR planned for M7).

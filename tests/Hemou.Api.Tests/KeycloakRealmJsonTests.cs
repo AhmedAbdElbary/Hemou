@@ -86,6 +86,11 @@ public sealed class KeycloakRealmJsonTests
             .EnumerateArray()
             .ToDictionary(u => u.GetProperty("username").GetString()!, u => u, StringComparer.Ordinal);
 
+        var webOptionalScopes = webClient.GetProperty("optionalClientScopes")
+            .EnumerateArray()
+            .Select(s => s.GetString()!)
+            .ToArray();
+
         IReadOnlySet<string> ResolveEffectiveScopes(string username)
         {
             var userRoles = users[username].GetProperty("realmRoles").EnumerateArray().Select(r => r.GetString()!).ToHashSet(StringComparer.Ordinal);
@@ -94,15 +99,39 @@ public sealed class KeycloakRealmJsonTests
                 .ToHashSet(StringComparer.Ordinal);
         }
 
+        IReadOnlySet<string> ResolveRequestableWriteScopes(string username)
+        {
+            var userRoles = users[username].GetProperty("realmRoles").EnumerateArray().Select(r => r.GetString()!).ToHashSet(StringComparer.Ordinal);
+            return webOptionalScopes
+                .Where(scope => !scopeRoleRequirements.TryGetValue(scope, out var reqRoles) || userRoles.Overlaps(reqRoles))
+                .ToHashSet(StringComparer.Ordinal);
+        }
+
         var readerScopes = ResolveEffectiveScopes("reader");
         Assert.Contains("assets:read", readerScopes);
         Assert.DoesNotContain("workorders:read", readerScopes);
         Assert.DoesNotContain("changerequests:read", readerScopes);
+        Assert.DoesNotContain("workorders:write", ResolveRequestableWriteScopes("reader"));
+        Assert.DoesNotContain("changerequests:write", ResolveRequestableWriteScopes("reader"));
 
         var engineerScopes = ResolveEffectiveScopes("engineer");
         Assert.Contains("assets:read", engineerScopes);
         Assert.Contains("workorders:read", engineerScopes);
         Assert.Contains("changerequests:read", engineerScopes);
+        Assert.DoesNotContain("workorders:write", ResolveRequestableWriteScopes("engineer"));
+        Assert.DoesNotContain("changerequests:write", ResolveRequestableWriteScopes("engineer"));
+
+        var docControlWriteScopes = ResolveRequestableWriteScopes("doccontrol");
+        Assert.DoesNotContain("workorders:write", docControlWriteScopes);
+        Assert.DoesNotContain("changerequests:write", docControlWriteScopes);
+
+        var approverWriteScopes = ResolveRequestableWriteScopes("approver");
+        Assert.Contains("workorders:write", approverWriteScopes);
+        Assert.Contains("changerequests:write", approverWriteScopes);
+
+        var adminWriteScopes = ResolveRequestableWriteScopes("admin");
+        Assert.Contains("workorders:write", adminWriteScopes);
+        Assert.Contains("changerequests:write", adminWriteScopes);
 
         foreach (var (_, client) in clients)
         {

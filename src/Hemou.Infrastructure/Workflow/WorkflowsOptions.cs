@@ -1,0 +1,22 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace Hemou.Infrastructure.Workflow;
+
+public sealed class WorkflowsOptions
+{
+    public const string SectionName = "Hemou:Workflows";
+
+    [Range(1, 10080)]
+    public int ApprovalExpiryMinutes { get; init; } = 60;
+
+    public bool EnforceSeparationOfDuties { get; init; } = true;
+
+    [Range(1, 100)]
+    public int MaxStepsPerRun { get; init; } = 10;
+
+    [Range(0, 3600)]
+    public int MinRemainingTokenLifetimeSeconds { get; init; } = 60;
+
+    [Range(5, 3600)]
+    public int ExpirySweepIntervalSeconds { get; init; } = 60;
+}

@@ -65,7 +65,7 @@ builder.Services.AddCors();
 builder.Services.AddOptions<CorsOptions>()
     .Configure<IOptions<CorsSettings>>((o, cors) => o.AddDefaultPolicy(p =>
         p.WithOrigins(cors.Value.AllowedOrigins)
-            .WithHeaders("Authorization", "Content-Type", "Accept")
+            .WithHeaders("Authorization", "Content-Type", "Accept", "Last-Event-ID")
             .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")));
 
 var app = builder.Build();
@@ -83,6 +83,7 @@ app.MapIngestionEndpoints();
 app.MapKnowledgeEndpoints();
 app.MapReviewEndpoints();
 app.MapConversationEndpoints();
+app.MapApprovalEndpoints();
 app.MapHealthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
