@@ -123,6 +123,8 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             var run = await runRepo.GetByIdAsync(WorkflowRunId.From(workflowRunId));
             Assert.NotNull(run);
             Assert.Equal(WorkflowStatus.Completed, run.Status);
+            Assert.Contains("\"resumedCheckpointId\":", run.SerializedAgentState.Json, StringComparison.Ordinal);
+            Assert.Contains("\"completionOutput\":\"completed:", run.SerializedAgentState.Json, StringComparison.Ordinal);
         }
     }
 

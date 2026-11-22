@@ -2,12 +2,16 @@ using System.Text.Json;
 using Hemou.Application.Workflow;
 using Hemou.Domain.Workflow;
 using Microsoft.Agents.AI.Workflows;
+using Microsoft.Agents.AI.Workflows.Checkpointing;
 
 namespace Hemou.Infrastructure.Workflow;
 
 public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        AllowOutOfOrderMetadataProperties = true
+    };
 
     public async Task<WorkflowCheckpointResult> RunDraftStepAndCheckpointAsync(
         WorkflowRunId workflowRunId,
@@ -18,11 +22,7 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
     {
         var store = new InMemoryJsonCheckpointStore();
         var checkpointManager = CheckpointManager.CreateJson(store, JsonOptions);
-        var executor = new DraftStepExecutor();
-        var workflow = new WorkflowBuilder(executor)
-            .WithName($"hemou-{toolName}")
-            .WithOutputFrom(executor)
-            .Build();
+        var (workflow, _) = BuildApprovalWorkflow($"hemou-{toolName}");
 
         var stepSummary = JsonSerializer.Serialize(new
         {
@@ -31,12 +31,24 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
             phase = "waiting_for_approval"
         }, JsonOptions);
 
-        await using var run = await InProcessExecution.RunAsync(
+        var runKey = workflowRunId.Value.ToString("N");
+        string? pendingRequestId = null;
+
+        await using var run = await InProcessExecution.RunStreamingAsync(
             workflow,
             stepSummary,
             checkpointManager,
-            workflowRunId.Value.ToString("N"),
+            runKey,
             cancellationToken);
+
+        await foreach (var evt in run.WatchStreamAsync(cancellationToken))
+        {
+            if (evt is RequestInfoEvent reqEvt)
+            {
+                pendingRequestId = reqEvt.Request.RequestId;
+                break;
+            }
+        }
 
         var checkpointStateJson = JsonSerializer.Serialize(new
         {
@@ -44,7 +56,9 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
             toolName,
             targetResource,
             checkpointId = store.LatestCheckpointInfo?.CheckpointId,
-            agentFrameworkCheckpoint = store.LatestCheckpoint
+            pendingRequestId,
+            checkpointsJson = JsonSerializer.Serialize(store.ExportCheckpoints(), JsonOptions),
+            indexJson = JsonSerializer.Serialize(store.ExportIndex(), JsonOptions)
         }, JsonOptions);
 
         return new WorkflowCheckpointResult(
@@ -57,47 +71,77 @@ public sealed class AgentFrameworkWorkflowRunner : IWorkflowRunner
         string executionResultJson,
         CancellationToken cancellationToken = default)
     {
-        string? checkpointId = null;
-        using (var doc = JsonDocument.Parse(run.SerializedAgentState.Json))
+        using var doc = JsonDocument.Parse(run.SerializedAgentState.Json);
+        var root = doc.RootElement;
+
+        var checkpointId = root.GetProperty("checkpointId").GetString()!;
+        var pendingRequestId = root.GetProperty("pendingRequestId").GetString()!;
+        var checkpoints = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+            root.GetProperty("checkpointsJson").GetString()!, JsonOptions) ?? [];
+        var index = JsonSerializer.Deserialize<Dictionary<string, List<CheckpointInfo>>>(
+            root.GetProperty("indexJson").GetString()!, JsonOptions) ?? [];
+
+        var runKey = run.Id.Value.ToString("N");
+        var store = new InMemoryJsonCheckpointStore();
+        store.ImportState(checkpoints, index);
+
+        var checkpointManager = CheckpointManager.CreateJson(store, JsonOptions);
+        var (workflow, approvalPort) = BuildApprovalWorkflow($"hemou-resume-{runKey}");
+        var checkpointInfo = new CheckpointInfo(runKey, checkpointId);
+
+        await using var resumed = await InProcessExecution.ResumeStreamingAsync(
+            workflow,
+            checkpointInfo,
+            checkpointManager,
+            cancellationToken);
+
+        var portInfo = new RequestPortInfo(
+            new TypeId(typeof(string)),
+            new TypeId(typeof(string)),
+            approvalPort.Id);
+        var response = new ExternalResponse(
+            portInfo,
+            pendingRequestId,
+            new PortableValue(executionResultJson));
+
+        await resumed.SendResponseAsync(response);
+
+        string? completionOutput = null;
+        await foreach (var evt in resumed.WatchStreamAsync(cancellationToken))
         {
-            if (doc.RootElement.TryGetProperty("checkpointId", out var cpIdEl) &&
-                cpIdEl.ValueKind == JsonValueKind.String)
+            if (evt is WorkflowOutputEvent outputEvt)
             {
-                checkpointId = cpIdEl.GetString();
+                completionOutput = outputEvt.Data?.ToString();
+                break;
             }
         }
-
-        var store = new InMemoryJsonCheckpointStore();
-        var checkpointManager = CheckpointManager.CreateJson(store, JsonOptions);
-        var executor = new DraftStepExecutor();
-        var workflow = new WorkflowBuilder(executor)
-            .WithName($"hemou-complete-{run.Id.Value:N}")
-            .WithOutputFrom(executor)
-            .Build();
-
-        var completionSummary = JsonSerializer.Serialize(new
-        {
-            workflowRunId = run.Id.Value,
-            previousCheckpointId = checkpointId,
-            phase = "completed"
-        }, JsonOptions);
-
-        await using var completedRun = await InProcessExecution.RunAsync(
-            workflow,
-            completionSummary,
-            checkpointManager,
-            run.Id.Value.ToString("N"),
-            cancellationToken);
 
         var completedStateJson = JsonSerializer.Serialize(new
         {
             workflowRunId = run.Id.Value,
             phase = "completed",
-            previousCheckpointId = checkpointId,
+            resumedCheckpointId = checkpointId,
             completionCheckpointId = store.LatestCheckpointInfo?.CheckpointId,
+            completionOutput,
             executedAtUtc = DateTimeOffset.UtcNow
         }, JsonOptions);
 
         return new SerializedAgentState(completedStateJson);
+    }
+
+    private static (Microsoft.Agents.AI.Workflows.Workflow Workflow, RequestPort ApprovalPort) BuildApprovalWorkflow(string name)
+    {
+        var draft = new DraftStepExecutor();
+        var approvalPort = RequestPort.Create<string, string>("approval");
+        var complete = new CompleteStepExecutor();
+
+        var workflow = new WorkflowBuilder(draft)
+            .WithName(name)
+            .AddEdge(draft, approvalPort)
+            .AddEdge(approvalPort, complete)
+            .WithOutputFrom(complete)
+            .Build();
+
+        return (workflow, approvalPort);
     }
 }
