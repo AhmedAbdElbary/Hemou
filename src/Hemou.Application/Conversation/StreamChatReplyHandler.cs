@@ -3,10 +3,8 @@ using System.Text;
 using System.Text.Json;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
-using Hemou.Application.Workflow;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Conversation;
-using Hemou.Domain.Workflow;
 using Mediator;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -27,8 +25,7 @@ public sealed class StreamChatReplyHandler(
     IUnitOfWork unitOfWork,
     ILogger<StreamChatReplyHandler> logger,
     IReadToolCatalog? readToolCatalog = null,
-    IWorkflowToolCatalog? workflowToolCatalog = null,
-    IToolRegistry? toolRegistry = null)
+    IWorkflowToolCatalog? workflowToolCatalog = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
     private const string RedactedNotice = "[Content redacted: source access revoked]";
@@ -630,8 +627,8 @@ public sealed class StreamChatReplyHandler(
                     ? "{}"
                     : JsonSerializer.Serialize(call.Arguments);
 
-                var definition = toolRegistry?.Get(call.Name);
-                if (definition?.Classification == ToolClassification.Write)
+                var descriptor = enabledTools.FirstOrDefault(t => string.Equals(t.Name, call.Name, StringComparison.OrdinalIgnoreCase));
+                if (descriptor?.IsWrite == true)
                 {
                     var wfResult = await sender.Send(
                         new StartWorkflowCommand(

@@ -85,7 +85,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry, IReadToolCatalog, IWor
         var settings = _settingsProvider.GetSettings();
         return _tools.Values
             .Where(t => settings.IsEnabled(t.Name))
-            .Select(t => new ToolDescriptorDto(t.Name, t.Description, t.ParametersSchemaJson))
+            .Select(t => new ToolDescriptorDto(t.Name, t.Description, t.ParametersSchemaJson, t.Classification == ToolClassification.Write))
             .ToArray();
     }
 }

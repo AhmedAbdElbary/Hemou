@@ -1,4 +1,4 @@
-namespace Hemou.Application.Workflow;
+namespace Hemou.Application.Workflow.Contracts;
 
 public interface IDocumentAclChecker
 {

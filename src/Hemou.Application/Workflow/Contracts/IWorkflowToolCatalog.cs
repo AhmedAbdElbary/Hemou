@@ -1,6 +1,4 @@
-using Hemou.Application.Workflow.Contracts;
-
-namespace Hemou.Application.Workflow;
+namespace Hemou.Application.Workflow.Contracts;
 
 public interface IWorkflowToolCatalog
 {

@@ -25,7 +25,7 @@ public sealed class ApprovalRequestEntityConfiguration : IEntityTypeConfiguratio
         builder.Property(x => x.ToolName).HasColumnName("tool_name").IsRequired();
         builder.Property(x => x.TargetResource).HasColumnName("target_resource").IsRequired();
 
-        builder.OwnsOne(x => x.Diff, diff =>
+        builder.ComplexProperty(x => x.Diff, diff =>
         {
             diff.Property(d => d.TargetVersionETag).HasColumnName("target_version_etag");
             diff.Property(d => d.BeforeStateJson).HasColumnName("before_state").HasColumnType("jsonb").IsRequired();

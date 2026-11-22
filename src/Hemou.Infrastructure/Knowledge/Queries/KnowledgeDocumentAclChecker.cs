@@ -1,8 +1,8 @@
 using Hemou.Application.Knowledge.Queries;
-using Hemou.Application.Workflow;
+using Hemou.Application.Workflow.Contracts;
 using Mediator;
 
-namespace Hemou.Infrastructure.Workflow;
+namespace Hemou.Infrastructure.Knowledge.Queries;
 
 public sealed class KnowledgeDocumentAclChecker(ISender sender) : IDocumentAclChecker
 {

@@ -1,6 +1,5 @@
 using Hemou.Application.Identity.Contracts;
 using Hemou.Application.Workflow.Contracts;
-using Hemou.Domain.Identity;
 using Hemou.Domain.Workflow;
 using Hemou.SharedKernel;
 using Mediator;
@@ -28,7 +27,7 @@ public sealed class DecideApprovalHandler(
         DecideApprovalCommand command,
         CancellationToken cancellationToken)
     {
-        var user = currentUserAccessor.GetCurrentUser();
+        var user = currentUserAccessor.GetCurrentCallerIdentity();
         if (user is null)
         {
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
@@ -36,7 +35,9 @@ public sealed class DecideApprovalHandler(
                 "Authenticated user is required."));
         }
 
-        var isApprover = user.Roles.Any(r => r is HemouRole.Approver or HemouRole.Admin);
+        var isApprover = user.Roles.Any(r =>
+            string.Equals(r, "Approver", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(r, "Admin", StringComparison.OrdinalIgnoreCase));
         if (!isApprover)
         {
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
@@ -75,7 +76,7 @@ public sealed class DecideApprovalHandler(
                 $"Caller lacks required tool scope(s): {string.Join(", ", definition.RequiredScopes)}."));
         }
 
-        var callerPrincipals = user.AllPrincipals.Select(p => p.ToString()).ToArray();
+        var callerPrincipals = user.Principals;
         var hasDocAccess = await documentAclChecker.HasAccessToAllAsync(
             approval.InvolvedDocumentIds,
             callerPrincipals,

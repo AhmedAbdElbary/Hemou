@@ -61,7 +61,6 @@ public static class WorkflowServiceRegistration
         services.AddScoped<CreateChangeRequestTool>();
         services.AddScoped<UpdateWorkOrderTool>();
         services.AddScoped<IWriteToolExecutor, ApprovalWriteToolExecutor>();
-        services.AddScoped<IDocumentAclChecker, KnowledgeDocumentAclChecker>();
         services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
         services.AddScoped<IApprovalRequestRepository, EfApprovalRequestRepository>();
         services.AddScoped<IApprovalReadStore, DapperApprovalReadStore>();
