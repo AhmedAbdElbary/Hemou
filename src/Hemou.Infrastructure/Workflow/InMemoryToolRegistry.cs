@@ -40,6 +40,18 @@ public sealed class InMemoryToolRegistry : IToolRegistry, IReadToolCatalog
                 "Create a maintenance work order (M5 write tool; blocked in M4).",
                 """{"type":"object","properties":{"assetTag":{"type":"string","minLength":1},"title":{"type":"string","minLength":1}},"required":["assetTag","title"],"additionalProperties":false}""",
                 ToolClassification.Write,
+                ["workorders:write"]),
+            new(
+                "create_change_request",
+                "Create a new engineering change request for an enterprise asset.",
+                """{"type":"object","properties":{"assetTag":{"type":"string","minLength":1},"title":{"type":"string","minLength":1},"summary":{"type":"string","minLength":1},"requestedBy":{"type":"string"}},"required":["assetTag","title","summary"],"additionalProperties":false}""",
+                ToolClassification.Write,
+                ["changerequests:write"]),
+            new(
+                "update_work_order",
+                "Update an existing maintenance work order.",
+                """{"type":"object","properties":{"id":{"type":"string","minLength":1},"title":{"type":"string","minLength":1},"priority":{"type":"string","minLength":1},"status":{"type":"string","minLength":1},"assignedTeam":{"type":"string","minLength":1},"dueDate":{"type":"string","minLength":1}},"required":["id"],"additionalProperties":false}""",
+                ToolClassification.Write,
                 ["workorders:write"])
         };
 

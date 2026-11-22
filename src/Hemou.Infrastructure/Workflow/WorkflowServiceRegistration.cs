@@ -17,6 +17,11 @@ public static class WorkflowServiceRegistration
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<WorkflowsOptions>()
+            .Bind(configuration.GetSection(WorkflowsOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.AddSingleton<IToolsSettingsProvider, ConfiguredToolsSettingsProvider>();
         services.AddSingleton<InMemoryToolRegistry>();
         services.AddSingleton<IToolRegistry>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
@@ -43,6 +48,8 @@ public static class WorkflowServiceRegistration
         services.AddScoped<IReadToolExecutor, GetAssetDetailsTool>();
         services.AddScoped<IReadToolExecutor, ListWorkOrdersTool>();
         services.AddScoped<IReadToolExecutor, GetChangeRequestTool>();
+        services.AddScoped<CreateChangeRequestTool>();
+        services.AddScoped<UpdateWorkOrderTool>();
 
         return services;
     }

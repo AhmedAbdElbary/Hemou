@@ -470,6 +470,14 @@
     {
       "clientScope": "changerequests:read",
       "roles": ["Engineer", "Approver", "Admin"]
+    },
+    {
+      "clientScope": "workorders:write",
+      "roles": ["Approver", "Admin"]
+    },
+    {
+      "clientScope": "changerequests:write",
+      "roles": ["Approver", "Admin"]
     }
   ]
 }
