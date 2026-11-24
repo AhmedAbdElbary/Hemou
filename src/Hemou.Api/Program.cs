@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Hemou.Api.Configuration;
 using Hemou.Core.Retrieval;
 using Hemou.Infrastructure.Ai;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 
@@ -15,11 +16,15 @@ builder.Services.AddOptions<ChatSettings>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
-var cors = builder.Configuration.GetSection(CorsSettings.SectionName).Get<CorsSettings>()
-    ?? throw new InvalidOperationException($"Missing {CorsSettings.SectionName} configuration.");
+builder.Services.AddOptions<CorsSettings>()
+    .Bind(builder.Configuration.GetSection(CorsSettings.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
-builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
-    p.WithOrigins(cors.AllowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+builder.Services.AddCors();
+builder.Services.AddOptions<CorsOptions>()
+    .Configure<IOptions<CorsSettings>>((o, cors) => o.AddDefaultPolicy(p =>
+        p.WithOrigins(cors.Value.AllowedOrigins).AllowAnyHeader().AllowAnyMethod()));
 
 var app = builder.Build();
 app.UseCors();
@@ -30,7 +35,18 @@ app.MapGet("/api/health/ai", async (
     CancellationToken ct) =>
 {
     var ai = aiOptions.Value;
-    var sample = await embedder.GenerateAsync(["hemou-health-check"], cancellationToken: ct);
+    GeneratedEmbeddings<Embedding<float>> sample;
+    try
+    {
+        sample = await embedder.GenerateAsync(["hemou-health-check"], cancellationToken: ct);
+    }
+    catch (HttpRequestException)
+    {
+        return Results.Problem(
+            $"AI provider unreachable at {ai.Endpoint}",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+
     var actualDims = sample[0].Vector.Length;
 
     return actualDims != ai.EmbeddingDimensions
