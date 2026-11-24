@@ -12,7 +12,7 @@ services:
       - hemou_pg_data:/var/lib/postgresql/data
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:${HEMOU_OLLAMA_IMAGE_TAG:-0.40.18}
     container_name: hemou-ollama
     ports:
       - "127.0.0.1:${HEMOU_OLLAMA_PORT}:11434"

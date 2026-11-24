@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddProblemDetails();
 builder.Services.AddHemouAi(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
@@ -27,6 +28,10 @@ builder.Services.AddOptions<CorsOptions>()
         p.WithOrigins(cors.Value.AllowedOrigins).AllowAnyHeader().AllowAnyMethod()));
 
 var app = builder.Build();
+
+if (!app.Environment.IsDevelopment())
+    app.UseExceptionHandler();
+
 app.UseCors();
 
 app.MapGet("/api/health/ai", async (
@@ -40,11 +45,9 @@ app.MapGet("/api/health/ai", async (
     {
         sample = await embedder.GenerateAsync(["hemou-health-check"], cancellationToken: ct);
     }
-    catch (HttpRequestException)
+    catch (HttpRequestException ex)
     {
-        return Results.Problem(
-            $"AI provider unreachable at {ai.Endpoint}",
-            statusCode: StatusCodes.Status503ServiceUnavailable);
+        return AiProviderUnavailable(ex, ai.Endpoint);
     }
 
     var actualDims = sample[0].Vector.Length;
@@ -54,30 +57,22 @@ app.MapGet("/api/health/ai", async (
         : Results.Ok(new { Service = "Hemou", ai.Provider, ai.ChatModel, ai.EmbeddingModel, Dimensions = actualDims });
 });
 
-app.MapPost("/api/chat/stream", (
+app.MapPost("/api/chat/stream", async (
     ChatRequest request,
     IChatClient chatClient,
     IOptions<AiProviderOptions> aiOptions,
     IOptions<ChatSettings> chatSettings,
+    ILogger<Program> logger,
     CancellationToken ct) =>
 {
     var chat = chatSettings.Value;
     if (string.IsNullOrWhiteSpace(request.Message) || request.Message.Length > chat.MaxMessageLength)
-        return Results.BadRequest($"Message must be between 1 and {chat.MaxMessageLength} characters.");
+        return Results.ValidationProblem(new Dictionary<string, string[]>
+        {
+            ["message"] = [$"Message must be between 1 and {chat.MaxMessageLength} characters."]
+        });
 
-    return TypedResults.ServerSentEvents(
-        StreamTokensAsync(request, chatClient, aiOptions.Value, chat, ct));
-});
-
-app.Run();
-
-static async IAsyncEnumerable<SseItem<ChatStreamEvent>> StreamTokensAsync(
-    ChatRequest request,
-    IChatClient chatClient,
-    AiProviderOptions ai,
-    ChatSettings chat,
-    [EnumeratorCancellation] CancellationToken ct)
-{
+    var ai = aiOptions.Value;
     List<ChatMessage> messages =
     [
         new(ChatRole.System, chat.SystemPrompt),
@@ -85,14 +80,95 @@ static async IAsyncEnumerable<SseItem<ChatStreamEvent>> StreamTokensAsync(
     ];
 
     var options = new ChatOptions { Temperature = ai.Temperature };
+    var updates = chatClient.GetStreamingResponseAsync(messages, options, ct).GetAsyncEnumerator(ct);
 
-    await foreach (var update in chatClient.GetStreamingResponseAsync(messages, options, ct))
+    // Pull until the first token so provider failures can still be reported as a 503 before SSE headers are sent.
+    string? firstToken = null;
+    try
     {
-        if (!string.IsNullOrEmpty(update.Text))
-            yield return new SseItem<ChatStreamEvent>(
-                new ChatStreamEvent("delta", update.Text, ai.ChatModel), eventType: "delta");
+        while (firstToken is null && await updates.MoveNextAsync())
+        {
+            if (!string.IsNullOrEmpty(updates.Current.Text))
+                firstToken = updates.Current.Text;
+        }
+    }
+    catch (Exception) when (ct.IsCancellationRequested)
+    {
+        await updates.DisposeAsync();
+        return Results.Empty;
+    }
+    catch (Exception ex)
+    {
+        await updates.DisposeAsync();
+        logger.LogError(ex, "AI provider failed before the first token was streamed.");
+        return AiProviderUnavailable(ex, ai.Endpoint);
     }
 
-    yield return new SseItem<ChatStreamEvent>(
-        new ChatStreamEvent("done", ModelId: ai.ChatModel), eventType: "done");
+    return TypedResults.ServerSentEvents(
+        StreamTokensAsync(updates, firstToken, ai.ChatModel, logger, ct));
+});
+
+app.Run();
+
+static async IAsyncEnumerable<SseItem<ChatStreamEvent>> StreamTokensAsync(
+    IAsyncEnumerator<ChatResponseUpdate> updates,
+    string? firstToken,
+    string modelId,
+    ILogger logger,
+    [EnumeratorCancellation] CancellationToken ct)
+{
+    try
+    {
+        if (firstToken is not null)
+            yield return new SseItem<ChatStreamEvent>(
+                new ChatStreamEvent("delta", firstToken, modelId), eventType: "delta");
+
+        var failed = false;
+        while (true)
+        {
+            string? text;
+            try
+            {
+                if (!await updates.MoveNextAsync())
+                    break;
+
+                text = updates.Current.Text;
+            }
+            catch (Exception) when (ct.IsCancellationRequested)
+            {
+                yield break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "AI provider failed after streaming started.");
+                failed = true;
+                break;
+            }
+
+            if (!string.IsNullOrEmpty(text))
+                yield return new SseItem<ChatStreamEvent>(
+                    new ChatStreamEvent("delta", text, modelId), eventType: "delta");
+        }
+
+        yield return failed
+            ? new SseItem<ChatStreamEvent>(
+                new ChatStreamEvent("error", "The AI provider stopped responding. Please try again.", modelId),
+                eventType: "error")
+            : new SseItem<ChatStreamEvent>(
+                new ChatStreamEvent("done", ModelId: modelId), eventType: "done");
+    }
+    finally
+    {
+        await updates.DisposeAsync();
+    }
 }
+
+static IResult AiProviderUnavailable(Exception ex, string endpoint) =>
+    Results.Problem(
+        detail: ex switch
+        {
+            HttpRequestException { StatusCode: null } => $"AI provider unreachable at {endpoint}",
+            HttpRequestException { StatusCode: { } status } => $"AI provider at {endpoint} returned {(int)status} ({status})",
+            _ => $"AI provider at {endpoint} failed to respond"
+        },
+        statusCode: StatusCodes.Status503ServiceUnavailable);
