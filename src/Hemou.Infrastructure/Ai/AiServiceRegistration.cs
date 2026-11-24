@@ -1,0 +1,43 @@
+﻿using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using OllamaSharp;
+
+namespace Hemou.Infrastructure.Ai;
+
+public static class AiServiceRegistration
+{
+    public static IServiceCollection AddHemouAi(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        services.AddOptions<AiProviderOptions>()
+            .Bind(configuration.GetSection(AiProviderOptions.SectionName))
+            .ValidateDataAnnotations()
+            .Validate(o => o.Provider == "Ollama", $"Unsupported {AiProviderOptions.SectionName}:Provider.")
+            .ValidateOnStart();
+
+        services.AddChatClient(sp =>
+                CreateChatClient(sp.GetRequiredService<IOptions<AiProviderOptions>>().Value))
+            .UseLogging();
+
+        services.AddEmbeddingGenerator(sp =>
+                CreateEmbeddingGenerator(sp.GetRequiredService<IOptions<AiProviderOptions>>().Value))
+            .UseLogging();
+
+        return services;
+    }
+
+    private static IChatClient CreateChatClient(AiProviderOptions o) => o.Provider switch
+    {
+        "Ollama" => new OllamaApiClient(new Uri(o.Endpoint), o.ChatModel),
+        _ => throw new InvalidOperationException($"Unsupported AI provider: {o.Provider}")
+    };
+
+    private static IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(AiProviderOptions o) => o.Provider switch
+    {
+        "Ollama" => new OllamaApiClient(new Uri(o.Endpoint), o.EmbeddingModel),
+        _ => throw new InvalidOperationException($"Unsupported AI provider: {o.Provider}")
+    };
+}
