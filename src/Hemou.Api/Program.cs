@@ -10,6 +10,9 @@ using Microsoft.Extensions.Options;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddProblemDetails();
+
+// Return empty 400s (rendered as ProblemDetails by status-code pages) instead of throwing, so Development never shows exception text.
+builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
 builder.Services.AddHemouAi(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
@@ -32,6 +35,7 @@ var app = builder.Build();
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler();
 
+app.UseStatusCodePages();
 app.UseCors();
 
 app.MapGet("/api/health/ai", async (
@@ -45,7 +49,7 @@ app.MapGet("/api/health/ai", async (
     {
         sample = await embedder.GenerateAsync(["hemou-health-check"], cancellationToken: ct);
     }
-    catch (HttpRequestException ex)
+    catch (Exception ex) when (!ct.IsCancellationRequested)
     {
         return AiProviderUnavailable(ex, ai.Endpoint);
     }
