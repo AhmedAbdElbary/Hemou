@@ -89,7 +89,7 @@ export class ChatComponent {
 
   private static describeError(error: unknown): string {
     if (error instanceof ChatStreamHttpError) {
-      return `Request failed (HTTP ${error.status}): ${ChatComponent.readBody(error.body)}`;
+      return `Request failed (HTTP ${error.status}): ${ChatComponent.readProblem(error.status, error.body)}`;
     }
     if (error instanceof TypeError) {
       return 'Could not reach the Hemou API. Check that the backend is running and try again.';
@@ -97,21 +97,23 @@ export class ChatComponent {
     return 'Something went wrong while streaming the response.';
   }
 
-  // The API returns either a JSON string or ProblemDetails; fall back to the raw text.
-  private static readBody(body: string): string {
+  // The API returns ProblemDetails; validation failures (400) carry the message under errors.message.
+  private static readProblem(status: number, body: string): string {
+    let problem: { detail?: unknown; title?: unknown; errors?: { message?: unknown } } | null = null;
     try {
       const parsed: unknown = JSON.parse(body);
-      if (typeof parsed === 'string') {
-        return parsed;
-      }
-      const problem = parsed as { detail?: unknown; title?: unknown } | null;
-      const text = problem?.detail ?? problem?.title;
-      if (typeof text === 'string') {
-        return text;
-      }
+      problem = typeof parsed === 'object' && parsed !== null ? parsed : null;
     } catch {
-      // Not JSON.
+      // Not JSON (e.g. empty body or a proxy error page).
     }
-    return body.trim() || 'No details provided.';
+
+    const validation = problem?.errors?.message;
+    const candidates = [
+      status === 400 && Array.isArray(validation) ? validation.filter((m) => typeof m === 'string').join(' ') : null,
+      problem?.detail,
+      problem?.title,
+    ];
+    const text = candidates.find((c): c is string => typeof c === 'string' && c.trim().length > 0);
+    return text ?? 'No details provided.';
   }
 }

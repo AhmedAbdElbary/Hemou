@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { ChatStreamEvent } from '../../core/chat/chat-stream-event';
+import { ChatStreamHttpError } from '../../core/chat/chat-stream-http-error';
 import { ChatStreamService } from '../../core/chat/chat-stream.service';
 import { ChatComponent } from './chat.component';
 
@@ -55,5 +56,28 @@ describe('ChatComponent', () => {
     expect(query('.message.error')).toBeNull();
     expect(query('.message.assistant .text')?.textContent).toBe('Partial answer');
     expect(query('.message.assistant .stopped')?.textContent).toContain('(stopped)');
+  });
+
+  it.each([
+    [400, '{"title":"One or more validation errors occurred.","status":400,"errors":{"message":["Message must be between 1 and 8000 characters."]}}', 'Message must be between 1 and 8000 characters.'],
+    [503, '{"title":"Service Unavailable","status":503,"detail":"AI provider unreachable at http://x"}', 'AI provider unreachable at http://x'],
+    [503, '{"title":"Service Unavailable","status":503}', 'Service Unavailable'],
+    [502, '<html>Bad Gateway</html>', 'No details provided.'],
+    [500, '', 'No details provided.'],
+  ])('shows a readable error for HTTP %i', async (status, body, expected) => {
+    vi.spyOn(service, 'stream').mockImplementation(async function* () {
+      throw new ChatStreamHttpError(status, body);
+    });
+    const textarea = query<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Hello';
+    textarea.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    query<HTMLButtonElement>('button.send')!.click();
+
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(query('.message.error .text')?.textContent).toBe(`Request failed (HTTP ${status}): ${expected}`);
+    });
+    expect(query<HTMLButtonElement>('button.stop')).toBeNull();
   });
 });
