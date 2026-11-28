@@ -30,3 +30,7 @@ Hemou requires an enterprise-grade, tamper-evident audit trail (`FR-AUD-1`–`FR
 - `MetricOutcome` explicitly distinguishes `Passed`, `Failed`, `Unmeasured`, and `Diagnostic`.
 - Unmeasured LLM/runtime metrics (e.g., `faithfulness`, `relevance`, `cpu_p95_ttft_seconds`, `token_cost` during deterministic CI `Smoke` mode) are reported as `Unmeasured` with `null` value and can **never** be reported as `Passed` (`MetricValue` enforces this invariant).
 - `llama3.2:3b` LLM-as-judge scores in `Full` mode are marked `Diagnostic` until calibrated against human-labelled samples.
+
+### 5. Permissive Dependency License Policy
+- All new M6 NuGet packages (`OpenTelemetry.*` `1.21.0`) are `Apache-2.0` (`OpenTelemetry.Api 1.18.0` resolves transitively in Infrastructure/tests).
+- Inherited permissive licenses in NuGet (`PostgreSQL` for `Npgsql`) and `web/package-lock.json` (`BlueOak-1.0.0`, `MIT-0`, `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`; zero AGPL/commercial) are approved alongside `MIT`, `Apache-2.0`, `BSD`, and `ISC` (recorded as `M6-A5`).
