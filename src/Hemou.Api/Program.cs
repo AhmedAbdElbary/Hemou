@@ -5,6 +5,7 @@ using Hemou.Application.Conversation;
 using Hemou.Api;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Evaluation;
 using Hemou.Infrastructure.Conversation;
 using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Identity;
@@ -37,6 +38,7 @@ builder.Services.AddHemouAi(builder.Configuration);
 builder.Services.AddHemouPersistence(builder.Configuration);
 builder.Services.AddHemouAuditAndOutbox(builder.Configuration);
 builder.Services.AddHemouObservability(builder.Configuration);
+builder.Services.AddHemouEvaluation(builder.Configuration);
 builder.Services.AddHemouKnowledgeStorage(builder.Configuration);
 builder.Services.AddHemouKnowledgeFormats(builder.Configuration);
 builder.Services.AddHemouKnowledgeParsing(builder.Configuration);
@@ -89,6 +91,7 @@ app.MapReviewEndpoints();
 app.MapConversationEndpoints();
 app.MapApprovalEndpoints();
 app.MapAuditEndpoints();
+app.MapEvaluationEndpoints();
 app.MapHealthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)

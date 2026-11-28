@@ -90,6 +90,61 @@ public sealed class ObservabilityTelemetryTests
         Assert.Equal("ok", tags["safe.tag"]);
     }
 
+    [Fact]
+    public async Task GenAiChatClient_ExceptionPath_NeverLeaksPromptOrDocTextInSpans()
+    {
+        const string sentinelDoc = "SENTINEL_DOCUMENT_BODY_DO_NOT_LEAK_8812";
+        var exported = new List<Activity>();
+        using var tracerProvider = Sdk.CreateTracerProviderBuilder()
+            .AddSource(ObservabilityConstants.GenAiActivitySourceName)
+            .AddProcessor<SensitiveDataScrubbingProcessor>()
+            .AddInMemoryExporter(exported)
+            .Build();
+
+        using var instrumented = new ThrowingChatClient(SentinelPrompt)
+            .AsBuilder()
+            .UseOpenTelemetry(configure: c => c.EnableSensitiveData = false)
+            .Build();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            instrumented.GetResponseAsync(
+                [
+                    new ChatMessage(ChatRole.System, sentinelDoc),
+                    new ChatMessage(ChatRole.User, SentinelPrompt)
+                ],
+                new ChatOptions { ModelId = "llama3.2:3b" }));
+
+        tracerProvider.ForceFlush();
+        Assert.NotEmpty(exported);
+        foreach (var span in exported)
+        {
+            foreach (var tag in span.TagObjects)
+            {
+                var v = tag.Value?.ToString() ?? string.Empty;
+                Assert.DoesNotContain(SentinelPrompt, v, StringComparison.Ordinal);
+                Assert.DoesNotContain(sentinelDoc, v, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    private sealed class ThrowingChatClient(string secret) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException($"Provider error without leaking {secret[..0]}");
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
     private sealed class FakeTokenReportingChatClient(string reply) : IChatClient
     {
         public Task<ChatResponse> GetResponseAsync(

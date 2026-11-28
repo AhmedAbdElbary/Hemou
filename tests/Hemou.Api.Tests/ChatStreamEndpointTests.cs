@@ -40,12 +40,14 @@ public sealed class ChatStreamEndpointTests
                 services.RemoveAll<IChunkAclVerifier>();
                 services.RemoveAll<IConversationRepository>();
                 services.RemoveAll<IUnitOfWork>();
+                services.RemoveAll<IIntegrationEventOutbox>();
 
                 services.AddSingleton<IHybridSearchReadStore, InMemoryHybridSearchReadStore>();
                 services.AddSingleton<IMetadataQueryReadStore, InMemoryMetadataQueryReadStore>();
                 services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
                 services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
                 services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+                services.AddSingleton<IIntegrationEventOutbox, InMemoryOutbox>();
             });
         });
     }
@@ -424,6 +426,13 @@ public sealed class ChatStreamEndpointTests
             Task.CompletedTask;
         public Task UpsertFeedbackAsync(Guid messageId, Feedback feedback, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+    }
+
+    private sealed class InMemoryOutbox : IIntegrationEventOutbox
+    {
+        public void Enqueue(IIntegrationEvent integrationEvent) { }
+        public IReadOnlyList<IIntegrationEvent> Drain() => [];
+        public Task PersistImmediateAsync(IIntegrationEvent integrationEvent, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class InMemoryUnitOfWork : IUnitOfWork
