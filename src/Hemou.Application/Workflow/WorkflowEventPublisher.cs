@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Application.Workflow.Contracts;
@@ -7,7 +7,7 @@ using Mediator;
 
 namespace Hemou.Application.Workflow;
 
-internal static class WorkflowEventPublisher
+public static class WorkflowEventPublisher
 {
     public static async Task PublishPendingEventsAsync(
         IPublisher publisher,
@@ -30,13 +30,60 @@ internal static class WorkflowEventPublisher
         }
     }
 
+    public static void EnqueueAudit(
+        IIntegrationEventOutbox? outbox,
+        ApprovalRequest approval,
+        string outcome,
+        DateTimeOffset occurredAtUtc,
+        string? actorPrincipalOverride = null)
+    {
+        if (outbox is null)
+            return;
+
+        var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D");
+        var actor = !string.IsNullOrWhiteSpace(actorPrincipalOverride)
+            ? actorPrincipalOverride
+            : approval.ExecutorPrincipal?.ToString()
+              ?? approval.ApproverPrincipal?.ToString()
+              ?? approval.RequesterPrincipal.ToString();
+
+        outbox.Enqueue(new ApprovalDecisionAuditedV1(
+            Guid.NewGuid(),
+            occurredAtUtc,
+            correlationId,
+            actor,
+            approval.Id.Value,
+            approval.WorkflowRunId.Value,
+            approval.ToolName,
+            approval.TargetResource,
+            outcome,
+            approval.RequesterPrincipal.ToString(),
+            approval.ApproverPrincipal?.ToString() ?? actorPrincipalOverride,
+            approval.ExecutorPrincipal?.ToString(),
+            approval.PayloadHash));
+
+        if (outcome is "Executed" or "Failed")
+        {
+            outbox.Enqueue(new WriteToolExecutedV1(
+                Guid.NewGuid(),
+                occurredAtUtc,
+                correlationId,
+                actor,
+                approval.WorkflowRunId.Value,
+                approval.Id.Value,
+                approval.ToolName,
+                approval.TargetResource,
+                outcome,
+                approval.PayloadHash));
+        }
+    }
+
     public static async Task PublishAuditAsync(
         IPublisher publisher,
         ApprovalRequest approval,
         string outcome,
         DateTimeOffset occurredAtUtc,
-        CancellationToken cancellationToken,
-        IIntegrationEventOutbox? outbox = null)
+        CancellationToken cancellationToken)
     {
         await publisher.Publish(
             new ApprovalDecisionAudited(
@@ -51,47 +98,5 @@ internal static class WorkflowEventPublisher
                 approval.PayloadHash,
                 occurredAtUtc),
             cancellationToken);
-
-        if (outbox is not null)
-        {
-            var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D");
-            var actor = approval.ExecutorPrincipal?.ToString()
-                ?? approval.ApproverPrincipal?.ToString()
-                ?? approval.RequesterPrincipal.ToString();
-
-            await outbox.PersistImmediateAsync(
-                new ApprovalDecisionAuditedV1(
-                    Guid.NewGuid(),
-                    occurredAtUtc,
-                    correlationId,
-                    actor,
-                    approval.Id.Value,
-                    approval.WorkflowRunId.Value,
-                    approval.ToolName,
-                    approval.TargetResource,
-                    outcome,
-                    approval.RequesterPrincipal.ToString(),
-                    approval.ApproverPrincipal?.ToString(),
-                    approval.ExecutorPrincipal?.ToString(),
-                    approval.PayloadHash),
-                cancellationToken);
-
-            if (outcome is "Executed" or "Failed")
-            {
-                await outbox.PersistImmediateAsync(
-                    new WriteToolExecutedV1(
-                        Guid.NewGuid(),
-                        occurredAtUtc,
-                        correlationId,
-                        actor,
-                        approval.WorkflowRunId.Value,
-                        approval.Id.Value,
-                        approval.ToolName,
-                        approval.TargetResource,
-                        outcome,
-                        approval.PayloadHash),
-                    cancellationToken);
-            }
-        }
     }
 }
