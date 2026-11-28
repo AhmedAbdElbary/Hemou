@@ -38,6 +38,13 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:BlobStore:Provider` | `BlobStoreOptions` | `"LocalFileSystem"` | `[Required]`, `LocalFileSystem` \| `S3` | Blob storage backend |
 | `Hemou:BlobStore:LocalRootPath` | `BlobStoreOptions` | `".data/blobs"` (`"../../.data/blobs"` in Dev) | Required when `LocalFileSystem` | Root directory for local blob store |
 | `Hemou:BlobStore:S3:{ServiceUrl,BucketName,AccessKey,SecretKey,ForcePathStyle}` | `S3BlobStoreOptions` | *(unset)* | Required when `S3` | S3-compatible (SeaweedFS) credentials & endpoint |
+| `Hemou:Audit:RetentionDays` | `AuditOptions` | `365` | `[Range(1, 36500)]` | Audit entry retention window (days) |
+| `Hemou:Audit:PayloadRetentionDays` | `AuditOptions` | `90` | `[Range(1, 36500)]` | `audit.audit_payloads` retention before purge |
+| `Hemou:Audit:EnablePiiRedaction` | `AuditOptions` | `true` | `bool` | Enable field-aware + regex PII redaction |
+| `Hemou:Audit:PiiPatterns` | `AuditOptions` | `[]` | `List<string>` | Regex patterns redacted in audit payloads and exports |
+| `Hemou:Outbox:{PollIntervalMs,BatchSize,ClaimLeaseSeconds,MaxRetryAttempts}` | `OutboxOptions` | `500`, `50`, `30`, `5` | `[Range(...)]` | Transactional outbox dispatcher polling, lease, and DLQ threshold |
+| `Hemou:Observability:{ServiceName,OtlpEndpoint,EnableConsoleExporter,SampleRatio,CaptureGenAiContent}` | `ObservabilityOptions` | `"hemou-api"`, `null`, `false`, `1.0`, `false` | `[Range(0,1)]` | OpenTelemetry tracing/metrics (`CaptureGenAiContent` off by default) |
+| `Hemou:Evaluation:{DatasetPath,FrozenEmbeddingsPath,DatasetVersion,RetrievalTopK,Min*}` | `EvaluationOptions` | `"eval/golden-dataset.json"`, `"1.0.0"`, `10`, `0.85`/`0.90`/`0.85`/`0.95` | `[Range(...)]` | Golden dataset path, frozen fixtures, and quality thresholds |
 | `Hemou:BlobStore:GcBatchSize` | `BlobStoreOptions` | `100` | `[Range(1, 10000)]` | Max unreferenced blobs deleted per GC run |
 | `Hemou:Formats:DefaultMaxBytes` | `FormatRegistryOptions` | `52428800` (50 MiB) | `[Range(1, long.MaxValue)]` | Default max file size |
 | `Hemou:Formats:ParseTimeoutSeconds` | `FormatRegistryOptions` | `30` | `[Range(1, 3600)]` | Per-document parse timeout |

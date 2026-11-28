@@ -137,7 +137,7 @@ flowchart LR
 
 - **Demo script:**
   1. Run a US-5 change request and submit thumbs-up/down feedback on a chat answer.
-  2. Open **Audit Viewer** as `Auditor` → filter by user & tool → click **Verify Chain** (green) → export redacted JSON/CSV.
+  2. Open **Audit Viewer** as `Admin` → filter by user & tool → click **Verify Chain** (green) → export redacted JSON/CSV.
   3. Open **Aspire Dashboard** → inspect a single distributed trace spanning Angular → Hemou.Api → Postgres → Ollama → Mock Internal API.
   4. Run the evaluation suite (`eval/`) → open **Evaluation Dashboard** to compare two runs side by side.
 - **Portfolio artifacts:**
