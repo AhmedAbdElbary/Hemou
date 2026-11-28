@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
@@ -10,7 +12,8 @@ namespace Hemou.Application.Knowledge;
 public sealed class UpdateDocumentAclOverrideHandler(
     IDocumentRepository documentRepository,
     IRetrievalProjectionWriter projectionWriter,
-    ILogger<UpdateDocumentAclOverrideHandler> logger)
+    ILogger<UpdateDocumentAclOverrideHandler> logger,
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<UpdateDocumentAclOverrideCommand, Result>
 {
     public async ValueTask<Result> Handle(
@@ -69,6 +72,16 @@ public sealed class UpdateDocumentAclOverrideHandler(
             command.UpdatedBySubject,
             changed,
             newAcl.AllowedPrincipals.Count);
+
+        outbox?.Enqueue(new AdminChangeAuditedV1(
+            Guid.NewGuid(),
+            now,
+            Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D"),
+            command.UpdatedBySubject,
+            "DocumentAclOverride",
+            $"document:{document.Id:D}",
+            changed,
+            newAcl.AllowedPrincipals.Count));
 
         return Result.Success();
     }

@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Hemou.Application.Audit.Contracts;
+using Hemou.Application.Common;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Application.Knowledge.Revisions;
@@ -20,7 +23,8 @@ public sealed class SubmitReviewDecisionHandler(
     IRevisionGroupingService revisionGroupingService,
     IIndexProfileProvider indexProfileProvider,
     DocumentChunkIndexingService chunkIndexingService,
-    IRetrievalProjectionWriter projectionWriter)
+    IRetrievalProjectionWriter projectionWriter,
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<SubmitReviewDecisionCommand, Result<ReviewItemDto>>
 {
     public async ValueTask<Result<ReviewItemDto>> Handle(
@@ -140,6 +144,19 @@ public sealed class SubmitReviewDecisionHandler(
         {
             doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
         }
+
+        outbox?.Enqueue(new MetadataCorrectionAppliedV1(
+            Guid.NewGuid(),
+            item.ResolvedAtUtc ?? DateTimeOffset.UtcNow,
+            Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D"),
+            command.Reviewer,
+            item.Id,
+            doc.Id,
+            command.Decision.ToString(),
+            targetField ?? item.FieldName,
+            command.CorrectedValue is null
+                ? null
+                : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(command.CorrectedValue)))));
 
         return Result.Success(new ReviewItemDto(
             item.Id,

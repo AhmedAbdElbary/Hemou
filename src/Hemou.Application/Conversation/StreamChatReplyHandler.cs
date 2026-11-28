@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.Workflow.Contracts;
@@ -25,7 +27,8 @@ public sealed class StreamChatReplyHandler(
     IUnitOfWork unitOfWork,
     ILogger<StreamChatReplyHandler> logger,
     IReadToolCatalog? readToolCatalog = null,
-    IWorkflowToolCatalog? workflowToolCatalog = null)
+    IWorkflowToolCatalog? workflowToolCatalog = null,
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
     private const string RedactedNotice = "[Content redacted: source access revoked]";
@@ -380,7 +383,8 @@ public sealed class StreamChatReplyHandler(
                 conversationRepository.Add(conv);
             }
 
-            conv.AppendUserMessage(ownerPrincipal, Guid.NewGuid(), userMessage);
+            var userMsgId = Guid.NewGuid();
+            conv.AppendUserMessage(ownerPrincipal, userMsgId, userMessage);
 
             var domainCitations = citations.Select(c => new Citation(
                 c.ChunkId,
@@ -406,6 +410,17 @@ public sealed class StreamChatReplyHandler(
             await unitOfWork.SaveChangesAsync(cancellationToken);
             if (domainCitations.Length > 0)
                 await conversationRepository.SaveCitationsAsync(assistantMessage.Id, domainCitations, cancellationToken);
+
+            EnqueueConversationAuditEvents(
+                outbox,
+                ownerPrincipal,
+                convId,
+                userMsgId,
+                assistantMessage.Id,
+                abstained: true,
+                domainCitations,
+                verifiedChunkIds);
+
             await unitOfWork.CommitAsync(cancellationToken);
         }
         catch
@@ -490,6 +505,17 @@ public sealed class StreamChatReplyHandler(
             await unitOfWork.SaveChangesAsync(cancellationToken);
             if (domainCitations.Length > 0)
                 await conversationRepository.SaveCitationsAsync(assistantMessage.Id, domainCitations, cancellationToken);
+
+            EnqueueConversationAuditEvents(
+                outbox,
+                ownerPrincipal,
+                convId,
+                Guid.Empty,
+                assistantMessage.Id,
+                abstained: false,
+                domainCitations,
+                verifiedChunkIds);
+
             await unitOfWork.CommitAsync(cancellationToken);
         }
         catch
@@ -840,5 +866,53 @@ public sealed class StreamChatReplyHandler(
         }
 
         return lo == 0 ? marker.TrimStart() : text[..lo] + marker;
+    }
+
+    private static void EnqueueConversationAuditEvents(
+        IIntegrationEventOutbox? outbox,
+        string actorPrincipal,
+        Guid conversationId,
+        Guid userMessageId,
+        Guid assistantMessageId,
+        bool abstained,
+        IReadOnlyList<Citation> citations,
+        IReadOnlySet<Guid> verifiedChunkIds)
+    {
+        if (outbox is null)
+            return;
+
+        var now = DateTimeOffset.UtcNow;
+        var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D");
+
+        outbox.Enqueue(new ChatTurnCompletedV1(
+            Guid.NewGuid(),
+            now,
+            correlationId,
+            actorPrincipal,
+            conversationId,
+            userMessageId,
+            assistantMessageId,
+            "default",
+            abstained,
+            citations.Count));
+
+        if (citations.Count > 0 || verifiedChunkIds.Count > 0)
+        {
+            var docIds = citations.Select(c => c.DocumentId).Distinct().ToArray();
+            var chunkIds = verifiedChunkIds.Count > 0
+                ? verifiedChunkIds.ToArray()
+                : citations.Select(c => c.ChunkId).Distinct().ToArray();
+
+            outbox.Enqueue(new RetrievalReferencesLoggedV1(
+                Guid.NewGuid(),
+                now,
+                correlationId,
+                actorPrincipal,
+                conversationId,
+                assistantMessageId,
+                docIds,
+                chunkIds,
+                abstained ? "abstained" : "hybrid"));
+        }
     }
 }

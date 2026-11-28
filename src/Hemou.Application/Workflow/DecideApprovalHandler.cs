@@ -24,7 +24,8 @@ public sealed class DecideApprovalHandler(
     IUnitOfWork unitOfWork,
     IPublisher publisher,
     IApprovalEventBroadcaster broadcaster,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<DecideApprovalCommand, Result<DecideApprovalOutcomeDto>>
 {
     private TimeProvider Clock => timeProvider ?? TimeProvider.System;
@@ -149,7 +150,7 @@ public sealed class DecideApprovalHandler(
             }
 
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, runToCancel, cancellationToken);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Rejected", now, cancellationToken);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Rejected", now, cancellationToken, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties)));
         }
@@ -233,7 +234,7 @@ public sealed class DecideApprovalHandler(
             }
 
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, cancellationToken);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", now, cancellationToken);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", now, cancellationToken, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
@@ -276,7 +277,7 @@ public sealed class DecideApprovalHandler(
             }
 
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, cancellationToken);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", now, cancellationToken);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", now, cancellationToken, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
@@ -300,7 +301,7 @@ public sealed class DecideApprovalHandler(
                 approval.MarkExpired(claimNow);
                 await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
                 await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
-                await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", claimNow, CancellationToken.None);
+                await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", claimNow, CancellationToken.None, outbox);
                 broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, claimNow));
                 return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.approval_expired", "Approval request has expired."));
             }
@@ -343,7 +344,7 @@ public sealed class DecideApprovalHandler(
             approval.MarkExpired(now);
             await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", now, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", now, CancellationToken.None, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
                 "workflow.approval_expired",
@@ -360,7 +361,7 @@ public sealed class DecideApprovalHandler(
                 now);
             await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", now, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", now, CancellationToken.None, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
@@ -412,7 +413,7 @@ public sealed class DecideApprovalHandler(
             }
 
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, run, CancellationToken.None);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Executed", now, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Executed", now, CancellationToken.None, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
@@ -442,7 +443,7 @@ public sealed class DecideApprovalHandler(
                     now);
                 await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
                 await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
-                await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", now, CancellationToken.None);
+                await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", now, CancellationToken.None, outbox);
                 broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
                 return Result.Success(new DecideApprovalOutcomeDto(
                     ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
@@ -454,7 +455,7 @@ public sealed class DecideApprovalHandler(
                 now);
             await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", now, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", now, CancellationToken.None, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
@@ -466,7 +467,7 @@ public sealed class DecideApprovalHandler(
             approval.PauseForReauthorization(execResult.Error.Message, now);
             await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", now, CancellationToken.None);
+            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", now, CancellationToken.None, outbox);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
@@ -491,7 +492,7 @@ public sealed class DecideApprovalHandler(
         }
 
         await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, failedRun, CancellationToken.None);
-        await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Failed", now, CancellationToken.None);
+        await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Failed", now, CancellationToken.None, outbox);
         broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
         return Result.Failure<DecideApprovalOutcomeDto>(execResult.Error);
     }
