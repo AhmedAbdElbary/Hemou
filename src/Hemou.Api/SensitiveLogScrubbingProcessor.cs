@@ -1,0 +1,74 @@
+using System.Text.RegularExpressions;
+using Hemou.Application.Audit.Contracts;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
+
+namespace Hemou.Api;
+
+public sealed partial class SensitiveLogScrubbingProcessor(IPiiRedactor? piiRedactor = null) : BaseProcessor<LogRecord>
+{
+    private const string RedactedValue = "[REDACTED]";
+
+    public override void OnEnd(LogRecord data)
+    {
+        if (data is null)
+            return;
+
+        if (!string.IsNullOrEmpty(data.FormattedMessage))
+            data.FormattedMessage = ScrubText(data.FormattedMessage);
+
+        if (!string.IsNullOrEmpty(data.Body))
+            data.Body = ScrubText(data.Body);
+
+        if (data.Exception is not null)
+        {
+            var scrubbedMsg = ScrubText(data.Exception.Message);
+            if (!string.Equals(scrubbedMsg, data.Exception.Message, StringComparison.Ordinal))
+                data.Exception = new InvalidOperationException(scrubbedMsg);
+        }
+
+        if (data.Attributes is not null)
+        {
+            var updated = new List<KeyValuePair<string, object?>>(data.Attributes.Count);
+            var changed = false;
+            foreach (var attr in data.Attributes)
+            {
+                if (SensitiveDataScrubbingProcessor.IsSensitiveKey(attr.Key))
+                {
+                    updated.Add(new KeyValuePair<string, object?>(attr.Key, RedactedValue));
+                    changed = true;
+                }
+                else if (attr.Value is string str)
+                {
+                    var scrubbed = ScrubText(str);
+                    if (!string.Equals(scrubbed, str, StringComparison.Ordinal))
+                        changed = true;
+                    updated.Add(new KeyValuePair<string, object?>(attr.Key, scrubbed));
+                }
+                else
+                {
+                    updated.Add(attr);
+                }
+            }
+
+            if (changed)
+                data.Attributes = updated;
+        }
+    }
+
+    private string ScrubText(string value)
+    {
+        var result = piiRedactor is null ? value : piiRedactor.RedactText(value);
+        if (result.Contains("Bearer ", StringComparison.OrdinalIgnoreCase))
+            result = BearerRegex().Replace(result, $"Bearer {RedactedValue}");
+        if (JwtRegex().IsMatch(result))
+            result = JwtRegex().Replace(result, RedactedValue);
+        return result;
+    }
+
+    [GeneratedRegex(@"Bearer\s+\S+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex BearerRegex();
+
+    [GeneratedRegex(@"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", RegexOptions.Compiled)]
+    private static partial Regex JwtRegex();
+}

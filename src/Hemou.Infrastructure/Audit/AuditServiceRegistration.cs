@@ -1,4 +1,5 @@
 using Hemou.Application.Audit;
+using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Domain.Audit;
 using Hemou.Infrastructure.Outbox;

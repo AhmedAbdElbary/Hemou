@@ -76,8 +76,26 @@ builder.Services.AddOptions<CorsOptions>()
 
 var app = builder.Build();
 
-if (!app.Environment.IsDevelopment())
-    app.UseExceptionHandler();
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (Exception ex) when (!context.Response.HasStarted)
+    {
+        var redactor = context.RequestServices.GetService<Hemou.Application.Audit.Contracts.IPiiRedactor>();
+        var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+        var safeMessage = redactor is null ? ex.GetType().Name : redactor.RedactText(ex.Message);
+        logger.LogError("Unhandled request error ({ExceptionType}): {Message}", ex.GetType().Name, safeMessage);
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await context.Response.WriteAsJsonAsync(new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status500InternalServerError,
+            Title = "An unexpected error occurred."
+        });
+    }
+});
 
 app.UseStatusCodePages();
 app.UseCors();

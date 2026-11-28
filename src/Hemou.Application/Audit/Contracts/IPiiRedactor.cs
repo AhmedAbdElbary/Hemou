@@ -1,4 +1,4 @@
-namespace Hemou.Application.Audit;
+namespace Hemou.Application.Audit.Contracts;
 
 public interface IPiiRedactor
 {

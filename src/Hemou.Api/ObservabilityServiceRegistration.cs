@@ -1,5 +1,7 @@
+using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common.Behaviors;
 using Hemou.Infrastructure.Observability;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -20,6 +22,9 @@ public static class ObservabilityServiceRegistration
         var opts = configuration.GetSection(ObservabilityOptions.SectionName).Get<ObservabilityOptions>()
             ?? new ObservabilityOptions();
 
+        services.AddSingleton<SensitiveDataScrubbingProcessor>();
+        services.AddSingleton<SensitiveLogScrubbingProcessor>();
+
         services.AddOpenTelemetry()
             .ConfigureResource(rb => rb.AddService(opts.ServiceName))
             .WithTracing(tracing =>
@@ -31,7 +36,7 @@ public static class ObservabilityServiceRegistration
                     .AddSource(ObservabilityConstants.ActivitySourceName)
                     .AddSource(ObservabilityConstants.NpgsqlActivitySourceName)
                     .AddSource(ObservabilityConstants.GenAiActivitySourceName)
-                    .AddProcessor<SensitiveDataScrubbingProcessor>();
+                    .AddProcessor(sp => sp.GetRequiredService<SensitiveDataScrubbingProcessor>());
 
                 if (!string.IsNullOrWhiteSpace(opts.OtlpEndpoint))
                 {
@@ -59,6 +64,20 @@ public static class ObservabilityServiceRegistration
                 if (opts.EnableConsoleExporter)
                 {
                     metrics.AddConsoleExporter();
+                }
+            })
+            .WithLogging(logging =>
+            {
+                logging.AddProcessor(sp => sp.GetRequiredService<SensitiveLogScrubbingProcessor>());
+
+                if (!string.IsNullOrWhiteSpace(opts.OtlpEndpoint))
+                {
+                    logging.AddOtlpExporter(otlp => otlp.Endpoint = new Uri(opts.OtlpEndpoint));
+                }
+
+                if (opts.EnableConsoleExporter)
+                {
+                    logging.AddConsoleExporter();
                 }
             });
 

@@ -28,7 +28,8 @@ public sealed class StreamChatReplyHandler(
     ILogger<StreamChatReplyHandler> logger,
     IReadToolCatalog? readToolCatalog = null,
     IWorkflowToolCatalog? workflowToolCatalog = null,
-    IIntegrationEventOutbox? outbox = null)
+    IIntegrationEventOutbox? outbox = null,
+    IPiiRedactor? piiRedactor = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
     private const string RedactedNotice = "[Content redacted: source access revoked]";
@@ -405,10 +406,11 @@ public sealed class StreamChatReplyHandler(
                 c.BboxTop,
                 c.QuoteSnippet)).ToArray();
 
+            var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
                 ownerPrincipal,
                 Guid.NewGuid(),
-                assistantText,
+                safeAssistantText,
                 domainCitations,
                 verifiedChunkIds);
 
@@ -503,10 +505,11 @@ public sealed class StreamChatReplyHandler(
                 c.BboxTop,
                 c.QuoteSnippet)).ToArray();
 
+            var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
                 ownerPrincipal,
                 Guid.NewGuid(),
-                assistantText,
+                safeAssistantText,
                 domainCitations,
                 verifiedChunkIds);
 

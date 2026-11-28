@@ -280,6 +280,47 @@ public sealed class AuditAndOutboxIntegrationTests(PostgresContainerFixture post
     }
 
     [Fact]
+    public void PiiRedactor_BindsFromDocumentIntelligenceTypes_AndRedactsCustomScalarAndArrayFields()
+    {
+        var customConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:DocumentIntelligence:Types:0:Name"] = "CustomCert",
+                ["Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:Name"] = "custom_inspector_id",
+                ["Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:IsPersonalData"] = "true"
+            })
+            .Build();
+
+        var redactor = new RegexAndFieldPiiRedactor(
+            Microsoft.Extensions.Options.Options.Create(new AuditOptions { EnablePiiRedaction = true }),
+            customConfig);
+
+        var inputJson = JsonSerializer.Serialize(new
+        {
+            custom_inspector_id = "EMP-SCALAR-99",
+            nested_array = new[]
+            {
+                new { custom_inspector_id = "EMP-NESTED-100", tag = "P-101" }
+            },
+            safe_code = "SP-200"
+        });
+
+        var redacted = redactor.RedactJson(inputJson);
+        Assert.DoesNotContain("EMP-SCALAR-99", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("EMP-NESTED-100", redacted, StringComparison.Ordinal);
+        Assert.Contains("SP-200", redacted, StringComparison.Ordinal);
+        Assert.Contains("P-101", redacted, StringComparison.Ordinal);
+
+        var arrayScalarJson = JsonSerializer.Serialize(new
+        {
+            custom_inspector_id = new[] { "EMP-ARR-1", "EMP-ARR-2" }
+        });
+        var redactedArr = redactor.RedactJson(arrayScalarJson);
+        Assert.DoesNotContain("EMP-ARR-1", redactedArr, StringComparison.Ordinal);
+        Assert.DoesNotContain("EMP-ARR-2", redactedArr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task RetrievalReferencesLoggedV1_WithArrays_RedactsConsumesAndExportsWithoutCrashing()
     {
         var outbox = _provider.GetRequiredService<IIntegrationEventOutbox>();

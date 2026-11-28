@@ -2,6 +2,7 @@ using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Hemou.Api.Configuration;
+using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
 using Hemou.Application.Identity.Contracts;
@@ -24,6 +25,7 @@ public static class ConversationEndpoints
             IOptions<ChatSettings> chatSettings,
             ICurrentUserAccessor currentUserAccessor,
             ILogger<Program> logger,
+            IPiiRedactor? piiRedactor,
             CancellationToken ct) =>
         {
             var chat = chatSettings.Value;
@@ -59,7 +61,10 @@ public static class ConversationEndpoints
                 return Results.NotFound();
 
             if (result.IsAbstained)
-                return TypedResults.ServerSentEvents(StreamAbstentionAsync(result.AbstentionMessage!, result.ModelId, result.PersistedConversationId));
+                return TypedResults.ServerSentEvents(StreamAbstentionAsync(
+                    piiRedactor is null ? result.AbstentionMessage! : piiRedactor.RedactText(result.AbstentionMessage!),
+                    result.ModelId,
+                    result.PersistedConversationId));
 
             if (result.ProviderException is not null)
                 return AiProviderUnavailable(result.ProviderException);
@@ -67,7 +72,7 @@ public static class ConversationEndpoints
             return TypedResults.ServerSentEvents(
                 StreamTokensAsync(
                     result.Updates!,
-                    result.FirstToken,
+                    result.FirstToken is null || piiRedactor is null ? result.FirstToken : piiRedactor.RedactText(result.FirstToken),
                     result.ModelId,
                     result.PersistedConversationId,
                     result.ToolCalls,
@@ -75,6 +80,7 @@ public static class ConversationEndpoints
                     result.Citations,
                     result.PersistTurnAsync,
                     logger,
+                    piiRedactor,
                     ct));
         }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
 
@@ -195,6 +201,7 @@ public static class ConversationEndpoints
         IReadOnlyList<CitationEventDto> citations,
         Func<string, CancellationToken, Task>? persistTurnAsync,
         ILogger logger,
+        IPiiRedactor? piiRedactor,
         [EnumeratorCancellation] CancellationToken ct)
     {
         var convIdStr = conversationId?.ToString();
@@ -247,9 +254,10 @@ public static class ConversationEndpoints
 
                 if (!string.IsNullOrEmpty(text))
                 {
-                    fullText.Append(text);
+                    var safeText = piiRedactor is null ? text : piiRedactor.RedactText(text);
+                    fullText.Append(safeText);
                     yield return new SseItem<ChatStreamEvent>(
-                        new ChatStreamEvent("delta", text, modelId, ConversationId: convIdStr),
+                        new ChatStreamEvent("delta", safeText, modelId, ConversationId: convIdStr),
                         eventType: "delta");
                 }
             }

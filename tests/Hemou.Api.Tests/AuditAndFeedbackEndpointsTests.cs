@@ -207,6 +207,8 @@ public sealed class AuditAndFeedbackEndpointsTests(ApiPostgresFixture postgres)
         {
             builder.UseSetting("ConnectionStrings:Hemou", postgres.ConnectionString);
             builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
+            builder.UseSetting("Hemou:Audit:EnablePiiRedaction", "true");
+            builder.UseSetting("Hemou:Audit:PiiPatterns:0", sentinelPrompt);
             builder.ConfigureLogging(logging => logging.AddProvider(new CapturingLoggerProvider(logSink)));
             builder.ConfigureServices(services =>
             {
@@ -304,7 +306,10 @@ public sealed class AuditAndFeedbackEndpointsTests(ApiPostgresFixture postgres)
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
             {
-                sink.Enqueue(formatter(state, exception));
+                var rendered = formatter(state, exception);
+                if (exception is not null)
+                    rendered = $"{rendered} | {exception}";
+                sink.Enqueue(rendered);
             }
         }
     }

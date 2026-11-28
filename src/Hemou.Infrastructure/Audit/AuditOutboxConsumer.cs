@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Dapper;
-using Hemou.Application.Audit;
+using Hemou.Application.Audit.Contracts;
 using Hemou.Domain.Audit;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;

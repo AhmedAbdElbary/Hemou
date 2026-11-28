@@ -1,7 +1,12 @@
 using System.Diagnostics;
+using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common.Behaviors;
+using Hemou.Infrastructure.Audit;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using OpenTelemetry;
+using OpenTelemetry.Logs;
 using OpenTelemetry.Trace;
 
 namespace Hemou.Api.Tests;
@@ -91,39 +96,95 @@ public sealed class ObservabilityTelemetryTests
     }
 
     [Fact]
-    public async Task GenAiChatClient_ExceptionPath_NeverLeaksPromptOrDocTextInSpans()
+    public async Task GenAiChatClient_ExceptionPath_NeverLeaksPromptOrDocTextInSpansEventsStatusOrLogs()
     {
         const string sentinelDoc = "SENTINEL_DOCUMENT_BODY_DO_NOT_LEAK_8812";
-        var exported = new List<Activity>();
+        var redactor = new RegexAndFieldPiiRedactor(
+            Options.Create(new AuditOptions
+            {
+                EnablePiiRedaction = true,
+                PiiPatterns = [SentinelPrompt, sentinelDoc]
+            }));
+
+        var exportedSpans = new List<Activity>();
+        var exportedLogs = new List<LogRecord>();
+
         using var tracerProvider = Sdk.CreateTracerProviderBuilder()
             .AddSource(ObservabilityConstants.GenAiActivitySourceName)
-            .AddProcessor<SensitiveDataScrubbingProcessor>()
-            .AddInMemoryExporter(exported)
+            .AddSource("Hemou.Test.Exception")
+            .AddProcessor(new SensitiveDataScrubbingProcessor(redactor))
+            .AddInMemoryExporter(exportedSpans)
             .Build();
+
+        using var loggerFactory = LoggerFactory.Create(builder =>
+        {
+            builder.AddOpenTelemetry(otel =>
+            {
+                otel.IncludeFormattedMessage = true;
+                otel.AddProcessor(new SensitiveLogScrubbingProcessor(redactor));
+                otel.AddInMemoryExporter(exportedLogs);
+            });
+        });
+        var logger = loggerFactory.CreateLogger<ObservabilityTelemetryTests>();
 
         using var instrumented = new ThrowingChatClient(SentinelPrompt)
             .AsBuilder()
             .UseOpenTelemetry(configure: c => c.EnableSensitiveData = false)
             .Build();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            instrumented.GetResponseAsync(
-                [
-                    new ChatMessage(ChatRole.System, sentinelDoc),
-                    new ChatMessage(ChatRole.User, SentinelPrompt)
-                ],
-                new ChatOptions { ModelId = "llama3.2:3b" }));
+        using (var source = new ActivitySource("Hemou.Test.Exception"))
+        using (var span = source.StartActivity("chat.exception.test"))
+        {
+            var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                instrumented.GetResponseAsync(
+                    [
+                        new ChatMessage(ChatRole.System, sentinelDoc),
+                        new ChatMessage(ChatRole.User, SentinelPrompt)
+                    ],
+                    new ChatOptions { ModelId = "llama3.2:3b" }));
+
+            // Simulate status, span event, and log recording with the actual sentinel-bearing exception
+            span?.SetStatus(ActivityStatusCode.Error, thrown.Message);
+            span?.AddEvent(new ActivityEvent("exception", tags: new ActivityTagsCollection
+            {
+                { "exception.message", thrown.Message }
+            }));
+            logger.LogError(thrown, "Chat failed: {Detail}", thrown.Message);
+        }
 
         tracerProvider.ForceFlush();
-        Assert.NotEmpty(exported);
-        foreach (var span in exported)
+        loggerFactory.Dispose();
+
+        Assert.NotEmpty(exportedSpans);
+        foreach (var span in exportedSpans)
         {
+            Assert.DoesNotContain(SentinelPrompt, span.StatusDescription ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain(sentinelDoc, span.StatusDescription ?? string.Empty, StringComparison.Ordinal);
+
             foreach (var tag in span.TagObjects)
             {
                 var v = tag.Value?.ToString() ?? string.Empty;
                 Assert.DoesNotContain(SentinelPrompt, v, StringComparison.Ordinal);
                 Assert.DoesNotContain(sentinelDoc, v, StringComparison.Ordinal);
             }
+
+            foreach (var evt in span.Events)
+            {
+                foreach (var attr in evt.Tags)
+                {
+                    var v = attr.Value?.ToString() ?? string.Empty;
+                    Assert.DoesNotContain(SentinelPrompt, v, StringComparison.Ordinal);
+                    Assert.DoesNotContain(sentinelDoc, v, StringComparison.Ordinal);
+                }
+            }
+        }
+
+        Assert.NotEmpty(exportedLogs);
+        foreach (var log in exportedLogs)
+        {
+            Assert.DoesNotContain(SentinelPrompt, log.FormattedMessage ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain(SentinelPrompt, log.Exception?.ToString() ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain(sentinelDoc, log.FormattedMessage ?? string.Empty, StringComparison.Ordinal);
         }
     }
 
@@ -133,7 +194,7 @@ public sealed class ObservabilityTelemetryTests
             IEnumerable<ChatMessage> messages,
             ChatOptions? options = null,
             CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException($"Provider error without leaking {secret[..0]}");
+            throw new InvalidOperationException($"Provider error: {secret}");
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,

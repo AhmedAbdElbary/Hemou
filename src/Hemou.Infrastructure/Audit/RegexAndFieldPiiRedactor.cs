@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Hemou.Application.Audit;
+using Hemou.Application.Audit.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
@@ -34,7 +34,7 @@ public sealed class RegexAndFieldPiiRedactor : IPiiRedactor
         _piiFields = new HashSet<string>(DefaultPiiFields, StringComparer.OrdinalIgnoreCase);
         if (configuration is not null)
         {
-            var docTypesSection = configuration.GetSection("Hemou:Knowledge:DocumentTypes");
+            var docTypesSection = configuration.GetSection("Hemou:DocumentIntelligence:Types");
             foreach (var docType in docTypesSection.GetChildren())
             {
                 foreach (var field in docType.GetSection("FieldSchemas").GetChildren())
@@ -99,7 +99,15 @@ public sealed class RegexAndFieldPiiRedactor : IPiiRedactor
 
                     if (_piiFields.Contains(prop.Key))
                     {
-                        obj[prop.Key] = JsonValue.Create(RedactedMarker);
+                        if (prop.Value is JsonArray piiArr)
+                        {
+                            for (var i = 0; i < piiArr.Count; i++)
+                                piiArr[i] = JsonValue.Create(RedactedMarker);
+                        }
+                        else
+                        {
+                            obj[prop.Key] = JsonValue.Create(RedactedMarker);
+                        }
                     }
                     else
                     {
