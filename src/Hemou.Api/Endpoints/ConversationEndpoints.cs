@@ -133,6 +133,38 @@ public static class ConversationEndpoints
 
             return result.IsFailure ? Results.NotFound() : Results.NoContent();
         });
+
+        app.MapPost("/api/chat/messages/{id:guid}/feedback", async (
+            Guid id,
+            SubmitFeedbackRequest request,
+            IMediator mediator,
+            ICurrentUserAccessor currentUserAccessor,
+            CancellationToken ct) =>
+        {
+            var principals = GetCallerPrincipals(currentUserAccessor);
+            if (principals.Length == 0)
+                return Results.Unauthorized();
+
+            try
+            {
+                var result = await mediator.Send(
+                    new SubmitFeedbackCommand(id, principals[0], request.Rating, request.ReasonTag, request.Comment),
+                    ct);
+
+                if (result.IsFailure)
+                {
+                    return result.Error.Code == "Conversation.MessageNotFound"
+                        ? Results.NotFound(new { error = result.Error.Message })
+                        : Results.BadRequest(new { error = result.Error.Message });
+                }
+
+                return Results.Ok(result.Value);
+            }
+            catch (CommandValidationException ex)
+            {
+                return Results.ValidationProblem(ex.Errors);
+            }
+        }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
     }
 
     private static string[] GetCallerPrincipals(ICurrentUserAccessor currentUserAccessor) =>

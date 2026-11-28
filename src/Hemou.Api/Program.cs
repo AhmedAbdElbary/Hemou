@@ -86,6 +86,7 @@ app.MapKnowledgeEndpoints();
 app.MapReviewEndpoints();
 app.MapConversationEndpoints();
 app.MapApprovalEndpoints();
+app.MapAuditEndpoints();
 app.MapHealthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)

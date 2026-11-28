@@ -45,4 +45,17 @@ public sealed class Message
         _citations.Clear();
         _citations.AddRange(citations);
     }
+
+    public Feedback SubmitFeedback(
+        string userPrincipal,
+        FeedbackRating rating,
+        string? reasonTag,
+        string? comment,
+        DateTimeOffset? createdAtUtc = null)
+    {
+        if (!string.Equals(Role, "assistant", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Feedback can only be submitted on assistant messages.");
+
+        return new Feedback(userPrincipal, rating, reasonTag, comment, createdAtUtc ?? DateTimeOffset.UtcNow);
+    }
 }

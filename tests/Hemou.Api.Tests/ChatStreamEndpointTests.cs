@@ -415,9 +415,14 @@ public sealed class ChatStreamEndpointTests
         public Task<Domain.Conversation.Conversation?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult(_store.GetValueOrDefault(id));
 
+        public Task<Domain.Conversation.Conversation?> GetByMessageIdAsync(Guid messageId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_store.Values.FirstOrDefault(c => c.Messages.Any(m => m.Id == messageId)));
+
         public void Add(Domain.Conversation.Conversation conversation) => _store[conversation.Id] = conversation;
         public void Remove(Domain.Conversation.Conversation conversation) => _store.Remove(conversation.Id);
         public Task SaveCitationsAsync(Guid messageId, IReadOnlyList<Citation> citations, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+        public Task UpsertFeedbackAsync(Guid messageId, Feedback feedback, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
     }
 

@@ -263,9 +263,11 @@ public sealed class ConversationRagUnitTests
     private sealed class StubConversationRepo : IConversationRepository
     {
         public Task<Domain.Conversation.Conversation?> GetAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Domain.Conversation.Conversation?>(null);
+        public Task<Domain.Conversation.Conversation?> GetByMessageIdAsync(Guid messageId, CancellationToken cancellationToken = default) => Task.FromResult<Domain.Conversation.Conversation?>(null);
         public void Add(Domain.Conversation.Conversation conversation) { }
         public void Remove(Domain.Conversation.Conversation conversation) { }
         public Task SaveCitationsAsync(Guid messageId, IReadOnlyList<Citation> citations, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UpsertFeedbackAsync(Guid messageId, Feedback feedback, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class StubAclVerifier : IChunkAclVerifier
