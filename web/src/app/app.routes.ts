@@ -34,4 +34,16 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./features/approvals/workflow-status/workflow-status.component').then((m) => m.WorkflowStatusComponent),
   },
+  {
+    path: 'audit',
+    canActivate: [roleGuard(['Admin'])],
+    loadComponent: () =>
+      import('./features/audit/audit-viewer.component').then((m) => m.AuditViewerComponent),
+  },
+  {
+    path: 'evaluation',
+    canActivate: [roleGuard(['Admin'])],
+    loadComponent: () =>
+      import('./features/evaluation/eval-dashboard.component').then((m) => m.EvalDashboardComponent),
+  },
 ];

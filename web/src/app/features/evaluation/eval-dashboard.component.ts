@@ -1,0 +1,155 @@
+import { CommonModule } from '@angular/common';
+import { Component, inject, OnInit, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { EvalComparisonDto, EvalRunSummaryDto, EvaluationService } from '../../core/evaluation/evaluation.service';
+
+@Component({
+  selector: 'app-eval-dashboard',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  template: `
+    <section class="eval-page">
+      <header class="eval-header">
+        <h1>Evaluation Dashboard</h1>
+        <button type="button" [disabled]="running()" (click)="runSmoke()" data-testid="eval-run-smoke-btn">
+          {{ running() ? 'Running...' : 'Run Smoke Eval' }}
+        </button>
+      </header>
+
+      <table class="eval-table" data-testid="eval-runs-table">
+        <thead>
+          <tr>
+            <th>Run At</th>
+            <th>Mode</th>
+            <th>Model</th>
+            <th>Dataset</th>
+            <th>Regression</th>
+            <th>Metrics</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (run of runs(); track run.id) {
+            <tr [class.regressed]="run.regressionDetected">
+              <td>{{ run.runAtUtc }}</td>
+              <td>{{ run.mode }}</td>
+              <td>{{ run.modelName }}</td>
+              <td>{{ run.datasetVersion }}</td>
+              <td>{{ run.regressionDetected ? 'Regression' : 'Clean' }}</td>
+              <td class="metric-chips">
+                @for (m of run.metrics; track m.name) {
+                  <span
+                    class="metric-chip"
+                    [class.passed]="m.outcome === 'Passed'"
+                    [class.failed]="m.outcome === 'Failed'"
+                    [class.unmeasured]="m.outcome === 'Unmeasured'"
+                    [class.diagnostic]="m.outcome === 'Diagnostic'">
+                    {{ m.name }}: {{ m.value !== null && m.value !== undefined ? (m.value | number:'1.2-2') : m.outcome }}
+                    @if (m.outcome === 'Diagnostic') { (Diagnostic) }
+                  </span>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+
+      @if (runs().length >= 2) {
+        <div class="compare-controls">
+          <select [(ngModel)]="baselineId" aria-label="Baseline run" data-testid="eval-baseline-select">
+            @for (r of runs(); track r.id) {
+              <option [value]="r.id">{{ r.mode }} - {{ r.runAtUtc }}</option>
+            }
+          </select>
+          <select [(ngModel)]="candidateId" aria-label="Candidate run" data-testid="eval-candidate-select">
+            @for (r of runs(); track r.id) {
+              <option [value]="r.id">{{ r.mode }} - {{ r.runAtUtc }}</option>
+            }
+          </select>
+          <button type="button" (click)="compareSelected()" data-testid="eval-compare-btn">Compare</button>
+        </div>
+      }
+
+      @if (comparison()) {
+        <div class="comparison-panel" data-testid="eval-comparison-panel">
+          <h2>Run Comparison</h2>
+          <table class="eval-table">
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th>Baseline</th>
+                <th>Candidate</th>
+                <th>Delta</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (d of comparison()!.deltas; track d.name) {
+                <tr [class.regressed]="d.candidateOutcome === 'Failed'">
+                  <td>{{ d.name }}</td>
+                  <td>{{ d.baselineValue ?? d.baselineOutcome }}</td>
+                  <td>{{ d.candidateValue ?? d.candidateOutcome }}</td>
+                  <td>{{ d.delta ?? '-' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+  `,
+  styles: [`
+    .eval-page { padding: 1.5rem; }
+    .eval-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+    .eval-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-bottom: 1rem; }
+    .eval-table th, .eval-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
+    .regressed { background: #fef2f2; }
+    .metric-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+    .metric-chip { padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.75rem; }
+    .metric-chip.passed { background: #dcfce7; color: #166534; }
+    .metric-chip.failed { background: #fee2e2; color: #991b1b; }
+    .metric-chip.unmeasured { background: #f1f5f9; color: #475569; }
+    .metric-chip.diagnostic { background: #fef9c3; color: #854d0e; }
+    .compare-controls { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+  `],
+})
+export class EvalDashboardComponent implements OnInit {
+  private readonly evalService = inject(EvaluationService);
+
+  protected readonly runs = signal<EvalRunSummaryDto[]>([]);
+  protected readonly comparison = signal<EvalComparisonDto | null>(null);
+  protected readonly running = signal(false);
+
+  protected baselineId = '';
+  protected candidateId = '';
+
+  ngOnInit(): void {
+    this.loadRuns();
+  }
+
+  protected loadRuns(): void {
+    this.evalService.listRuns().subscribe((rows) => {
+      this.runs.set(rows);
+      if (rows.length >= 2 && !this.baselineId) {
+        this.baselineId = rows[1].id;
+        this.candidateId = rows[0].id;
+      }
+    });
+  }
+
+  protected runSmoke(): void {
+    this.running.set(true);
+    this.evalService.runEval('smoke').subscribe({
+      next: () => {
+        this.running.set(false);
+        this.loadRuns();
+      },
+      error: () => this.running.set(false),
+    });
+  }
+
+  protected compareSelected(): void {
+    if (!this.baselineId || !this.candidateId) return;
+    this.evalService.compare(this.baselineId, this.candidateId).subscribe((res) => {
+      this.comparison.set(res);
+    });
+  }
+}

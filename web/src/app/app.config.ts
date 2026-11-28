@@ -11,12 +11,13 @@ import { LogLevel, provideAuth } from 'angular-auth-oidc-client';
 import { environment } from '../environments/environment';
 import { authInterceptor } from './core/auth/auth.interceptor';
 import { AuthService } from './core/auth/auth.service';
+import { traceparentInterceptor } from './core/observability/traceparent.interceptor';
 import { routes } from './app.routes';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideHttpClient(withInterceptors([authInterceptor])),
+    provideHttpClient(withInterceptors([authInterceptor, traceparentInterceptor])),
     provideRouter(routes),
     provideAppInitializer(() => inject(AuthService).initialize()),
     provideAuth({
