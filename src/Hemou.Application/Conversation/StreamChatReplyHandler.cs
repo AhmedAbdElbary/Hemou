@@ -214,6 +214,7 @@ public sealed class StreamChatReplyHandler(
 
         chatMessages.Add(new ChatMessage(ChatRole.User, builtPrompt.UserMessage));
 
+        var persistedUserMessageId = Guid.Empty;
         return await StreamDirectAsync(
             chatMessages,
             builtPrompt.Nonce,
@@ -222,15 +223,19 @@ public sealed class StreamChatReplyHandler(
             ragSettings,
             convId,
             includedCitations,
-            persistUserTurnAsync: ct => PersistUserTurnAsync(
-                existingConversation is not null,
-                convId,
-                ownerPrincipal,
-                command.Message,
-                ct),
+            persistUserTurnAsync: async ct =>
+            {
+                persistedUserMessageId = await PersistUserTurnAsync(
+                    existingConversation is not null,
+                    convId,
+                    ownerPrincipal,
+                    command.Message,
+                    ct);
+            },
             persistAssistantTurnAsync: (assistantText, ct) => PersistAssistantTurnAsync(
                 convId,
                 ownerPrincipal,
+                persistedUserMessageId,
                 assistantText,
                 includedCitations,
                 verifiedChunkIds,
@@ -430,7 +435,7 @@ public sealed class StreamChatReplyHandler(
         }
     }
 
-    private async Task PersistUserTurnAsync(
+    private async Task<Guid> PersistUserTurnAsync(
         bool isExistingConversation,
         Guid convId,
         string ownerPrincipal,
@@ -454,10 +459,12 @@ public sealed class StreamChatReplyHandler(
                 conversationRepository.Add(conv);
             }
 
-            conv.AppendUserMessage(ownerPrincipal, Guid.NewGuid(), userMessage);
+            var userMsgId = Guid.NewGuid();
+            conv.AppendUserMessage(ownerPrincipal, userMsgId, userMessage);
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
             await unitOfWork.CommitAsync(cancellationToken);
+            return userMsgId;
         }
         catch
         {
@@ -469,6 +476,7 @@ public sealed class StreamChatReplyHandler(
     private async Task PersistAssistantTurnAsync(
         Guid convId,
         string ownerPrincipal,
+        Guid userMessageId,
         string assistantText,
         IReadOnlyList<CitationEventDto> citations,
         IReadOnlySet<Guid> verifiedChunkIds,
@@ -510,7 +518,7 @@ public sealed class StreamChatReplyHandler(
                 outbox,
                 ownerPrincipal,
                 convId,
-                Guid.Empty,
+                userMessageId,
                 assistantMessage.Id,
                 abstained: false,
                 domainCitations,

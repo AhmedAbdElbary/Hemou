@@ -11,13 +11,17 @@ namespace Hemou.Infrastructure.Audit;
 public sealed class AuditRetentionWorker(
     IDbConnectionFactory connectionFactory,
     IOptions<AuditOptions> options,
-    ILogger<AuditRetentionWorker> logger) : BackgroundService
+    ILogger<AuditRetentionWorker> logger,
+    TimeProvider? timeProvider = null) : BackgroundService
 {
+    private TimeProvider Clock => timeProvider ?? TimeProvider.System;
+
     public async Task<int> PurgeExpiredPayloadsAsync(
         DateTimeOffset? asOfUtc = null,
         CancellationToken cancellationToken = default)
     {
-        var cutoff = (asOfUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var nowUtc = Clock.GetUtcNow().ToUniversalTime();
+        var cutoff = (asOfUtc ?? nowUtc).ToUniversalTime();
 
         await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await conn.BeginTransactionAsync(cancellationToken);
@@ -69,7 +73,7 @@ public sealed class AuditRetentionWorker(
         var entry = AuditEntry.AppendNext(
             head.SequenceNumber + 1,
             AuditEntryId.New(),
-            cutoff,
+            nowUtc,
             "system:retention-worker",
             "RetentionPayloadPurged",
             Guid.NewGuid().ToString("D"),

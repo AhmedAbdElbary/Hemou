@@ -5,7 +5,13 @@ using Hemou.Infrastructure.Persistence;
 
 namespace Hemou.Infrastructure.Outbox;
 
-public sealed class ScopedIntegrationEventOutbox(IDbConnectionFactory connectionFactory) : IIntegrationEventOutbox
+/// <summary>
+/// Scoped outbox buffer that flushes enqueued events on <see cref="IUnitOfWork.CommitAsync"/>.
+/// Throws <see cref="InvalidOperationException"/> on scope disposal if events were enqueued
+/// without a committing unit of work (use <see cref="PersistImmediateAsync"/> outside UoW).
+/// </summary>
+public sealed class ScopedIntegrationEventOutbox(IDbConnectionFactory connectionFactory)
+    : IIntegrationEventOutbox, IDisposable, IAsyncDisposable
 {
     private readonly List<IIntegrationEvent> _pending = [];
 
@@ -23,6 +29,23 @@ public sealed class ScopedIntegrationEventOutbox(IDbConnectionFactory connection
         var copy = _pending.ToArray();
         _pending.Clear();
         return copy;
+    }
+
+    public void Dispose()
+    {
+        if (_pending.Count > 0)
+        {
+            var count = _pending.Count;
+            _pending.Clear();
+            throw new InvalidOperationException(
+                $"ScopedIntegrationEventOutbox disposed with {count} undrained integration event(s). Use IUnitOfWork or PersistImmediateAsync.");
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Dispose();
+        return ValueTask.CompletedTask;
     }
 
     public async Task PersistImmediateAsync(

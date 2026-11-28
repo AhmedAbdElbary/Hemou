@@ -64,6 +64,7 @@ public sealed class AuditEntry : AggregateRoot<AuditEntryId>
             GenesisActionType,
             id.ToString("D"),
             GenesisResourceId,
+            null,
             payloadDigest,
             ChainHash.Zero);
 
@@ -121,6 +122,7 @@ public sealed class AuditEntry : AggregateRoot<AuditEntryId>
             actionType,
             correlationId,
             resourceId,
+            sourceEventId,
             payloadDigest,
             prevHash);
 

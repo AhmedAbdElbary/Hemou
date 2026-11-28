@@ -48,9 +48,19 @@ public static class AuditEndpoints
             IMediator mediator,
             CancellationToken ct) =>
         {
-            var exportFormat = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase)
-                ? AuditExportFormat.Csv
-                : AuditExportFormat.Json;
+            AuditExportFormat exportFormat;
+            if (string.IsNullOrWhiteSpace(format) || string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                exportFormat = AuditExportFormat.Json;
+            }
+            else if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+            {
+                exportFormat = AuditExportFormat.Csv;
+            }
+            else
+            {
+                return Results.BadRequest(new { error = "Unsupported export format. Allowed values: csv, json." });
+            }
 
             var filter = new AuditFilter(
                 actor,

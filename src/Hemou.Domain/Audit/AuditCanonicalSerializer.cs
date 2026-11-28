@@ -28,6 +28,11 @@ public static class AuditCanonicalSerializer
         }
     }
 
+    /// <summary>
+    /// Computes the SHA-256 chain hash over all integrity-relevant audit entry fields.
+    /// Null <paramref name="sourceEventId"/> is encoded as a single NUL byte (<c>"\0"</c>)
+    /// so it is distinct from any 36-character UUID or empty string.
+    /// </summary>
     public static ChainHash ComputeEntryHash(
         int chainVersion,
         long sequenceNumber,
@@ -37,6 +42,7 @@ public static class AuditCanonicalSerializer
         string actionType,
         string correlationId,
         string resourceId,
+        Guid? sourceEventId,
         ChainHash payloadDigest,
         ChainHash prevHash)
     {
@@ -53,6 +59,7 @@ public static class AuditCanonicalSerializer
         WriteLengthPrefixed(ms, actionType);
         WriteLengthPrefixed(ms, correlationId);
         WriteLengthPrefixed(ms, resourceId);
+        WriteLengthPrefixed(ms, sourceEventId?.ToString("D") ?? "\0");
         WriteLengthPrefixed(ms, payloadDigest.Value);
         WriteLengthPrefixed(ms, prevHash.Value);
 

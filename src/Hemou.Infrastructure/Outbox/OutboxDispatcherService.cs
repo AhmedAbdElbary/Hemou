@@ -79,13 +79,29 @@ public sealed class OutboxDispatcherService(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(
-                    ex,
-                    "Failed dispatching outbox message {OutboxId} ({EventType}, EventId={EventId}).",
-                    message.Id,
-                    message.EventType,
-                    message.EventId);
-                await MarkFailedAsync(message.Id, claimToken, ex.Message, cancellationToken);
+                var nextAttempt = message.AttemptCount + 1;
+                if (nextAttempt >= opts.MaxRetryAttempts)
+                {
+                    logger.LogWarning(
+                        "Dead-lettering outbox message {OutboxId} ({EventType}, EventId={EventId}) after {AttemptCount} failed attempts.",
+                        message.Id,
+                        message.EventType,
+                        message.EventId,
+                        nextAttempt);
+                }
+                else
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Failed dispatching outbox message {OutboxId} ({EventType}, EventId={EventId}), attempt {AttemptCount}/{MaxRetryAttempts}.",
+                        message.Id,
+                        message.EventType,
+                        message.EventId,
+                        nextAttempt,
+                        opts.MaxRetryAttempts);
+                }
+
+                await MarkFailedAsync(message.Id, claimToken, opts.MaxRetryAttempts, ex.Message, cancellationToken);
             }
         }
 
@@ -142,23 +158,26 @@ public sealed class OutboxDispatcherService(
             cancellationToken: cancellationToken));
     }
 
-    private async Task MarkFailedAsync(long id, Guid claimToken, string error, CancellationToken cancellationToken)
+    private async Task MarkFailedAsync(long id, Guid claimToken, int maxRetryAttempts, string error, CancellationToken cancellationToken)
     {
         await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
-        var truncatedError = error.Length > 1000 ? error[..1000] : error;
+        var truncatedError = error.Length > 950 ? error[..950] : error;
         const string sql = """
             UPDATE hemou_meta.outbox_messages
             SET attempt_count = attempt_count + 1,
                 claim_token = NULL,
                 claimed_until = NULL,
-                error = @Error
+                error = CASE
+                    WHEN attempt_count + 1 >= @MaxRetryAttempts THEN 'DEAD_LETTER: ' || @Error
+                    ELSE @Error
+                END
             WHERE id = @Id
               AND claim_token = @ClaimToken;
             """;
 
         await conn.ExecuteAsync(new CommandDefinition(
             sql,
-            new { Id = id, ClaimToken = claimToken, Error = truncatedError },
+            new { Id = id, ClaimToken = claimToken, MaxRetryAttempts = maxRetryAttempts, Error = truncatedError },
             cancellationToken: cancellationToken));
     }
 }

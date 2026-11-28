@@ -40,6 +40,7 @@ public static class AuditChainVerifier
             if (i == 0)
             {
                 if (entry.Id != expectedGenesis.Id ||
+                    entry.SourceEventId != expectedGenesis.SourceEventId ||
                     entry.PrevHash != ChainHash.Zero ||
                     entry.EntryHash != expectedGenesis.EntryHash ||
                     entry.PayloadDigest != expectedGenesis.PayloadDigest)
@@ -75,6 +76,7 @@ public static class AuditChainVerifier
                 entry.ActionType,
                 entry.CorrelationId,
                 entry.ResourceId,
+                entry.SourceEventId,
                 entry.PayloadDigest,
                 entry.PrevHash);
 

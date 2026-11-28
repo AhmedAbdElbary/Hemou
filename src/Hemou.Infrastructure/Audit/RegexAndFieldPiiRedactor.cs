@@ -103,7 +103,9 @@ public sealed class RegexAndFieldPiiRedactor : IPiiRedactor
                     }
                     else
                     {
-                        obj[prop.Key] = RedactNode(prop.Value);
+                        var redactedChild = RedactNode(prop.Value);
+                        if (!ReferenceEquals(redactedChild, prop.Value))
+                            obj[prop.Key] = redactedChild;
                     }
                 }
                 return obj;
@@ -112,8 +114,12 @@ public sealed class RegexAndFieldPiiRedactor : IPiiRedactor
                 for (var i = 0; i < arr.Count; i++)
                 {
                     var item = arr[i];
-                    if (item is not null)
-                        arr[i] = RedactNode(item);
+                    if (item is null)
+                        continue;
+
+                    var redactedItem = RedactNode(item);
+                    if (!ReferenceEquals(redactedItem, item))
+                        arr[i] = redactedItem;
                 }
                 return arr;
 

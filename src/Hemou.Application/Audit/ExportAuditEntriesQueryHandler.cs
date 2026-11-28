@@ -62,9 +62,13 @@ public sealed class ExportAuditEntriesQueryHandler(
 
     private static string EscapeCsv(string value)
     {
-        if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
-            return $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+        var neutralized = value.Length > 0 && value[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
+            ? $"'{value}"
+            : value;
 
-        return value;
+        if (neutralized.Contains(',') || neutralized.Contains('"') || neutralized.Contains('\n') || neutralized.Contains('\r'))
+            return $"\"{neutralized.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
+        return neutralized;
     }
 }
