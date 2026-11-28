@@ -2,7 +2,10 @@ using Hemou.Api.Configuration;
 using Hemou.Api.Endpoints;
 using Hemou.Application;
 using Hemou.Application.Conversation;
+using Hemou.Api;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Evaluation;
 using Hemou.Infrastructure.Conversation;
 using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Identity;
@@ -33,6 +36,9 @@ builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
 builder.Services.AddHemouApplication();
 builder.Services.AddHemouAi(builder.Configuration);
 builder.Services.AddHemouPersistence(builder.Configuration);
+builder.Services.AddHemouAuditAndOutbox(builder.Configuration);
+builder.Services.AddHemouObservability(builder.Configuration);
+builder.Services.AddHemouEvaluation(builder.Configuration);
 builder.Services.AddHemouKnowledgeStorage(builder.Configuration);
 builder.Services.AddHemouKnowledgeFormats(builder.Configuration);
 builder.Services.AddHemouKnowledgeParsing(builder.Configuration);
@@ -70,8 +76,26 @@ builder.Services.AddOptions<CorsOptions>()
 
 var app = builder.Build();
 
-if (!app.Environment.IsDevelopment())
-    app.UseExceptionHandler();
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (Exception ex) when (!context.Response.HasStarted)
+    {
+        var redactor = context.RequestServices.GetService<Hemou.Application.Audit.Contracts.IPiiRedactor>();
+        var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+        var safeMessage = redactor is null ? ex.GetType().Name : redactor.RedactText(ex.Message);
+        logger.LogError("Unhandled request error ({ExceptionType}): {Message}", ex.GetType().Name, safeMessage);
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await context.Response.WriteAsJsonAsync(new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status500InternalServerError,
+            Title = "An unexpected error occurred."
+        });
+    }
+});
 
 app.UseStatusCodePages();
 app.UseCors();
@@ -84,6 +108,8 @@ app.MapKnowledgeEndpoints();
 app.MapReviewEndpoints();
 app.MapConversationEndpoints();
 app.MapApprovalEndpoints();
+app.MapAuditEndpoints();
+app.MapEvaluationEndpoints();
 app.MapHealthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)

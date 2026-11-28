@@ -106,7 +106,9 @@ dotnet run --project tools/Hemou.CorpusGenerator -- --CorpusGenerator:OutputPath
 | **M1** | **Ingestion core & open file model + DDD clean-architecture split** | **`v0.2.0`** |
 | **M2** | **Document intelligence (classification, title block/certificate extraction, revisions, review queue)** | **`v0.3.0`** |
 | M3 | Hybrid search (HNSW + FTS + RRF + reranker) and cited answers | `v0.4.0` |
-| M4–M11 | Identity/Keycloak, workflows & approvals, audit/OTel/eval, more formats, Track B code/GraphRAG, production readiness | `v0.5.0`–`v1.0.0` |
+| M4–M5 | Identity/Keycloak, workflows & human-in-the-loop approvals | `v0.5.0`–`v0.6.0` |
+| **M6** | **Transactional outbox, hash-chained audit, OpenTelemetry, feedback & evaluation (`observability` Compose profile)** | **`v0.7.0`** |
+| M7–M11 | Admin UI, security hardening, Track B code/GraphRAG, production readiness | `v0.8.0`–`v1.0.0` |
 
 ---
 

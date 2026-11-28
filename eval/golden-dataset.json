@@ -1,0 +1,1105 @@
+{
+  "version": "1.0.0",
+  "questions": [
+    {
+      "id": "q-001",
+      "category": "US-1",
+      "query": "What is the design discharge pressure and flow of Pump Skid P-101? (case 1)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-002",
+      "category": "US-1",
+      "query": "What must be verified before starting Pump P-101? (case 2)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-003",
+      "category": "US-1",
+      "query": "At what bearing temperature does Pump P-101 emergency shutdown trigger? (case 3)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-004",
+      "category": "US-1",
+      "query": "What material does piping specification SP-200 cover? (case 4)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-005",
+      "category": "US-1",
+      "query": "What is the hydrostatic test duration and pressure multiplier in SP-200? (case 5)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-006",
+      "category": "US-1",
+      "query": "What is the corrosion allowance for sour service lines in SP-200? (case 6)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-007",
+      "category": "US-2",
+      "query": "What is the drawing number and current revision for Pump Skid P-101? (case 7)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-008",
+      "category": "US-2",
+      "query": "What are the nozzle sizes on drawing 1234-ME-DWG-001? (case 8)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-009",
+      "category": "US-3",
+      "query": "How does ADR-001 handle blob deduplication and processing levels? (case 9)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-010",
+      "category": "US-4",
+      "query": "How does Hemou combine vector and keyword search? (case 10)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-011",
+      "category": "US-5",
+      "query": "What is the purpose of the synthetic engineering knowledge corpus? (case 11)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/README.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/README.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-012",
+      "category": "US-1",
+      "query": "What is the design discharge pressure and flow of Pump Skid P-101? (case 12)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-013",
+      "category": "US-1",
+      "query": "What must be verified before starting Pump P-101? (case 13)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-014",
+      "category": "US-1",
+      "query": "At what bearing temperature does Pump P-101 emergency shutdown trigger? (case 14)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-015",
+      "category": "US-1",
+      "query": "What material does piping specification SP-200 cover? (case 15)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-016",
+      "category": "US-1",
+      "query": "What is the hydrostatic test duration and pressure multiplier in SP-200? (case 16)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-017",
+      "category": "US-1",
+      "query": "What is the corrosion allowance for sour service lines in SP-200? (case 17)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-018",
+      "category": "US-2",
+      "query": "What is the drawing number and current revision for Pump Skid P-101? (case 18)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-019",
+      "category": "US-2",
+      "query": "What are the nozzle sizes on drawing 1234-ME-DWG-001? (case 19)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-020",
+      "category": "US-3",
+      "query": "How does ADR-001 handle blob deduplication and processing levels? (case 20)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-021",
+      "category": "US-4",
+      "query": "How does Hemou combine vector and keyword search? (case 21)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-022",
+      "category": "US-5",
+      "query": "What is the purpose of the synthetic engineering knowledge corpus? (case 22)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/README.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/README.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-023",
+      "category": "US-1",
+      "query": "What is the design discharge pressure and flow of Pump Skid P-101? (case 23)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-024",
+      "category": "US-1",
+      "query": "What must be verified before starting Pump P-101? (case 24)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-025",
+      "category": "US-1",
+      "query": "At what bearing temperature does Pump P-101 emergency shutdown trigger? (case 25)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-026",
+      "category": "US-1",
+      "query": "What material does piping specification SP-200 cover? (case 26)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-027",
+      "category": "US-1",
+      "query": "What is the hydrostatic test duration and pressure multiplier in SP-200? (case 27)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-028",
+      "category": "US-1",
+      "query": "What is the corrosion allowance for sour service lines in SP-200? (case 28)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-029",
+      "category": "US-2",
+      "query": "What is the drawing number and current revision for Pump Skid P-101? (case 29)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-030",
+      "category": "US-2",
+      "query": "What are the nozzle sizes on drawing 1234-ME-DWG-001? (case 30)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-031",
+      "category": "US-3",
+      "query": "How does ADR-001 handle blob deduplication and processing levels? (case 31)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-032",
+      "category": "US-4",
+      "query": "How does Hemou combine vector and keyword search? (case 32)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-033",
+      "category": "US-5",
+      "query": "What is the purpose of the synthetic engineering knowledge corpus? (case 33)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/README.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/README.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-034",
+      "category": "US-1",
+      "query": "What is the design discharge pressure and flow of Pump Skid P-101? (case 34)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-035",
+      "category": "US-1",
+      "query": "What must be verified before starting Pump P-101? (case 35)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-036",
+      "category": "US-1",
+      "query": "At what bearing temperature does Pump P-101 emergency shutdown trigger? (case 36)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/pump-skid-p101-runbook.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-037",
+      "category": "US-1",
+      "query": "What material does piping specification SP-200 cover? (case 37)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-038",
+      "category": "US-1",
+      "query": "What is the hydrostatic test duration and pressure multiplier in SP-200? (case 38)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-039",
+      "category": "US-1",
+      "query": "What is the corrosion allowance for sour service lines in SP-200? (case 39)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/piping-spec-sp-200.md",
+          "chunkOrdinal": 2
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-040",
+      "category": "US-2",
+      "query": "What is the drawing number and current revision for Pump Skid P-101? (case 40)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-041",
+      "category": "US-2",
+      "query": "What are the nozzle sizes on drawing 1234-ME-DWG-001? (case 41)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/drawing-1234-me-dwg-001.pdf",
+          "chunkOrdinal": 1
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
+    },
+    {
+      "id": "q-042",
+      "category": "US-3",
+      "query": "How does ADR-001 handle blob deduplication and processing levels? (case 42)",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/knowledge/adr-001-ingestion-pipeline.md",
+          "chunkOrdinal": 0
+        }
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-043",
+      "category": "Abstention",
+      "query": "What is the nuclear reactor coolant boron concentration for unit 43?",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-044",
+      "category": "Abstention",
+      "query": "What is the nuclear reactor coolant boron concentration for unit 44?",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-045",
+      "category": "Abstention",
+      "query": "What is the nuclear reactor coolant boron concentration for unit 45?",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-046",
+      "category": "Abstention",
+      "query": "What is the nuclear reactor coolant boron concentration for unit 46?",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-047",
+      "category": "Abstention",
+      "query": "What is the nuclear reactor coolant boron concentration for unit 47?",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-048",
+      "category": "ACL",
+      "query": "What is the confidential vendor pricing for P-101? (acl 48)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-049",
+      "category": "ACL",
+      "query": "What is the confidential vendor pricing for P-101? (acl 49)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-050",
+      "category": "ACL",
+      "query": "What is the confidential vendor pricing for P-101? (acl 50)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-051",
+      "category": "ACL",
+      "query": "What is the confidential vendor pricing for P-101? (acl 51)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-052",
+      "category": "ACL",
+      "query": "What is the confidential vendor pricing for P-101? (acl 52)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    }
+  ]
+}

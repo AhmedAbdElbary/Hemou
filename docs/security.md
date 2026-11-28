@@ -38,6 +38,12 @@
    - All `Approve`, `EditAndApprove`, `Confirm`, `Reject`, and `Reauthorize` requests bind to `ExpectedRowVersion` and `ExpectedPayloadHash` (`409 workflow.stale_confirmation` with refreshed `ApprovalDetailDto` on mismatch).
    - `DispatchAttemptedAtUtc` prohibits first dispatch after `ExpiresAtUtc` while permitting idempotent outcome reconciliation for already-dispatched requests.
    - Resolved/exchanged dispatch tokens are re-validated (scopes, `exp` claim, `MinRemainingTokenLifetimeSeconds`) immediately before HTTP dispatch, failing closed to `AwaitingReauthorization`.
+
+7. **M6 Tamper-Evident Audit, PII Redaction, and Telemetry Scrubbing (`FR-AUD-1`–`FR-AUD-3`, `NFR-PRIV-1`, `NFR-OBS-1`):**
+   - `audit.audit_entries` is protected by `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` triggers; `sequence_number` is allocated contiguously (`head + 1`) under `pg_advisory_xact_lock`.
+   - `/api/audit`, `/api/audit/export`, `/api/audit/verify`, and `/api/eval/runs*` require `RequireAdmin` (`403` for all other roles). CSV exports neutralize formula injection (`= + - @ \t \r`).
+   - `RegexAndFieldPiiRedactor` redacts M2 `IsPersonalData` fields (`drawn_by`, `checked_by`, `approved_by`, `inspector_name`) and configured `Hemou:Audit:PiiPatterns`.
+   - `CaptureGenAiContent` defaults to `false`, and `SensitiveDataScrubbingProcessor` redacts `Authorization`, cookies, and JWT-looking values from exported OTel spans.
    - `GET /api/approvals` returns `200 OK` with an ACL-filtered list; `GET /api/approvals/{id}` and `GET /api/workflows/{id}` return `404` for unauthorized callers (preventing existence leaks).
    - `GET /api/approvals/stream` requires `Authorization: Bearer` header (rejecting `access_token` query parameters with `401`), terminates at the caller's JWT `exp`, and re-evaluates caller ownership or (`Approver` ∧ tool write scope ∧ document ACL) **per event** on both live delivery and `Last-Event-ID` replay.
    - Zero bearer or refresh tokens are persisted in `workflow.*` tables (`SerializedAgentState` enforces a recursive JSON property-name denylist and JWT regex).

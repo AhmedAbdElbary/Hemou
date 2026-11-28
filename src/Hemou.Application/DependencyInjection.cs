@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddSingleton<PromptTokenBudgetAllocator>();
         services.AddSingleton<RagPromptBuilder>();
         services.AddSingleton<AbstentionPolicy>();
+        services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ObservabilityPipelineBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(UnitOfWorkBehavior<,>));

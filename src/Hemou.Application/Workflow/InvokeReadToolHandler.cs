@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using Hemou.Application.Audit.Contracts;
+using Hemou.Application.Common;
 using Hemou.Application.Identity.Contracts;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Workflow;
@@ -18,7 +20,8 @@ public sealed class InvokeReadToolHandler(
     ICurrentUserAccessor currentUserAccessor,
     IUserTokenAccessor userTokenAccessor,
     IPublisher publisher,
-    ILogger<InvokeReadToolHandler> logger)
+    ILogger<InvokeReadToolHandler> logger,
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<InvokeReadToolCommand, Result<ToolInvocationResponseDto>>
 {
     public async ValueTask<Result<ToolInvocationResponseDto>> Handle(
@@ -125,8 +128,24 @@ public sealed class InvokeReadToolHandler(
         long durationMs,
         CancellationToken cancellationToken)
     {
+        var now = DateTimeOffset.UtcNow;
         await publisher.Publish(
-            new ToolInvocationAudited(toolName, userSub, status, durationMs, DateTimeOffset.UtcNow),
+            new ToolInvocationAudited(toolName, userSub, status, durationMs, now),
             cancellationToken);
+
+        if (outbox is not null)
+        {
+            var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D");
+            await outbox.PersistImmediateAsync(
+                new ReadToolInvokedV1(
+                    Guid.NewGuid(),
+                    now,
+                    correlationId,
+                    userSub,
+                    toolName,
+                    status,
+                    durationMs),
+                cancellationToken);
+        }
     }
 }

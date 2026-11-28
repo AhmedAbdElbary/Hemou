@@ -23,7 +23,8 @@ public sealed class ReauthorizeApprovalHandler(
     IUnitOfWork unitOfWork,
     IPublisher publisher,
     IApprovalEventBroadcaster broadcaster,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<ReauthorizeApprovalCommand, Result<DecideApprovalOutcomeDto>>
 {
     private TimeProvider Clock => timeProvider ?? TimeProvider.System;
@@ -122,7 +123,7 @@ public sealed class ReauthorizeApprovalHandler(
                 approval.DispatchAttemptedAtUtc is null)
             {
                 approval.MarkExpired(now);
-                await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+                await PersistStateAndEnqueueAuditAsync(approval, null, "Expired", now, CancellationToken.None, approverPrincipal.ToString());
                 await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
                 await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", now, CancellationToken.None);
                 broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
@@ -171,7 +172,7 @@ public sealed class ReauthorizeApprovalHandler(
             approval.PauseForReauthorization(
                 "Resolved dispatch token lacks required scopes, exp claim, or minimum remaining lifetime.",
                 checkNow);
-            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await PersistStateAndEnqueueAuditAsync(approval, null, "AwaitingReauthorization", checkNow, CancellationToken.None, approverPrincipal.ToString());
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
             await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", checkNow, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, checkNow));
@@ -184,7 +185,7 @@ public sealed class ReauthorizeApprovalHandler(
         if (approval.DispatchAttemptedAtUtc is null && dispatchNow >= approval.ExpiresAtUtc)
         {
             approval.MarkExpired(dispatchNow);
-            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await PersistStateAndEnqueueAuditAsync(approval, null, "Expired", dispatchNow, CancellationToken.None, approverPrincipal.ToString());
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
             await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Expired", dispatchNow, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, dispatchNow));
@@ -230,6 +231,7 @@ public sealed class ReauthorizeApprovalHandler(
                 }
 
                 await unitOfWork.SaveChangesAsync(CancellationToken.None);
+                WorkflowEventPublisher.EnqueueAudit(outbox, approval, "Executed", execNow, approverPrincipal.ToString());
                 await unitOfWork.CommitAsync(CancellationToken.None);
             }
             catch
@@ -265,7 +267,7 @@ public sealed class ReauthorizeApprovalHandler(
                     "Upstream precondition failed (412); target changed before execution.",
                     null,
                     execNow);
-                await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+                await PersistStateAndEnqueueAuditAsync(approval, null, "ReconfirmationRequired", execNow, CancellationToken.None, approverPrincipal.ToString());
                 await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
                 await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "ReconfirmationRequired", execNow, CancellationToken.None);
                 broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
@@ -277,7 +279,7 @@ public sealed class ReauthorizeApprovalHandler(
             approval.PauseForReauthorization(
                 $"Precondition failed (412) and diff refresh failed ({freshDiffResult.Error.Message}); reauthorization required.",
                 execNow);
-            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await PersistStateAndEnqueueAuditAsync(approval, null, "AwaitingReauthorization", execNow, CancellationToken.None, approverPrincipal.ToString());
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
             await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", execNow, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
@@ -289,7 +291,7 @@ public sealed class ReauthorizeApprovalHandler(
         if (execResult.Error.Code is "workflow.upstream_unauthorized" or "workflow.upstream_error" or "workflow.timeout")
         {
             approval.PauseForReauthorization(execResult.Error.Message, execNow);
-            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+            await PersistStateAndEnqueueAuditAsync(approval, null, "AwaitingReauthorization", execNow, CancellationToken.None, approverPrincipal.ToString());
             await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
             await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", execNow, CancellationToken.None);
             broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
@@ -307,6 +309,7 @@ public sealed class ReauthorizeApprovalHandler(
                 failedRun.Fail(execNow);
 
             await unitOfWork.SaveChangesAsync(CancellationToken.None);
+            WorkflowEventPublisher.EnqueueAudit(outbox, approval, "Failed", execNow, approverPrincipal.ToString());
             await unitOfWork.CommitAsync(CancellationToken.None);
         }
         catch
@@ -319,5 +322,31 @@ public sealed class ReauthorizeApprovalHandler(
         await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "Failed", execNow, CancellationToken.None);
         broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, execNow));
         return Result.Failure<DecideApprovalOutcomeDto>(execResult.Error);
+    }
+
+    private async Task PersistStateAndEnqueueAuditAsync(
+        ApprovalRequest approval,
+        WorkflowRun? run,
+        string outcome,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken,
+        string? actorPrincipalOverride = null)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+            await approvalRequestRepository.UpdateAsync(approval, cancellationToken);
+            if (run is not null)
+                await workflowRunRepository.UpdateAsync(run, cancellationToken);
+
+            WorkflowEventPublisher.EnqueueAudit(outbox, approval, outcome, occurredAtUtc, actorPrincipalOverride);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(CancellationToken.None);
+            throw;
+        }
     }
 }

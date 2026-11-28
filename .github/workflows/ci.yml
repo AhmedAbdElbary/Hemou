@@ -91,3 +91,21 @@ jobs:
 
       - name: Build Web image
         run: docker build -f web/Dockerfile -t hemou-web:ci web
+
+  eval-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: dotnet restore Hemou.slnx
+
+      - name: Build (warnings as errors)
+        run: dotnet build Hemou.slnx --no-restore -warnaserror
+
+      - name: Run deterministic evaluation smoke gate (no Ollama)
+        run: dotnet test tests/Hemou.Infrastructure.Tests/Hemou.Infrastructure.Tests.csproj --no-build --filter EvaluationSmokeIntegrationTests --verbosity normal

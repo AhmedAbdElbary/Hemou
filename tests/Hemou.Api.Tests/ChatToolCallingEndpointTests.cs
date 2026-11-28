@@ -53,6 +53,7 @@ public sealed class ChatToolCallingEndpointTests
                 services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
                 services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
                 services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+                services.AddSingleton<IIntegrationEventOutbox, InMemoryOutbox>();
             });
         });
 
@@ -112,6 +113,7 @@ public sealed class ChatToolCallingEndpointTests
                 services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
                 services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
                 services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+                services.AddSingleton<IIntegrationEventOutbox, InMemoryOutbox>();
             });
         });
 
@@ -170,6 +172,7 @@ public sealed class ChatToolCallingEndpointTests
                 services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
                 services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
                 services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+                services.AddSingleton<IIntegrationEventOutbox, InMemoryOutbox>();
             });
         });
 
@@ -222,6 +225,7 @@ public sealed class ChatToolCallingEndpointTests
                 services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
                 services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
                 services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+                services.AddSingleton<IIntegrationEventOutbox, InMemoryOutbox>();
             });
         });
 
@@ -281,6 +285,7 @@ public sealed class ChatToolCallingEndpointTests
                 services.AddSingleton<IChunkAclVerifier, InMemoryChunkAclVerifier>();
                 services.AddSingleton<IConversationRepository, InMemoryConversationRepository>();
                 services.AddSingleton<IUnitOfWork, InMemoryUnitOfWork>();
+                services.AddSingleton<IIntegrationEventOutbox, InMemoryOutbox>();
             });
         });
 
@@ -431,10 +436,21 @@ public sealed class ChatToolCallingEndpointTests
     {
         public Task<Conversation?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
             Task.FromResult<Conversation?>(null);
+        public Task<Conversation?> GetByMessageIdAsync(Guid messageId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<Conversation?>(null);
         public void Add(Conversation conversation) { }
         public void Remove(Conversation conversation) { }
         public Task SaveCitationsAsync(Guid messageId, IReadOnlyList<Citation> citations, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+        public Task UpsertFeedbackAsync(Guid messageId, Feedback feedback, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class InMemoryOutbox : IIntegrationEventOutbox
+    {
+        public void Enqueue(IIntegrationEvent integrationEvent) { }
+        public IReadOnlyList<IIntegrationEvent> Drain() => [];
+        public Task PersistImmediateAsync(IIntegrationEvent integrationEvent, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class InMemoryUnitOfWork : IUnitOfWork

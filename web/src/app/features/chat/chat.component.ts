@@ -12,6 +12,7 @@ import { ApprovalCardComponent } from '../approvals/approval-card/approval-card.
 import { ChatFilterBarComponent } from './chat-filter-bar/chat-filter-bar.component';
 import { CitationChipsComponent } from './citation-chips/citation-chips.component';
 import { ConversationSidebarComponent } from './conversation-sidebar/conversation-sidebar.component';
+import { FeedbackButtonsComponent } from './feedback-buttons/feedback-buttons.component';
 import { ToolCallBadgeComponent } from './tool-call-badge/tool-call-badge.component';
 
 const REDACTED_MARKER = '[Content redacted: source access revoked]';
@@ -25,6 +26,7 @@ const REDACTED_MARKER = '[Content redacted: source access revoked]';
     SourcePreviewDrawerComponent,
     ToolCallBadgeComponent,
     ApprovalCardComponent,
+    FeedbackButtonsComponent,
   ],
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.css',

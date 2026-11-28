@@ -1,4 +1,6 @@
+using Hemou.Application.Evaluation.Contracts;
 using Hemou.Application.Knowledge.Intelligence;
+using Hemou.Infrastructure.Knowledge.Evaluation;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -17,6 +19,8 @@ public static class KnowledgeIntelligenceServiceRegistration
 
         services.AddSingleton<IValidateOptions<DocumentTypeRegistryOptions>, DocumentTypeRegistryOptionsValidator>();
         services.AddSingleton<IDocumentTypeRegistry, ConfiguredDocumentTypeRegistry>();
+        services.AddScoped<IEvalMetadataProbe, KnowledgeEvalMetadataProbe>();
+        services.AddScoped<IEvalReingestProbe, KnowledgeEvalReingestProbe>();
 
         return services;
     }

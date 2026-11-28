@@ -22,6 +22,8 @@ public static class AiServiceRegistration
         services.AddSingleton<ICopilotSdkChatBridge, NotConfiguredCopilotChatBridge>();
         services.AddScoped<GitHubCopilotChatAdapter>();
 
+        var captureGenAiContent = configuration.GetValue<bool>("Hemou:Observability:CaptureGenAiContent");
+
         services.AddChatClient(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<AiProviderOptions>>().Value;
@@ -30,11 +32,14 @@ public static class AiServiceRegistration
                 "GitHubCopilot" => sp.GetRequiredService<GitHubCopilotChatAdapter>(),
                 _ => CreateChatClient(opts)
             };
-        }).UseLogging();
+        })
+        .UseLogging()
+        .UseOpenTelemetry(configure: c => c.EnableSensitiveData = captureGenAiContent);
 
         services.AddEmbeddingGenerator(sp =>
                 CreateEmbeddingGenerator(sp.GetRequiredService<IOptions<AiProviderOptions>>().Value))
-            .UseLogging();
+            .UseLogging()
+            .UseOpenTelemetry(configure: c => c.EnableSensitiveData = captureGenAiContent);
 
         return services;
     }

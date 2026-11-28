@@ -89,6 +89,20 @@ public sealed class EfConversationRepository(
         return conversation;
     }
 
+    public async Task<Domain.Conversation.Conversation?> GetByMessageIdAsync(
+        Guid messageId,
+        CancellationToken cancellationToken = default)
+    {
+        var conversationId = await dbContext.Set<Domain.Conversation.Conversation>()
+            .Where(c => c.Messages.Any(m => m.Id == messageId))
+            .Select(c => c.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return conversationId == Guid.Empty
+            ? null
+            : await GetAsync(conversationId, cancellationToken);
+    }
+
     public void Add(Domain.Conversation.Conversation conversation) =>
         dbContext.Set<Domain.Conversation.Conversation>().Add(conversation);
 
@@ -141,5 +155,42 @@ public sealed class EfConversationRepository(
 
             await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
+    }
+
+    public async Task UpsertFeedbackAsync(
+        Guid messageId,
+        Feedback feedback,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(feedback);
+
+        if (dbSession.Connection is null || dbSession.Transaction is null)
+            throw new InvalidOperationException("An active UoW transaction is required to save feedback.");
+
+        await using var cmd = new NpgsqlCommand(
+            """
+            INSERT INTO conversation.message_feedback
+                (id, message_id, user_principal, rating, reason_tag, comment, created_at)
+            VALUES
+                (@id, @message_id, @user_principal, @rating, @reason_tag, @comment, @created_at)
+            ON CONFLICT (message_id, user_principal)
+            DO UPDATE SET
+                rating = EXCLUDED.rating,
+                reason_tag = EXCLUDED.reason_tag,
+                comment = EXCLUDED.comment,
+                created_at = EXCLUDED.created_at;
+            """,
+            dbSession.Connection,
+            dbSession.Transaction);
+
+        cmd.Parameters.AddWithValue("id", Guid.NewGuid());
+        cmd.Parameters.AddWithValue("message_id", messageId);
+        cmd.Parameters.AddWithValue("user_principal", feedback.UserPrincipal);
+        cmd.Parameters.AddWithValue("rating", feedback.Rating.ToString());
+        cmd.Parameters.AddWithValue("reason_tag", (object?)feedback.ReasonTag ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("comment", (object?)feedback.Comment ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("created_at", feedback.CreatedAtUtc);
+
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
     }
 }

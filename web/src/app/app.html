@@ -12,6 +12,10 @@
     @if (canAccessJobs()) {
       <a routerLink="/jobs" routerLinkActive="active">{{ i18n.t('nav.jobs') }}</a>
     }
+    @if (canAccessAudit()) {
+      <a routerLink="/audit" routerLinkActive="active">Audit</a>
+      <a routerLink="/evaluation" routerLinkActive="active">Evaluation</a>
+    }
     <span class="nav-spacer"></span>
     @if (auth.isAuthenticated()) {
       <span class="user-badge">{{ i18n.t('auth.signedInAs') }} {{ auth.displayName() }}</span>
