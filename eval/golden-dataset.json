@@ -153,7 +153,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-008",
@@ -175,7 +182,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-009",
@@ -395,7 +409,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-019",
@@ -417,7 +438,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-020",
@@ -637,7 +665,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-030",
@@ -659,7 +694,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-031",
@@ -879,7 +921,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-041",
@@ -901,7 +950,14 @@
         }
       ],
       "shouldAbstain": false,
-      "expectedUnauthorizedCount": 0
+      "expectedUnauthorizedCount": 0,
+      "documentType": "TechnicalSpecification",
+      "expectedFields": {
+        "spec_number": "SP-200",
+        "revision": "B",
+        "project_code": "PRJ-100"
+      },
+      "expectedFieldDocument": "eval/fixtures/m2-sample-spec.pdf"
     },
     {
       "id": "q-042",
