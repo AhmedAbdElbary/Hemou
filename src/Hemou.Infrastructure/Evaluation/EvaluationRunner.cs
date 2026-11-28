@@ -217,7 +217,9 @@ public sealed partial class EvaluationRunner(
         var avgMrr = mrrs.Average();
         var avgCtxPrec = ctxPrecisions.Average();
         var avgCtxRec = ctxRecalls.Average();
-        var avgCitPrec = citPrecisions.Count > 0 ? citPrecisions.Average() : 1.0;
+        double? avgCitPrec = (mode == EvalMode.Full && chatClient is null) || citPrecisions.Count == 0
+            ? null
+            : citPrecisions.Average();
         var abstentionAcc = EvalMetrics.ComputeAbstentionAccuracy(abstentionCases);
 
         var metricValues = new List<MetricValue>
@@ -226,7 +228,9 @@ public sealed partial class EvaluationRunner(
             new("mrr", avgMrr, opts.MinMrr, avgMrr >= opts.MinMrr ? MetricOutcome.Passed : MetricOutcome.Failed),
             new("context_precision", avgCtxPrec, opts.MinContextPrecision, avgCtxPrec >= opts.MinContextPrecision ? MetricOutcome.Passed : MetricOutcome.Failed),
             new("context_recall", avgCtxRec, opts.MinContextRecall, avgCtxRec >= opts.MinContextRecall ? MetricOutcome.Passed : MetricOutcome.Failed),
-            new("citation_precision", avgCitPrec, opts.MinCitationPrecision, avgCitPrec >= opts.MinCitationPrecision ? MetricOutcome.Passed : MetricOutcome.Failed),
+            avgCitPrec.HasValue
+                ? new("citation_precision", avgCitPrec.Value, opts.MinCitationPrecision, avgCitPrec.Value >= opts.MinCitationPrecision ? MetricOutcome.Passed : MetricOutcome.Failed)
+                : new("citation_precision", null, opts.MinCitationPrecision, MetricOutcome.Unmeasured, "No chat client or generated answers to measure citations"),
             new("abstention_accuracy", abstentionAcc, opts.MinAbstentionAccuracy, abstentionAcc >= opts.MinAbstentionAccuracy ? MetricOutcome.Passed : MetricOutcome.Failed),
             fieldAccuracy.HasValue
                 ? new("field_accuracy", fieldAccuracy.Value, opts.MinFieldAccuracy, fieldAccuracy.Value >= opts.MinFieldAccuracy ? MetricOutcome.Passed : MetricOutcome.Failed, "Measured via IEvalMetadataProbe")
@@ -253,17 +257,18 @@ public sealed partial class EvaluationRunner(
 
     private static string[] ExtractCitedKeys(string answerText, string[] retrievedKeys)
     {
-        if (string.IsNullOrWhiteSpace(answerText) || retrievedKeys.Length == 0)
+        if (string.IsNullOrWhiteSpace(answerText))
             return [];
 
         var keys = new List<string>();
         foreach (Match match in CitationIndexRegex().Matches(answerText))
         {
-            if (int.TryParse(match.Groups[1].Value, out var index) &&
-                index >= 1 &&
-                index <= retrievedKeys.Length)
+            if (int.TryParse(match.Groups[1].Value, out var index))
             {
-                keys.Add(retrievedKeys[index - 1]);
+                if (index >= 1 && index <= retrievedKeys.Length)
+                    keys.Add(retrievedKeys[index - 1]);
+                else
+                    keys.Add($"__out_of_range__#{index}");
             }
         }
 

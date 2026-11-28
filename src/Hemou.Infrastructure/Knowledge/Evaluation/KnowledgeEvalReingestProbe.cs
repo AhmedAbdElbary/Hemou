@@ -1,50 +1,129 @@
-using System.Security.Cryptography;
+﻿using Hemou.Application.Common;
 using Hemou.Application.Evaluation.Contracts;
-using Microsoft.Extensions.AI;
+using Hemou.Application.Knowledge;
+using Hemou.Application.Knowledge.Extraction;
+using Hemou.Application.Knowledge.Formats;
+using Hemou.Application.Knowledge.Parsing;
+using Hemou.Application.Knowledge.Revisions;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Chunking;
+using Hemou.Domain.Knowledge.Review;
+using Mediator;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Hemou.Infrastructure.Knowledge.Evaluation;
 
 public sealed class KnowledgeEvalReingestProbe(
-    IEmbeddingGenerator<string, Embedding<float>>? embeddingGenerator = null) : IEvalReingestProbe
+    IServiceScopeFactory? scopeFactory = null,
+    Func<IDocumentRepository, IDocumentRepository>? repositoryDecorator = null) : IEvalReingestProbe
 {
-    private static readonly string[] CorpusFiles =
-    [
-        "samples/knowledge/pump-skid-p101-runbook.md",
-        "samples/knowledge/piping-spec-sp-200.md",
-        "samples/knowledge/drawing-1234-me-dwg-001.pdf",
-        "samples/knowledge/adr-001-ingestion-pipeline.md"
-    ];
+    private const string ProbeFilePath = "eval/fixtures/m2-sample-spec.pdf";
 
     public async Task<int?> MeasureUnchangedReingestEmbeddingCallsAsync(CancellationToken cancellationToken = default)
     {
-        var knownHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (scopeFactory is null)
+            return null;
 
-        // Pass 1: initial hash registration
-        foreach (var rel in CorpusFiles)
+        var fullPath = ResolveRepoRelativePath(ProbeFilePath);
+        var fileInfo = new FileInfo(fullPath);
+        var source = new IngestionSourceDescriptor(
+            $"eval-reingest-probe-{Guid.NewGuid():N}",
+            KnowledgeSourceKind.Document,
+            Path.GetDirectoryName(fullPath) ?? ".",
+            "docs",
+            ["role:Admin"]);
+
+        var item = new IngestFileItem(
+            "m2-sample-spec.pdf",
+            fileInfo.Name,
+            () => File.OpenRead(fullPath));
+
+        // Pass 1: initial ingest & embed in isolated scope
+        var pass1Calls = await RunIngestPassAsync(item, source, applyDecorator: false, cancellationToken);
+        if (pass1Calls is null)
+            return null;
+
+        // Pass 2: unchanged re-ingest in fresh scope (reloads persisted document from Postgres)
+        return await RunIngestPassAsync(item, source, applyDecorator: true, cancellationToken);
+    }
+
+    private async Task<int?> RunIngestPassAsync(
+        IngestFileItem item,
+        IngestionSourceDescriptor source,
+        bool applyDecorator,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = scopeFactory!.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+
+        var blobStore = sp.GetService<IBlobStore>();
+        var storedBlobRepo = sp.GetService<IStoredBlobRepository>();
+        var docRepo = sp.GetService<IDocumentRepository>();
+        var sniffer = sp.GetService<IContentSniffer>();
+        var formatRegistry = sp.GetService<IFormatRegistry>();
+        var parserResolver = sp.GetService<IDocumentParserResolver>();
+        var classifier = sp.GetService<IDocumentClassifier>();
+        var metadataExtractor = sp.GetService<IMetadataExtractor>();
+        var reviewRepo = sp.GetService<IReviewItemRepository>();
+        var revisionService = sp.GetService<IRevisionGroupingService>();
+        var chunkerRegistry = sp.GetService<IChunkerRegistry>();
+        var batchEmbedder = sp.GetService<IBatchEmbeddingService>();
+        var indexProfileProvider = sp.GetService<IIndexProfileProvider>();
+        var projectionWriter = sp.GetService<IRetrievalProjectionWriter>();
+        var publisher = sp.GetService<IPublisher>();
+        var uow = sp.GetService<IUnitOfWork>();
+        var chunkLogger = sp.GetService<ILogger<DocumentChunkIndexingService>>();
+
+        if (blobStore is null || storedBlobRepo is null || docRepo is null || sniffer is null ||
+            formatRegistry is null || parserResolver is null || classifier is null || metadataExtractor is null ||
+            reviewRepo is null || revisionService is null || chunkerRegistry is null || batchEmbedder is null ||
+            indexProfileProvider is null || projectionWriter is null || publisher is null || uow is null || chunkLogger is null)
         {
-            var path = ResolveRepoRelativePath(rel);
-            var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
-            knownHashes[rel] = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            return null;
         }
 
-        // Pass 2: unchanged re-ingest — only call embedding generator if hash differs
-        var embeddingCalls = 0;
-        foreach (var rel in CorpusFiles)
-        {
-            var path = ResolveRepoRelativePath(rel);
-            var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
-            var currentHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        if (applyDecorator && repositoryDecorator is not null)
+            docRepo = repositoryDecorator(docRepo);
 
-            if (!knownHashes.TryGetValue(rel, out var existingHash) ||
-                !string.Equals(existingHash, currentHash, StringComparison.Ordinal))
-            {
-                embeddingCalls++;
-                if (embeddingGenerator is not null)
-                    await embeddingGenerator.GenerateAsync([rel], cancellationToken: cancellationToken);
-            }
+        var countingEmbedder = new CountingBatchEmbeddingService(batchEmbedder);
+        var chunkIndexingService = new DocumentChunkIndexingService(
+            chunkerRegistry,
+            countingEmbedder,
+            projectionWriter,
+            chunkLogger);
+
+        var ingestService = new IngestDocumentService(
+            blobStore,
+            storedBlobRepo,
+            docRepo,
+            sniffer,
+            formatRegistry,
+            parserResolver,
+            classifier,
+            metadataExtractor,
+            reviewRepo,
+            revisionService,
+            chunkIndexingService,
+            indexProfileProvider,
+            projectionWriter,
+            publisher);
+
+        await uow.BeginAsync(cancellationToken);
+        try
+        {
+            await ingestService.IngestFileAsync(item, source, cancellationToken);
+            await uow.SaveChangesAsync(cancellationToken);
+            await uow.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await uow.RollbackAsync(CancellationToken.None);
+            throw;
         }
 
-        return embeddingCalls;
+        return countingEmbedder.CallCount;
     }
 
     private static string ResolveRepoRelativePath(string path)

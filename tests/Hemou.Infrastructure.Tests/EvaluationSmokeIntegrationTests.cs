@@ -1,15 +1,22 @@
 using Dapper;
+using Hemou.Application;
 using Hemou.Application.Common;
 using Hemou.Application.Evaluation;
 using Hemou.Application.Evaluation.Contracts;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Evaluation;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
 using Hemou.Infrastructure.Evaluation;
+using Hemou.Infrastructure.Knowledge.Chunking;
+using Hemou.Infrastructure.Knowledge.Classification;
 using Hemou.Infrastructure.Knowledge.Extraction;
 using Hemou.Infrastructure.Knowledge.Formats;
+using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Knowledge.Intelligence;
 using Hemou.Infrastructure.Knowledge.Parsing;
+using Hemou.Infrastructure.Knowledge.Revisions;
+using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
 using Microsoft.Extensions.AI;
@@ -24,11 +31,13 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
 {
     private string _dbName = null!;
     private string _connectionString = null!;
+    private string _blobRoot = null!;
     private ServiceProvider _provider = null!;
 
     public async Task InitializeAsync()
     {
         _dbName = $"hemou_m6_eval_{Guid.NewGuid():N}";
+        _blobRoot = Path.Combine(Path.GetTempPath(), $"hemou-eval-blobs-{Guid.NewGuid():N}");
         await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
         {
             await adminConn.OpenAsync();
@@ -60,6 +69,8 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
                 ["Hemou:Knowledge:IndexProfiles:docs:Chunking:MaxTokens"] = "512",
                 ["Hemou:Knowledge:IndexProfiles:docs:Chunking:OverlapTokens"] = "50",
                 ["Hemou:Ingestion:EmbeddingBatchSize"] = "16",
+                ["Hemou:BlobStore:Provider"] = "LocalFileSystem",
+                ["Hemou:BlobStore:LocalRootPath"] = _blobRoot,
                 ["Hemou:DocumentIntelligence:Classification:EnableLlmFallback"] = "false",
                 ["Hemou:DocumentIntelligence:Extraction:EnableLlmFallback"] = "false"
             })
@@ -67,13 +78,21 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
 
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
+        services.AddHemouApplication();
         services.AddHemouAi(config);
+        services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new StubUnitEmbeddingGenerator());
         services.AddHemouPersistence(config);
         services.AddHemouRetrieval(config);
+        services.AddHemouKnowledgeStorage(config);
         services.AddHemouKnowledgeFormats(config);
         services.AddHemouKnowledgeParsing(config);
+        services.AddHemouKnowledgeChunking(config);
+        services.AddHemouKnowledgeClassification(config);
         services.AddHemouKnowledgeIntelligence(config);
         services.AddHemouKnowledgeExtraction(config);
+        services.AddHemouKnowledgeRevisions(config);
+        services.AddHemouKnowledgeIngestion(config);
         services.AddHemouAuditAndOutbox(config);
         services.AddHemouEvaluation(config);
         _provider = services.BuildServiceProvider();
@@ -83,6 +102,8 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
     public async Task DisposeAsync()
     {
         await _provider.DisposeAsync();
+        if (Directory.Exists(_blobRoot))
+            Directory.Delete(_blobRoot, recursive: true);
         await using var adminConn = new NpgsqlConnection(postgres.ConnectionString);
         await adminConn.OpenAsync();
         await adminConn.ExecuteAsync(
@@ -207,6 +228,46 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
         Assert.Equal(1.0, reingestMetrics.Find("reingest_unchanged_embedding_calls")?.Value);
     }
 
+    [Fact]
+    public async Task FullEvalRun_OutOfRangeCitationMarker_ScoresHalfAndFails_AndNullChatClientMarksCitationPrecisionUnmeasured()
+    {
+        var opts = _provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<EvaluationOptions>>();
+
+        // 1. Out-of-range [999] alongside valid [1] must score 0.5 (Failed), not 1.0
+        var outOfRangeRunner = new EvaluationRunner(opts, new OutOfRangeCitationChatClient());
+        var outOfRangeRun = await outOfRangeRunner.ExecuteAsync(EvalMode.Full);
+        var outOfRangeMetrics = System.Text.Json.JsonSerializer.Deserialize<EvalMetrics>(outOfRangeRun.MetricsJson)!;
+
+        Assert.Equal(0.5, outOfRangeMetrics.Find("citation_precision")!.Value!.Value, 6);
+        Assert.Equal(MetricOutcome.Failed, outOfRangeMetrics.Find("citation_precision")?.Outcome);
+
+        // 2. Full mode with chatClient == null must mark citation_precision Unmeasured (never 1.0 / Passed)
+        var nullClientRunner = new EvaluationRunner(opts, chatClient: null);
+        var nullClientRun = await nullClientRunner.ExecuteAsync(EvalMode.Full);
+        var nullClientMetrics = System.Text.Json.JsonSerializer.Deserialize<EvalMetrics>(nullClientRun.MetricsJson)!;
+
+        Assert.Equal(MetricOutcome.Unmeasured, nullClientMetrics.Find("citation_precision")?.Outcome);
+        Assert.Null(nullClientMetrics.Find("citation_precision")?.Value);
+    }
+
+    [Fact]
+    public async Task ReingestProbe_WithoutIngestionDepsReturnsNull_AndWithBrokenSkipDetectsNonZeroEmbeddingCalls()
+    {
+        // Unwired probe returns null -> Unmeasured
+        var unwired = new Hemou.Infrastructure.Knowledge.Evaluation.KnowledgeEvalReingestProbe();
+        Assert.Null(await unwired.MeasureUnchangedReingestEmbeddingCallsAsync());
+
+        // Real IngestDocumentService with a DocumentRepository that marks the loaded document outdated
+        // on Pass 2 (simulating broken hash-skip) must invoke IBatchEmbeddingService and return > 0!
+        var countingProbe = new Hemou.Infrastructure.Knowledge.Evaluation.KnowledgeEvalReingestProbe(
+            _provider.GetRequiredService<IServiceScopeFactory>(),
+            inner => new ForceOutdatedDocumentRepository(inner));
+
+        var calls = await countingProbe.MeasureUnchangedReingestEmbeddingCallsAsync();
+        Assert.NotNull(calls);
+        Assert.True(calls > 0, $"Expected > 0 embedding calls when hash-skip is broken, got {calls}.");
+    }
+
     private static string ResolveDatasetPath()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -257,5 +318,69 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
     {
         public Task<int?> MeasureUnchangedReingestEmbeddingCallsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<int?>(1);
+    }
+
+    private sealed class OutOfRangeCitationChatClient : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Answer citing [1] and [999].")));
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class StubUnitEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values,
+            EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var vec = new float[1024];
+            vec[0] = 1.0f;
+            var list = values.Select(_ => new Embedding<float>(vec)).ToList();
+            return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(list));
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class ForceOutdatedDocumentRepository(Hemou.Domain.Knowledge.IDocumentRepository inner)
+        : Hemou.Domain.Knowledge.IDocumentRepository
+    {
+        public Task<Hemou.Domain.Knowledge.Document?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
+            inner.GetAsync(id, cancellationToken);
+
+        public async Task<Hemou.Domain.Knowledge.Document?> GetBySourceAndExternalIdAsync(string source, string externalId, CancellationToken cancellationToken = default)
+        {
+            var doc = await inner.GetBySourceAndExternalIdAsync(source, externalId, cancellationToken);
+            doc?.MarkOutdated();
+            return doc;
+        }
+
+        public Task<Hemou.Domain.Knowledge.Document> ReloadFreshAsync(Hemou.Domain.Knowledge.Document document, CancellationToken cancellationToken = default) =>
+            inner.ReloadFreshAsync(document, cancellationToken);
+
+        public Task<IReadOnlyList<Hemou.Domain.Knowledge.Document>> ListForReprocessAsync(string? source, bool onlyOutdated, CancellationToken cancellationToken = default) =>
+            inner.ListForReprocessAsync(source, onlyOutdated, cancellationToken);
+
+        public Task<IReadOnlyList<Hemou.Domain.Knowledge.Document>> ListBySourceAsync(string source, CancellationToken cancellationToken = default) =>
+            inner.ListBySourceAsync(source, cancellationToken);
+
+        public Task<IReadOnlyList<Hemou.Domain.Knowledge.Document>> ListByRevisionGroupAsync(Guid revisionGroupId, CancellationToken cancellationToken = default) =>
+            inner.ListByRevisionGroupAsync(revisionGroupId, cancellationToken);
+
+        public void Add(Hemou.Domain.Knowledge.Document document) => inner.Add(document);
+        public void Remove(Hemou.Domain.Knowledge.Document document) => inner.Remove(document);
     }
 }

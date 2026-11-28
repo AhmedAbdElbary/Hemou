@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using Hemou.Application.Audit.Contracts;
 using OpenTelemetry;
 using OpenTelemetry.Logs;
@@ -22,9 +22,9 @@ public sealed partial class SensitiveLogScrubbingProcessor(IPiiRedactor? piiReda
 
         if (data.Exception is not null)
         {
-            var scrubbedMsg = ScrubText(data.Exception.Message);
-            if (!string.Equals(scrubbedMsg, data.Exception.Message, StringComparison.Ordinal))
-                data.Exception = new InvalidOperationException(scrubbedMsg);
+            var (changed, scrubbedEx) = ScrubExceptionRecursive(data.Exception);
+            if (changed)
+                data.Exception = scrubbedEx;
         }
 
         if (data.Attributes is not null)
@@ -54,6 +54,37 @@ public sealed partial class SensitiveLogScrubbingProcessor(IPiiRedactor? piiReda
             if (changed)
                 data.Attributes = updated;
         }
+    }
+
+    private (bool Changed, Exception Scrubbed) ScrubExceptionRecursive(Exception ex)
+    {
+        var scrubbedMsg = ScrubText(ex.Message);
+        var msgChanged = !string.Equals(scrubbedMsg, ex.Message, StringComparison.Ordinal);
+
+        if (ex is AggregateException agg)
+        {
+            var innerResults = agg.InnerExceptions.Select(ScrubExceptionRecursive).ToArray();
+            var anyInnerChanged = innerResults.Any(r => r.Changed);
+            if (!msgChanged && !anyInnerChanged)
+                return (false, ex);
+
+            return (true, new AggregateException(scrubbedMsg, innerResults.Select(r => r.Scrubbed)));
+        }
+
+        Exception? scrubbedInner = ex.InnerException;
+        var innerChanged = false;
+        if (ex.InnerException is not null)
+        {
+            var res = ScrubExceptionRecursive(ex.InnerException);
+            innerChanged = res.Changed;
+            scrubbedInner = res.Scrubbed;
+        }
+
+        if (!msgChanged && !innerChanged)
+            return (false, ex);
+
+        var formatted = msgChanged ? $"{ex.GetType().Name}: {scrubbedMsg}" : $"{ex.GetType().Name}: {ex.Message}";
+        return (true, new InvalidOperationException(formatted, scrubbedInner));
     }
 
     private string ScrubText(string value)

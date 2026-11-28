@@ -188,6 +188,53 @@ public sealed class ObservabilityTelemetryTests
         }
     }
 
+    [Fact]
+    public void LogScrubbingProcessor_WithIncludeFormattedMessageFalse_ScrubsNestedInnerExceptionsBodyAndAttributes()
+    {
+        const string sentinelDoc = "SENTINEL_DOC_INNER_SECRET_9911";
+        const string jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature123";
+        var redactor = new RegexAndFieldPiiRedactor(
+            Options.Create(new AuditOptions
+            {
+                EnablePiiRedaction = true,
+                PiiPatterns = [sentinelDoc]
+            }));
+
+        var exportedLogs = new List<LogRecord>();
+        using var loggerFactory = LoggerFactory.Create(builder =>
+        {
+            builder.AddOpenTelemetry(otel =>
+            {
+                otel.IncludeFormattedMessage = false; // production default
+                otel.AddProcessor(new SensitiveLogScrubbingProcessor(redactor));
+                otel.AddInMemoryExporter(exportedLogs);
+            });
+        });
+
+        var logger = loggerFactory.CreateLogger<ObservabilityTelemetryTests>();
+        var inner = new InvalidOperationException($"Upstream auth Bearer {jwt} leaked {sentinelDoc}");
+        var outer = new InvalidOperationException("Benign outer operation failure", inner);
+
+        logger.LogError(outer, "Failed with {Detail} and Bearer {Token}", sentinelDoc, jwt);
+        loggerFactory.Dispose();
+
+        var record = Assert.Single(exportedLogs);
+        Assert.DoesNotContain(jwt, record.Exception?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(sentinelDoc, record.Exception?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(jwt, record.Body ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(sentinelDoc, record.Body ?? string.Empty, StringComparison.Ordinal);
+
+        if (record.Attributes is not null)
+        {
+            foreach (var attr in record.Attributes)
+            {
+                var val = attr.Value?.ToString() ?? string.Empty;
+                Assert.DoesNotContain(jwt, val, StringComparison.Ordinal);
+                Assert.DoesNotContain(sentinelDoc, val, StringComparison.Ordinal);
+            }
+        }
+    }
+
     private sealed class ThrowingChatClient(string secret) : IChatClient
     {
         public Task<ChatResponse> GetResponseAsync(
