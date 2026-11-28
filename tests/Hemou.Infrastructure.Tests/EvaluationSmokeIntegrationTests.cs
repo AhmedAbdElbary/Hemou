@@ -241,6 +241,14 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
         Assert.Equal(0.5, outOfRangeMetrics.Find("citation_precision")!.Value!.Value, 6);
         Assert.Equal(MetricOutcome.Failed, outOfRangeMetrics.Find("citation_precision")?.Outcome);
 
+        // 1b. Numeric-overflow [2147483648] alongside valid [1] must also score 0.5 (Failed)
+        var overflowRunner = new EvaluationRunner(opts, new OverflowCitationChatClient());
+        var overflowRun = await overflowRunner.ExecuteAsync(EvalMode.Full);
+        var overflowMetrics = System.Text.Json.JsonSerializer.Deserialize<EvalMetrics>(overflowRun.MetricsJson)!;
+
+        Assert.Equal(0.5, overflowMetrics.Find("citation_precision")!.Value!.Value, 6);
+        Assert.Equal(MetricOutcome.Failed, overflowMetrics.Find("citation_precision")?.Outcome);
+
         // 2. Full mode with chatClient == null must mark citation_precision Unmeasured (never 1.0 / Passed)
         var nullClientRunner = new EvaluationRunner(opts, chatClient: null);
         var nullClientRun = await nullClientRunner.ExecuteAsync(EvalMode.Full);
@@ -327,6 +335,24 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
             ChatOptions? options = null,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Answer citing [1] and [999].")));
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class OverflowCitationChatClient : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Answer citing [1] and [2147483648].")));
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages,

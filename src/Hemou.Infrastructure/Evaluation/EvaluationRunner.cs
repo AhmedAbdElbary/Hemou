@@ -270,6 +270,10 @@ public sealed partial class EvaluationRunner(
                 else
                     keys.Add($"__out_of_range__#{index}");
             }
+            else
+            {
+                keys.Add($"__invalid_citation__#{match.Groups[1].Value}");
+            }
         }
 
         return keys.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
