@@ -1,5 +1,5 @@
 import { Component, inject, input, output } from '@angular/core';
-import { ChatFilterOptions } from '../../../core/chat/chat-stream.service';
+import { ChatFilterOptions, ChatMode } from '../../../core/chat/chat-stream.service';
 import { I18nService } from '../../../core/i18n/i18n.service';
 
 @Component({
@@ -12,6 +12,14 @@ export class ChatFilterBarComponent {
 
   readonly filter = input<ChatFilterOptions>({});
   readonly filterChange = output<ChatFilterOptions>();
+
+  protected currentMode(): ChatMode {
+    return this.filter().mode ?? 'docs';
+  }
+
+  protected onModeChange(mode: ChatMode): void {
+    this.filterChange.emit({ ...this.filter(), mode });
+  }
 
   protected onTypeChange(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;

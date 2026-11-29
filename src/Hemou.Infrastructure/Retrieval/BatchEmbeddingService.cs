@@ -29,7 +29,10 @@ public sealed class BatchEmbeddingService(
             var count = Math.Min(batchSize, texts.Count - offset);
             var batch = texts.Skip(offset).Take(count).ToArray();
 
-            var embeddings = await embeddingGenerator.GenerateAsync(batch, cancellationToken: cancellationToken);
+            var embeddings = await embeddingGenerator.GenerateAsync(
+                batch,
+                new EmbeddingGenerationOptions { ModelId = profile.EmbeddingModel },
+                cancellationToken: cancellationToken);
             callCount++;
 
             if (embeddings.Count != batch.Length)

@@ -14,4 +14,5 @@ public sealed record HybridSearchHitDto(
     double? VectorScore,
     double? FtsScore,
     double RrfScore,
-    double? RerankerScore);
+    double? RerankerScore,
+    CodeChunkLocatorDto? CodeLocator = null);

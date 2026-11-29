@@ -14,9 +14,9 @@ namespace Hemou.Infrastructure.Tests;
 public sealed class ChunkingAndEmbeddingTests
 {
     [Fact]
-    public void IndexProfileOptions_MismatchWithAiSettings_FailsValidation()
+    public void IndexProfileOptions_PerProfileModelAndDimensions_SucceedsValidation_AndZeroDimsFails()
     {
-        var config = new ConfigurationBuilder()
+        var validConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Hemou:Ai:Provider"] = "Ollama",
@@ -26,7 +26,40 @@ public sealed class ChunkingAndEmbeddingTests
                 ["Hemou:Ai:EmbeddingDimensions"] = "1024",
                 ["Hemou:Ai:Temperature"] = "0.2",
                 ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingModel"] = "qwen3-embedding:0.6b",
-                ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingDimensions"] = "512",
+                ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingDimensions"] = "1024",
+                ["Hemou:Knowledge:IndexProfiles:docs:FullTextConfig"] = "english",
+                ["Hemou:Knowledge:IndexProfiles:docs:Chunking:TargetTokens"] = "400",
+                ["Hemou:Knowledge:IndexProfiles:docs:Chunking:MaxTokens"] = "512",
+                ["Hemou:Knowledge:IndexProfiles:docs:Chunking:OverlapTokens"] = "50",
+                ["Hemou:Knowledge:IndexProfiles:code:EmbeddingModel"] = "nomic-embed-text",
+                ["Hemou:Knowledge:IndexProfiles:code:EmbeddingDimensions"] = "768",
+                ["Hemou:Knowledge:IndexProfiles:code:FullTextConfig"] = "simple",
+                ["Hemou:Knowledge:IndexProfiles:code:Chunking:TargetTokens"] = "300",
+                ["Hemou:Knowledge:IndexProfiles:code:Chunking:MaxTokens"] = "512",
+                ["Hemou:Knowledge:IndexProfiles:code:Chunking:OverlapTokens"] = "40"
+            })
+            .Build();
+
+        var validServices = new ServiceCollection();
+        validServices.AddHemouAi(validConfig);
+        validServices.AddHemouRetrieval(validConfig);
+        using (var validProvider = validServices.BuildServiceProvider())
+        {
+            var opts = validProvider.GetRequiredService<IOptions<IndexProfileOptions>>().Value;
+            Assert.Equal(768, opts["code"].EmbeddingDimensions);
+        }
+
+        var invalidConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:Ai:Provider"] = "Ollama",
+                ["Hemou:Ai:Endpoint"] = "http://127.0.0.1:11434",
+                ["Hemou:Ai:ChatModel"] = "llama3.2:3b",
+                ["Hemou:Ai:EmbeddingModel"] = "qwen3-embedding:0.6b",
+                ["Hemou:Ai:EmbeddingDimensions"] = "1024",
+                ["Hemou:Ai:Temperature"] = "0.2",
+                ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingModel"] = "qwen3-embedding:0.6b",
+                ["Hemou:Knowledge:IndexProfiles:docs:EmbeddingDimensions"] = "0",
                 ["Hemou:Knowledge:IndexProfiles:docs:FullTextConfig"] = "english",
                 ["Hemou:Knowledge:IndexProfiles:docs:Chunking:TargetTokens"] = "400",
                 ["Hemou:Knowledge:IndexProfiles:docs:Chunking:MaxTokens"] = "512",
@@ -34,13 +67,13 @@ public sealed class ChunkingAndEmbeddingTests
             })
             .Build();
 
-        var services = new ServiceCollection();
-        services.AddHemouAi(config);
-        services.AddHemouRetrieval(config);
-        using var provider = services.BuildServiceProvider();
+        var invalidServices = new ServiceCollection();
+        invalidServices.AddHemouAi(invalidConfig);
+        invalidServices.AddHemouRetrieval(invalidConfig);
+        using var invalidProvider = invalidServices.BuildServiceProvider();
 
         Assert.Throws<OptionsValidationException>(() =>
-            provider.GetRequiredService<IOptions<IndexProfileOptions>>().Value);
+            invalidProvider.GetRequiredService<IOptions<IndexProfileOptions>>().Value);
     }
 
     [Fact]

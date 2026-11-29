@@ -1,4 +1,25 @@
 <div class="filter-bar">
+  <div class="mode-toggle" role="group" [attr.aria-label]="i18n.t('chat.filters.mode')">
+    <button
+      type="button"
+      class="mode-btn"
+      [class.active]="currentMode() === 'docs'"
+      [attr.aria-pressed]="currentMode() === 'docs'"
+      data-testid="chat-mode-docs"
+      (click)="onModeChange('docs')">
+      {{ i18n.t('chat.filters.modeDocs') }}
+    </button>
+    <button
+      type="button"
+      class="mode-btn"
+      [class.active]="currentMode() === 'code'"
+      [attr.aria-pressed]="currentMode() === 'code'"
+      data-testid="chat-mode-code"
+      (click)="onModeChange('code')">
+      {{ i18n.t('chat.filters.modeCode') }}
+    </button>
+  </div>
+
   <label class="filter-field">
     <span>{{ i18n.t('chat.filters.documentType') }}</span>
     <select [value]="filter().documentType ?? ''" (change)="onTypeChange($event)">

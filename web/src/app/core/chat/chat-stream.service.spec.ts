@@ -191,4 +191,22 @@ describe('ChatStreamService', () => {
     expect(events.map((e) => e.type)).toEqual(['delta']);
     expect(caughtError).toBeInstanceOf(Error);
   });
+
+  it('sends mode=docs by default and mode=code when specified in filter', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return mockSseResponse(['event: done\ndata: {"type":"done"}\n\n']);
+    };
+
+    for await (const _ of service.stream('c1', 'hi')) {
+      // drain
+    }
+    for await (const _ of service.stream('c1', 'where is Validate?', undefined, { mode: 'code' })) {
+      // drain
+    }
+
+    expect(bodies[0]['mode']).toBe('docs');
+    expect(bodies[1]['mode']).toBe('code');
+  });
 });

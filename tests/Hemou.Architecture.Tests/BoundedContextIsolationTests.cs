@@ -112,6 +112,26 @@ public sealed class BoundedContextIsolationTests
         Assert.True(result.IsSuccessful, $"Workflow depends on Knowledge/Retrieval: {string.Join(", ", result.FailingTypeNames ?? [])}");
     }
 
+    [Fact]
+    public void SoftwareKnowledge_ShouldNeverDependOnRetrievalDomainOrInfrastructure()
+    {
+        var allTypes = Types.InAssemblies(EnforcedAssemblies);
+        var result = allTypes
+            .That()
+            .ResideInNamespace("Hemou.Domain.SoftwareKnowledge")
+            .Or()
+            .ResideInNamespace("Hemou.Application.SoftwareKnowledge")
+            .Or()
+            .ResideInNamespace("Hemou.Infrastructure.SoftwareKnowledge")
+            .ShouldNot()
+            .HaveDependencyOnAny("Hemou.Domain.Retrieval", "Hemou.Infrastructure.Retrieval")
+            .GetResult();
+
+        Assert.True(
+            result.IsSuccessful,
+            $"SoftwareKnowledge depends on Retrieval Domain/Infrastructure: {string.Join(", ", result.FailingTypeNames ?? [])}");
+    }
+
     public static IEnumerable<object[]> GetContextPairs()
     {
         foreach (var source in BoundedContexts)

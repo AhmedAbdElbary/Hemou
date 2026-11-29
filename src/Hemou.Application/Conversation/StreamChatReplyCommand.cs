@@ -13,7 +13,8 @@ public sealed record StreamChatReplyCommand(
     IReadOnlyCollection<string>? CallerPrincipals = null,
     string? DocumentType = null,
     string? Source = null,
-    bool IncludeSuperseded = false) : ICommand<StreamChatReplyResult>, IValidatableCommand
+    bool IncludeSuperseded = false,
+    string? Mode = null) : ICommand<StreamChatReplyResult>, IValidatableCommand
 {
     public IReadOnlyDictionary<string, string[]> Validate()
     {
@@ -24,6 +25,13 @@ public sealed record StreamChatReplyCommand(
 
         if (string.IsNullOrWhiteSpace(Message) || Message.Length > MaxMessageLength)
             errors["message"] = [$"Message must be between 1 and {MaxMessageLength} characters."];
+
+        if (!string.IsNullOrWhiteSpace(Mode) &&
+            !string.Equals(Mode, "docs", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(Mode, "code", StringComparison.OrdinalIgnoreCase))
+        {
+            errors["mode"] = ["Mode must be 'docs' or 'code'."];
+        }
 
         return errors;
     }

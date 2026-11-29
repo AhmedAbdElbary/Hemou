@@ -29,6 +29,9 @@
       "sessionExpiredMidStream": "Your session expired while streaming. Please sign in again."
     },
     "filters": {
+      "mode": "Mode",
+      "modeDocs": "Docs",
+      "modeCode": "Code",
       "documentType": "Document type",
       "allTypes": "All types",
       "types": {
@@ -63,9 +66,48 @@
   "nav": {
     "chat": "Chat",
     "library": "Library",
+    "code": "Code",
     "approvals": "Approvals",
     "review": "Review",
     "jobs": "Jobs"
+  },
+  "code": {
+    "title": "Code Explorer",
+    "subtitle": "Search symbols and inspect commit-pinned source snapshots.",
+    "repos": {
+      "heading": "Repositories",
+      "loading": "Loading repositories…",
+      "empty": "No repositories available.",
+      "error": "Could not load repositories."
+    },
+    "search": {
+      "label": "Search code symbols",
+      "placeholder": "Search symbols, methods, or classes…",
+      "repoFilter": "Filter by repository",
+      "allRepos": "All repositories",
+      "languageFilter": "Filter by language",
+      "allLanguages": "All languages",
+      "kindFilter": "Filter by symbol kind",
+      "allKinds": "All kinds",
+      "button": "Search",
+      "loading": "Searching symbols…",
+      "error": "Could not search code symbols."
+    },
+    "results": {
+      "heading": "Symbol results",
+      "empty": "No matching symbols found.",
+      "hint": "Enter a symbol query or choose a filter to search indexed code."
+    },
+    "preview": {
+      "heading": "Snapshot preview",
+      "loading": "Loading snapshot…",
+      "empty": "Select a symbol result or open a code citation to inspect its snapshot.",
+      "notAvailable": "Snapshot is not available or you do not have access."
+    },
+    "citations": {
+      "heading": "Code sources",
+      "openPreview": "Open code snapshot"
+    }
   },
   "auth": {
     "signIn": "Sign in",

@@ -138,7 +138,17 @@ public sealed class DapperConversationReadStore(NpgsqlDataSource dataSource) : I
                     loc?.BboxBottom,
                     loc?.BboxRight,
                     loc?.BboxTop,
-                    snippet);
+                    snippet,
+                    loc?.Code is null
+                        ? null
+                        : new CodeCitationDto(
+                            loc.Code.RepositoryName,
+                            loc.Code.RelativePath,
+                            loc.Code.CommitSha,
+                            loc.Code.StartLine,
+                            loc.Code.EndLine,
+                            loc.Code.SymbolName,
+                            loc.Code.Citation));
 
                 if (!citationsByMessage.TryGetValue(msgId, out var list))
                 {

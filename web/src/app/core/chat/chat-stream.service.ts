@@ -6,7 +6,10 @@ import { ChatStreamEvent } from './chat-stream-event';
 import { ChatStreamHttpError } from './chat-stream-http-error';
 import { SseParser } from './sse-parser';
 
+export type ChatMode = 'docs' | 'code';
+
 export interface ChatFilterOptions {
+  mode?: ChatMode;
   documentType?: string | null;
   source?: string | null;
   includeSuperseded?: boolean;
@@ -106,6 +109,7 @@ export class ChatStreamService {
       body: JSON.stringify({
         conversationId,
         message,
+        mode: filter?.mode ?? 'docs',
         documentType: filter?.documentType || null,
         source: filter?.source || null,
         includeSuperseded: filter?.includeSuperseded ?? false,

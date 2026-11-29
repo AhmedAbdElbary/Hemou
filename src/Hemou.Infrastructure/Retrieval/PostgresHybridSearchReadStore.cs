@@ -127,16 +127,17 @@ public sealed class PostgresHybridSearchReadStore(
             $"""
              SELECT
                  c.id AS chunk_id,
-                 c.document_id,
+                 COALESCE(c.document_id, c.source_entity_id) AS document_id,
                  c.ordinal,
                  c.content,
                  c.locator::text AS locator_json,
-                 COALESCE(m.title, '') AS title,
+                 COALESCE(m.title, NULLIF(CONCAT_WS('/', c.code_locator->>'repo', c.code_locator->>'path'), ''), '') AS title,
                  c.document_type,
                  m.revision_label,
                  c.is_current_revision,
                  COALESCE(m.source, '') AS source,
-                 (1.0 - (c.embedding::vector({dimensions}) <=> @query_vec)) AS score
+                 (1.0 - (c.embedding::vector({dimensions}) <=> @query_vec)) AS score,
+                 c.code_locator::text AS code_locator_json
              FROM retrieval.chunks c
              LEFT JOIN retrieval.document_metadata m ON m.document_id = c.document_id
              WHERE c.index_profile = @index_profile
@@ -177,16 +178,17 @@ public sealed class PostgresHybridSearchReadStore(
             """
             SELECT
                 c.id AS chunk_id,
-                c.document_id,
+                COALESCE(c.document_id, c.source_entity_id) AS document_id,
                 c.ordinal,
                 c.content,
                 c.locator::text AS locator_json,
-                COALESCE(m.title, '') AS title,
+                COALESCE(m.title, NULLIF(CONCAT_WS('/', c.code_locator->>'repo', c.code_locator->>'path'), ''), '') AS title,
                 c.document_type,
                 m.revision_label,
                 c.is_current_revision,
                 COALESCE(m.source, '') AS source,
-                ts_rank_cd(c.tsv, websearch_to_tsquery(@fts_config::regconfig, @query_text))::double precision AS score
+                ts_rank_cd(c.tsv, websearch_to_tsquery(@fts_config::regconfig, @query_text))::double precision AS score,
+                c.code_locator::text AS code_locator_json
             FROM retrieval.chunks c
             LEFT JOIN retrieval.document_metadata m ON m.document_id = c.document_id
             WHERE c.index_profile = @index_profile
@@ -271,9 +273,13 @@ public sealed class PostgresHybridSearchReadStore(
             var isCurrentRevision = reader.GetBoolean(8);
             var source = reader.GetString(9);
             var score = reader.IsDBNull(10) ? 0.0 : reader.GetDouble(10);
+            var codeLocatorJson = reader.IsDBNull(11) ? null : reader.GetString(11);
 
             var locator = JsonSerializer.Deserialize<ChunkLocator>(locatorJson, JsonOptions)
                 ?? new ChunkLocator();
+            var codeLocator = string.IsNullOrWhiteSpace(codeLocatorJson)
+                ? null
+                : JsonSerializer.Deserialize<CodeChunkLocator>(codeLocatorJson, JsonOptions);
 
             results.Add(new RetrievalCandidate(
                 chunkId,
@@ -287,7 +293,8 @@ public sealed class PostgresHybridSearchReadStore(
                 isCurrentRevision,
                 source,
                 VectorScore: isVector ? score : null,
-                FtsScore: isVector ? null : score));
+                FtsScore: isVector ? null : score,
+                CodeLocator: codeLocator));
         }
 
         return results;

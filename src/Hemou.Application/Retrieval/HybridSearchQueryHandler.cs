@@ -29,18 +29,21 @@ public sealed class HybridSearchQueryHandler(
                 query.Filter.MetadataPredicates);
 
         var plan = queryRouter.Route(query.Query, filter);
-        var settings = settingsProvider.GetForProfile(plan.TargetProfile);
+        var targetProfile = string.IsNullOrWhiteSpace(query.IndexProfile)
+            ? plan.TargetProfile
+            : query.IndexProfile.Trim();
+        var settings = settingsProvider.GetForProfile(targetProfile);
 
         var embedResult = await embeddingService.EmbedAsync(
             [query.Query],
-            plan.TargetProfile,
+            targetProfile,
             cancellationToken);
 
         var batch = await readStore.SearchCandidatesAsync(
             new HybridReadStoreRequest(
                 query.Query,
                 embedResult.Vectors[0],
-                plan.TargetProfile,
+                targetProfile,
                 query.CallerPrincipals,
                 plan.Filter,
                 settings.CandidateLimit),
@@ -97,5 +100,14 @@ public sealed class HybridSearchQueryHandler(
             candidate.VectorScore,
             candidate.FtsScore,
             candidate.RrfScore,
-            candidate.RerankerScore);
+            candidate.RerankerScore,
+            candidate.CodeLocator is null
+                ? null
+                : new CodeChunkLocatorDto(
+                    candidate.CodeLocator.Repo,
+                    candidate.CodeLocator.Path,
+                    candidate.CodeLocator.CommitSha,
+                    candidate.CodeLocator.StartLine,
+                    candidate.CodeLocator.EndLine,
+                    candidate.CodeLocator.SymbolName));
 }

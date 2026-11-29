@@ -54,7 +54,14 @@ This starts PostgreSQL, Ollama, Keycloak (imported `hemou` realm), `Hemou.MockIn
 
 ---
 
-## Features (M0–M4)
+## Features (M0–M8)
+
+- **Track B Code Knowledge, AST Indexing & Code Explorer (M8, `v0.9.0`, US-7):**
+  - Separate `SoftwareKnowledge` bounded context (`software_knowledge.*` schema) with hardened bounded `git` CLI connector (hooks/filters/LFS/submodules/credential helpers disabled, bare repo `git cat-file --batch` blob reads, partial fetch quotas, credential redaction, and ACL-only sync with 0 re-embedding calls).
+  - Syntax-only AST parsing via Roslyn (`C#`) and `TreeSitter.DotNet` (`TypeScript`, `JavaScript`, `Python`, `Go`), feeding the `code` Retrieval profile (`simple` FTS, trigram `fully_qualified_name` index, per-profile embedding dimensions).
+  - Endpoints: `GET /api/code/repositories`, `POST /api/code/repositories/{name}/sync` (`Admin`), `GET /api/code/symbols`, `GET /api/code/snapshots/{repo}/{commit}/{*path}` (offline immutable commit snapshots).
+  - Angular **Code Explorer** (`/code` and `/code/:repo/:commit/**path?L=start-end`) with repository sidebar, symbol search/filters, line-numbered highlighted snapshot preview, and explicit `Docs` / `Code` mode toggle in chat with `repo/path:Lx-Ly@commit` citations.
+  - Synthetic multi-service sample repositories under `samples/repos/` (`order-service`, `billing-service`, `notification-worker`) with `samples/repos/init-sample-repos.ps1`.
 
 - **OIDC/JWT Auth, RBAC & Authorized Read Tools (M4):** Keycloak OIDC/PKCE (`angular-auth-oidc-client`), 5 realm roles (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), persistent ACL overrides (`0008_document_acl_overrides.sql`), authenticated multipart upload (`POST /api/ingestion/uploads`) with magic-byte sniffing, `Hemou.MockInternalApi` enforcing JWT audience & scopes, read-only `Workflow` tools (`get_asset_details`, `list_work_orders`, `get_change_request`) using user-delegated token pass-through / RFC 8693 exchange, `tool_call` SSE events, and `Hemou.Security.Tests` (`QA-2`).
 - **Workflows, Human Approval Gates & Real-Time Status (M5, `v0.6.0`, US-5):**

@@ -14,4 +14,5 @@ public sealed record RetrievalCandidate(
     double? VectorScore,
     double? FtsScore,
     double RrfScore = 0.0,
-    double? RerankerScore = null);
+    double? RerankerScore = null,
+    CodeChunkLocator? CodeLocator = null);

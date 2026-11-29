@@ -59,7 +59,20 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Knowledge:TokenCounter:SafetyMarginRatio` | `TokenCounterOptions` | `0.05` | `[Range(0.0, 1.0)]` | Safety margin added to token estimates |
 | `Hemou:Knowledge:Library:DefaultPageSize` | `LibraryQueryOptions` | `20` | `[Range(1, 200)]` | Default page size for library/jobs queries |
 | `Hemou:Knowledge:Library:MaxPageSize` | `LibraryQueryOptions` | `100` | `[Range(1, 500)]` | Maximum allowed page size |
-| `Hemou:Knowledge:IndexProfiles:{name}` | `IndexProfileOptions` | `docs` (`qwen3-embedding:0.6b`, `1024`, `english`, `400/512/50`) | Must match `Hemou:Ai`; `0 <= Overlap < Target <= Max` | Retrieval index profile configuration |
+| `Hemou:Knowledge:IndexProfiles:{name}` | `IndexProfileOptions` | `docs` (`qwen3-embedding:0.6b`, `1024`, `english`, `400/512/50`); `code` (`simple`, `300/512/40`) | Distinct embedding model/dimensions supported per profile with strict dimension isolation; `0 <= Overlap < Target <= Max` | Retrieval index profile configuration (`docs`, `code`) |
+| `Hemou:CodeKnowledge:WorkspaceRoot` | `CodeKnowledgeOptions` | `".data/code-knowledge/repos"` | `string` | Root directory for bare Git workspaces |
+| `Hemou:CodeKnowledge:SnapshotRoot` | `CodeKnowledgeOptions` | `".data/code-knowledge/snapshots"` | `string` | Offline immutable commit snapshot storage root |
+| `Hemou:CodeKnowledge:MaxRepoBytes` | `CodeKnowledgeOptions` | `104857600` (100 MiB) | `long > 0` | Max repository size quota |
+| `Hemou:CodeKnowledge:MaxObjectBytes` | `CodeKnowledgeOptions` | `5242880` (5 MiB) | `long > 0` | Max single Git object size quota |
+| `Hemou:CodeKnowledge:MaxDownloadBytes` | `CodeKnowledgeOptions` | `104857600` (100 MiB) | `long > 0` | Max bytes downloaded per sync |
+| `Hemou:CodeKnowledge:MaxWorkspaceDiskBytes` | `CodeKnowledgeOptions` | `524288000` (500 MiB) | `long > 0` | Max total disk usage across all workspaces |
+| `Hemou:CodeKnowledge:MaxFileCount` | `CodeKnowledgeOptions` | `10000` | `int > 0` | Max tracked files per repository |
+| `Hemou:CodeKnowledge:MaxFileSizeBytes` | `CodeKnowledgeOptions` | `1048576` (1 MiB) | `long > 0` | Max source file size indexed |
+| `Hemou:CodeKnowledge:SyncTimeoutSeconds` | `CodeKnowledgeOptions` | `120` | `int > 0` | Per-sync execution deadline (seconds) |
+| `Hemou:CodeKnowledge:DefaultCloneDepth` | `CodeKnowledgeOptions` | `1` | `int > 0` | Default shallow fetch depth |
+| `Hemou:CodeKnowledge:AllowedProtocols` | `CodeKnowledgeOptions` | `"https:file"` | `string` | Colon-delimited allowed Git URL protocols |
+| `Hemou:CodeKnowledge:ExcludeGlobs` | `CodeKnowledgeOptions` | `["**/node_modules/**","**/bin/**","**/obj/**","**/.git/**"]` | `List<string>` | Globs excluded during repository indexing |
+| `Hemou:CodeKnowledge:Repositories` | `CodeKnowledgeRepositoryOptions[]` | `[]` | `{Name, RemoteUrl, Branch, AllowedPrincipals, CredentialSecretName}` | Configured Git repositories for Track B |
 | `Hemou:Ingestion:MaxUploadBytes` | `IngestionOptions` | `52428800` (50 MiB) | `[Range(1, 524288000)]` | Maximum single-document upload size (`POST /api/ingestion/uploads`) |
 | `Hemou:Ingestion:UploadDefaultPrincipals` | `IngestionOptions` | `[]` | `string[]` | Default ACL principals added alongside uploader `user:{sub}` on upload |
 | `Hemou:Ingestion:EnableWorker` | `IngestionOptions` | `true` | `bool` | Enables background `IngestionWorker` |

@@ -52,7 +52,7 @@ flowchart TB
 
     K -->|Same-UoW Public Contract (X1):<br/>IRetrievalProjectionWriter| R
     R -.->|Integration Event:<br/>DocumentIndexingCompleted / DocumentRemovedFromIndex| K
-    SW -->|Integration Events (Outbox):<br/>CodeUnitReadyForIndexing / ApiContractReadyForIndexing / ServiceGraphUpdated| R
+    SW -->|Integration Events (Outbox):<br/>CodeUnitIndexedV1 / CodeUnitRemovedV1 / RepositoryAclChangedV1 / ApiContractReadyForIndexing / ServiceGraphUpdated| R
     C -->|Application Query Contract| R
     C -->|Application Command Contract| W
     ID -->|Principal / Policy Contract| K
@@ -189,9 +189,10 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 
 ### 5.8 Software Knowledge Context — Track B (`M8`, `M9`, `M10`)
 - **Aggregates:**
-  - `Repository` (M8): root `Repository`; VOs: `RepositoryId`, `GitRemoteUrl`, `BranchName`, `CommitSha`, `AccessControlList`. **Invariants:** incremental sync advances `LastSyncedCommit` only after atomic symbol indexing succeeds; ACL is non-empty.
+  - `Repository` (M8): root `Repository`; VOs: `RepoId`, `RemoteUrl`, `Branch`, `CommitSha`, `AclFingerprint`, `AccessControlList`. **Invariants:** incremental sync advances `LastSyncedCommitSha` only after indexing succeeds; detects ACL-only changes separately from commits without re-embedding; never exposes raw Git credentials.
+  - `CodeUnit` (M8): root `CodeUnit`; VOs: `CodeUnitId`, `RepositoryId`, `RelativePath`, `Language`, `FileHash`, `SymbolDescriptor` (`SymbolKind`, `FullyQualifiedName`, `Signature`, `LineRange`, `DocComment`). **Invariants:** `LineRange` requires `StartLine >= 1` and `StartLine <= EndLine`; strictly inherits `Repository.AccessControlList`.
   - `ApiContract` (M9): root `ApiContract`; child entities: `ApiOperation`, `ApiEvent`, `ApiSchema`; VOs: `ContractFormat` (`OpenApi`, `AsyncApi`, `Protobuf`), `ContractVersion`. **Invariants:** parsed strictly without executing external `$ref` network calls.
   - `ServiceNode` (M10): root `ServiceNode`; child entities: `ServiceEdge` (direction, protocol: `Http`/`Grpc`/`Messaging`/`Database`, contract ref); VOs: `ServiceName`, `EdgeKind`. **Invariants:** no self-duplicate identical edges; edges carry source evidence provenance.
-- **Integration Events:** `CodeSymbolsIndexed` (M8 → Retrieval `code` profile), `ApiContractsIndexed` (M9 → Retrieval `api_specs` profile), `ServiceGraphUpdated` (M10 → Retrieval GraphRAG).
-- **Commands / Queries:** `SyncGitRepositoryCommand` (M8), `IngestApiContractCommand` (M9), `RebuildServiceGraphCommand` (M10); `GetBlastRadiusQuery` (M10, recursive SQL / AGE read handler), `ListRepositoriesQuery` (M8), `ListApiOperationsQuery` (M9).
-- **Repositories:** `IRepositoryStore`, `IApiContractRepository`, `IServiceNodeRepository`.
+- **Integration Events:** `CodeUnitIndexedV1`, `CodeUnitRemovedV1`, `RepositoryAclChangedV1` (M8 → Retrieval `code` profile), `ApiContractsIndexed` (M9 → Retrieval `api_specs` profile), `ServiceGraphUpdated` (M10 → Retrieval GraphRAG).
+- **Commands / Queries:** `SyncRepositoryCommand` (M8), `IngestApiContractCommand` (M9), `RebuildServiceGraphCommand` (M10); `ListRepositoriesQuery` (M8), `SearchCodeSymbolsQuery` (M8), `GetCodeSnapshotSourceQuery` (M8), `GetBlastRadiusQuery` (M10, recursive SQL / AGE read handler), `ListApiOperationsQuery` (M9).
+- **Repositories:** `IRepositoryStore`, `ICodeUnitRepository`, `IApiContractRepository`, `IServiceNodeRepository`.

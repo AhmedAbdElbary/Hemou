@@ -9,6 +9,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { sanitizeMarkdownToHtml } from '../../core/security/markdown-sanitizer';
 import { SourcePreviewDrawerComponent } from '../preview/source-preview-drawer/source-preview-drawer.component';
 import { ApprovalCardComponent } from '../approvals/approval-card/approval-card.component';
+import { CodeCitationsComponent } from '../code/code-citations/code-citations.component';
 import { ChatFilterBarComponent } from './chat-filter-bar/chat-filter-bar.component';
 import { CitationChipsComponent } from './citation-chips/citation-chips.component';
 import { ConversationSidebarComponent } from './conversation-sidebar/conversation-sidebar.component';
@@ -23,6 +24,7 @@ const REDACTED_MARKER = '[Content redacted: source access revoked]';
     ConversationSidebarComponent,
     ChatFilterBarComponent,
     CitationChipsComponent,
+    CodeCitationsComponent,
     SourcePreviewDrawerComponent,
     ToolCallBadgeComponent,
     ApprovalCardComponent,
@@ -80,6 +82,14 @@ export class ChatComponent implements OnInit {
 
   protected onFilterChange(next: ChatFilterOptions): void {
     this.filter.set(next);
+  }
+
+  protected docCitations(message: ChatMessage): CitationEventDto[] {
+    return (message.citations ?? []).filter((c) => !c.code);
+  }
+
+  protected codeCitations(message: ChatMessage): CitationEventDto[] {
+    return (message.citations ?? []).filter((c) => Boolean(c.code));
   }
 
   protected newChat(): void {
