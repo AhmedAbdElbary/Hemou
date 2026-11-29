@@ -3,6 +3,16 @@
 All notable changes to Hemou are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - Milestone M8: Code Knowledge (Track B, v0.9.0)
+
+### Added
+- `SoftwareKnowledge` bounded context (`software_knowledge.*` schema) with `Repository` and `CodeUnit` aggregates, hardened bounded `git` CLI connector, incremental SHA sync, and ACL-only propagation with zero re-embedding calls.
+- Syntax-only AST parsing via `Microsoft.CodeAnalysis.CSharp` (Roslyn) for C# and `TreeSitter.DotNet` 1.3.0 for TypeScript, JavaScript, Python, and Go.
+- Retrieval `code` index profile with `simple` FTS, trigram symbol indexing, per-profile embedding dimension isolation, and outbox integration events (`CodeUnitIndexedV1`, `CodeUnitRemovedV1`, `RepositoryAclChangedV1`).
+- Code Explorer APIs (`/api/code/repositories`, `/api/code/repositories/{name}/sync`, `/api/code/symbols`, `/api/code/snapshots/{repo}/{commit}/{*path}`) backed by offline immutable commit snapshots.
+- Lazy-loaded Angular Code Explorer (`/code` and `/code/:repo/:commit/**path`), `CodeCitationsComponent` (`repo/path:Lx-Ly@commit`), and explicit `Docs` / `Code` mode toggle in chat.
+- Synthetic multi-service sample repositories (`samples/repos/order-service`, `billing-service`, `notification-worker`), `init-sample-repos.ps1`, and ADR `0012-track-b-software-knowledge-and-ast-indexing.md`.
+
 ## [0.2.0] - Milestone M1: Ingestion Core and Open File Model
 
 ### Added
