@@ -13,7 +13,9 @@ using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
 using Hemou.Infrastructure.SoftwareKnowledge;
+using Hemou.SharedKernel;
 using Mediator;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -257,6 +259,77 @@ public sealed class MixedProfileIsolationTests(PostgresContainerFixture postgres
             var sender = scope.ServiceProvider.GetRequiredService<ISender>();
             var revokedSearch = await sender.Send(new HybridSearchQuery("Invoice", ["group:a"], IndexProfile: "code"));
             Assert.Empty(revokedSearch.Hits);
+        }
+    }
+
+    [Fact]
+    public async Task EqualVersionAclChange_NeverOverwritesAppliedAcl_AndOverlappingAclUpdatesConflict()
+    {
+        var consumer = _provider.GetServices<IOutboxConsumer>().OfType<CodeKnowledgeOutboxConsumer>().Single();
+        var repositoryId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        var restrictive = new RepositoryAclChangedV1(
+            Guid.NewGuid(), now, "role:admin", "corr-r", repositoryId, "billing-service", "fp-r", ["group:b"], [], AclVersion: 2);
+        var permissive = new RepositoryAclChangedV1(
+            Guid.NewGuid(), now.AddSeconds(-5), "role:admin", "corr-p", repositoryId, "billing-service", "fp-p", ["group:a", "group:b"], [], AclVersion: 2);
+
+        await consumer.ConsumeAsync(ToOutboxRecord(1, restrictive.EventId, RepositoryAclChangedV1.EventTypeName, restrictive));
+        await consumer.ConsumeAsync(ToOutboxRecord(2, permissive.EventId, RepositoryAclChangedV1.EventTypeName, permissive));
+
+        await using (var conn = new NpgsqlConnection(_connectionString))
+        {
+            await conn.OpenAsync();
+            var stored = await conn.QuerySingleAsync<(long AclVersion, string[] AllowedPrincipals)>(
+                "SELECT acl_version, allowed_principals FROM retrieval.code_repository_acls WHERE repository_id = @repositoryId;",
+                new { repositoryId });
+            Assert.Equal(2, stored.AclVersion);
+            Assert.Equal(["group:b"], stored.AllowedPrincipals);
+        }
+
+        var repoId = RepoId.New();
+        await using (var scope = _provider.CreateAsyncScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await uow.BeginAsync();
+            scope.ServiceProvider.GetRequiredService<IRepositoryStore>().Add(Repository.Create(
+                repoId,
+                "acl-race-repo",
+                RemoteUrl.Parse("https://git.example.com/org/acl-race-repo.git"),
+                BranchName.Parse("main"),
+                AccessControlList.Create([Principal.Parse("group:a"), Principal.Parse("group:b")]),
+                now));
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+        }
+
+        await using var first = _provider.CreateAsyncScope();
+        await using var second = _provider.CreateAsyncScope();
+        var firstRepo = (await first.ServiceProvider.GetRequiredService<IRepositoryStore>().GetByIdAsync(repoId))!;
+        var secondRepo = (await second.ServiceProvider.GetRequiredService<IRepositoryStore>().GetByIdAsync(repoId))!;
+        Assert.True(firstRepo.UpdateAcl(AccessControlList.Create([Principal.Parse("group:b")]), now.AddMinutes(1)));
+        Assert.True(secondRepo.UpdateAcl(AccessControlList.Create([Principal.Parse("group:c")]), now.AddMinutes(1)));
+        Assert.Equal(2, firstRepo.AclVersion);
+        Assert.Equal(2, secondRepo.AclVersion);
+
+        var firstUow = first.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await firstUow.BeginAsync();
+        await firstUow.SaveChangesAsync();
+        await firstUow.CommitAsync();
+
+        var secondUow = second.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await secondUow.BeginAsync();
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => secondUow.SaveChangesAsync());
+        await secondUow.RollbackAsync();
+
+        await using (var conn = new NpgsqlConnection(_connectionString))
+        {
+            await conn.OpenAsync();
+            var persisted = await conn.QuerySingleAsync<(long AclVersion, string[] AllowedPrincipals)>(
+                "SELECT acl_version, allowed_principals FROM software_knowledge.code_repositories WHERE id = @id;",
+                new { id = repoId.Value });
+            Assert.Equal(2, persisted.AclVersion);
+            Assert.Equal(["group:b"], persisted.AllowedPrincipals);
         }
     }
 

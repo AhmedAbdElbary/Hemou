@@ -20,7 +20,7 @@ public sealed class CodeRepositoryConfiguration : IEntityTypeConfiguration<CodeR
             .HasColumnName("allowed_principals")
             .HasColumnType("text[]")
             .IsRequired();
-        builder.Property(x => x.AclVersion).HasColumnName("acl_version").IsRequired();
+        builder.Property(x => x.AclVersion).HasColumnName("acl_version").IsRequired().IsConcurrencyToken();
         builder.Property(x => x.UpdatedAt).HasColumnName("updated_at").IsRequired();
 
         builder.HasIndex(x => x.Name).IsUnique();

@@ -243,7 +243,7 @@ public sealed class CodeKnowledgeOutboxConsumer(
             SET acl_version = EXCLUDED.acl_version,
                 allowed_principals = EXCLUDED.allowed_principals,
                 updated_at = now()
-            WHERE retrieval.code_repository_acls.acl_version <= EXCLUDED.acl_version;
+            WHERE retrieval.code_repository_acls.acl_version < EXCLUDED.acl_version;
             """;
 
         const string selectSql = """
