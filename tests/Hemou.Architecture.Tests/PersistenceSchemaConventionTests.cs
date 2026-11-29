@@ -18,7 +18,8 @@ public sealed partial class PersistenceSchemaConventionTests
         "audit",
         "identity",
         "evaluation",
-        "code"
+        "code",
+        "software_knowledge"
     };
 
     private static readonly HashSet<string> AllowedMigrationSchemas = new(AllowedContextSchemas, StringComparer.OrdinalIgnoreCase)
@@ -87,8 +88,13 @@ public sealed partial class PersistenceSchemaConventionTests
 
             var ns = configType.Namespace ?? string.Empty;
             var expectedSchema = AllowedContextSchemas.FirstOrDefault(schema =>
-                ns.Contains($".{schema}.", StringComparison.OrdinalIgnoreCase) ||
-                ns.EndsWith($".{schema}", StringComparison.OrdinalIgnoreCase));
+            {
+                var nsToken = schema.Replace("_", string.Empty, StringComparison.Ordinal);
+                return ns.Contains($".{schema}.", StringComparison.OrdinalIgnoreCase) ||
+                       ns.EndsWith($".{schema}", StringComparison.OrdinalIgnoreCase) ||
+                       ns.Contains($".{nsToken}.", StringComparison.OrdinalIgnoreCase) ||
+                       ns.EndsWith($".{nsToken}", StringComparison.OrdinalIgnoreCase);
+            });
 
             Assert.True(
                 expectedSchema is not null,
@@ -106,13 +112,16 @@ public sealed partial class PersistenceSchemaConventionTests
         foreach (var contextDir in Directory.GetDirectories(infraRoot))
         {
             var contextName = Path.GetFileName(contextDir);
-            if (!AllowedContextSchemas.Contains(contextName))
+            var schemaName = string.Equals(contextName, "SoftwareKnowledge", StringComparison.OrdinalIgnoreCase)
+                ? "software_knowledge"
+                : contextName;
+            if (!AllowedContextSchemas.Contains(schemaName))
                 continue;
 
             foreach (var csFile in Directory.EnumerateFiles(contextDir, "*.cs", SearchOption.AllDirectories))
             {
                 var content = File.ReadAllText(csFile);
-                var violations = FindForeignSchemaReferences(contextName, content);
+                var violations = FindForeignSchemaReferences(schemaName, content);
                 Assert.True(
                     violations.Count == 0,
                     $"File '{csFile}' in context '{contextName}' references foreign schema(s): {string.Join(", ", violations)}");
