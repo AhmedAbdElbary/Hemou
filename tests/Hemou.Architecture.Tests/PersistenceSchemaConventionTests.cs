@@ -130,6 +130,20 @@ public sealed partial class PersistenceSchemaConventionTests
     }
 
     [Fact]
+    public void SoftwareKnowledgeInfrastructure_ShouldContainNoRetrievalOrKnowledgeTableReferences()
+    {
+        var swRoot = Path.Combine(LocateInfrastructureSourceRoot(), "SoftwareKnowledge");
+        Assert.True(Directory.Exists(swRoot), $"Expected directory '{swRoot}' to exist.");
+
+        foreach (var csFile in Directory.EnumerateFiles(swRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var content = File.ReadAllText(csFile);
+            Assert.DoesNotMatch(@"(?i)\bretrieval\.[a-z_][a-z0-9_]*\b", content);
+            Assert.DoesNotMatch(@"(?i)\bknowledge\.[a-z_][a-z0-9_]*\b", content);
+        }
+    }
+
+    [Fact]
     public void ForeignSchemaScanner_SelfTest_DetectsCrossContextSqlReference()
     {
         const string offendingSnippet = """

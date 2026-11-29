@@ -1,5 +1,6 @@
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Retrieval.Reranking;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,6 +47,8 @@ public static class RetrievalServiceRegistration
         services.AddSingleton<IReranker, OnnxCrossEncoderReranker>();
         services.AddHostedService<RerankerStartupValidator>();
         services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
+        services.AddScoped<ICodeProjectionWriter, PostgresCodeProjectionWriter>();
+        services.AddScoped<IOutboxConsumer, CodeKnowledgeOutboxConsumer>();
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
         services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();
         services.AddScoped<IMetadataQueryReadStore, PostgresMetadataQueryReadStore>();
