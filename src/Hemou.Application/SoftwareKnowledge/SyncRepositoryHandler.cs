@@ -63,6 +63,7 @@ public sealed class SyncRepositoryHandler(
 
         var gitResult = await gitSyncService.SyncRepositoryAsync(
             spec,
+            repository.Id.Value,
             repository.LastSyncedCommitSha?.Value,
             cancellationToken);
 
@@ -101,7 +102,8 @@ public sealed class SyncRepositoryHandler(
                 repository.Name,
                 repository.AclFingerprint.Value,
                 sortedPrincipals,
-                existingUnitIds));
+                existingUnitIds,
+                repository.AclVersion));
 
             return Result.Success(new SyncRepositoryOutcome(
                 repository.Id.Value,
@@ -132,7 +134,8 @@ public sealed class SyncRepositoryHandler(
                     repository.Name,
                     repository.AclFingerprint.Value,
                     sortedPrincipals,
-                    existingUnits.Select(u => u.Id.Value).ToArray()));
+                    existingUnits.Select(u => u.Id.Value).ToArray(),
+                    repository.AclVersion));
             }
         }
 
@@ -250,6 +253,7 @@ public sealed class SyncRepositoryHandler(
                 commitSha.Value,
                 language,
                 sortedPrincipals,
+                repository.AclVersion,
                 chunks));
             indexedCount++;
         }

@@ -32,3 +32,11 @@ CREATE INDEX IF NOT EXISTS ix_retrieval_chunks_source_identity
 CREATE INDEX IF NOT EXISTS ix_retrieval_chunks_code_hnsw
     ON retrieval.chunks USING hnsw ((embedding::vector(768)) vector_cosine_ops)
     WHERE index_profile = 'code' AND vector_dims(embedding) = 768;
+
+-- Latest applied repository ACL per code repository (no cross-schema FK); guards against out-of-order events.
+CREATE TABLE IF NOT EXISTS retrieval.code_repository_acls (
+    repository_id uuid PRIMARY KEY,
+    acl_version bigint NOT NULL CHECK (acl_version >= 1),
+    allowed_principals text[] NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);

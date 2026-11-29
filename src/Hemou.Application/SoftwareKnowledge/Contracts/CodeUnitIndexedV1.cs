@@ -14,6 +14,7 @@ public sealed record CodeUnitIndexedV1(
     string CommitSha,
     string Language,
     IReadOnlyList<string> AllowedPrincipals,
+    long AclVersion,
     IReadOnlyList<CodeUnitChunkPayloadV1>? Chunks = null) : IIntegrationEvent
 {
     public const string EventTypeName = "software_knowledge.code_unit_indexed.v1";

@@ -11,7 +11,8 @@ public sealed record RepositoryAclChangedV1(
     string RepositoryName,
     string AclFingerprint,
     IReadOnlyList<string> AllowedPrincipals,
-    IReadOnlyList<Guid> CodeUnitIds) : IIntegrationEvent
+    IReadOnlyList<Guid> CodeUnitIds,
+    long AclVersion) : IIntegrationEvent
 {
     public const string EventTypeName = "software_knowledge.repository_acl_changed.v1";
 

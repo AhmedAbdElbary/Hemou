@@ -62,6 +62,7 @@ public sealed class EfRepositoryStore : IRepositoryStore, IDisposable
             entity.LastSyncedCommitSha is null ? null : CommitSha.Parse(entity.LastSyncedCommitSha),
             AclFingerprint.Parse(entity.AclHash),
             acl,
+            entity.AclVersion,
             entity.UpdatedAt);
 
         _tracked.Add((aggregate, entity));
@@ -85,6 +86,7 @@ public sealed class EfRepositoryStore : IRepositoryStore, IDisposable
             .Select(p => p.ToString())
             .OrderBy(s => s, StringComparer.Ordinal)
             .ToArray();
+        entity.AclVersion = aggregate.AclVersion;
         entity.UpdatedAt = aggregate.UpdatedAtUtc;
     }
 }

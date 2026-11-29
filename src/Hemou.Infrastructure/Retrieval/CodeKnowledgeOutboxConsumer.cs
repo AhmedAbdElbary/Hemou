@@ -1,5 +1,5 @@
+using System.Data.Common;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Dapper;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge.Contracts;
@@ -65,7 +65,15 @@ public sealed class CodeKnowledgeOutboxConsumer(
                 var evt = JsonSerializer.Deserialize<RepositoryAclChangedV1>(message.PayloadJson, JsonOptions)
                     ?? throw new InvalidOperationException("Failed to deserialize RepositoryAclChangedV1 payload.");
 
-                if (evt.CodeUnitIds.Count > 0 && evt.AllowedPrincipals.Count > 0)
+                var (applied, _) = await ApplyRepositoryAclAsync(
+                    conn,
+                    tx,
+                    evt.RepositoryId,
+                    evt.AclVersion,
+                    evt.AllowedPrincipals,
+                    cancellationToken);
+
+                if (applied && evt.CodeUnitIds.Count > 0 && evt.AllowedPrincipals.Count > 0)
                 {
                     const string updateAclSql = """
                         UPDATE retrieval.chunks
@@ -131,15 +139,23 @@ public sealed class CodeKnowledgeOutboxConsumer(
                     transaction: tx,
                     cancellationToken: cancellationToken));
 
+                // A delayed CodeUnitIndexedV1 must never downgrade chunks below the latest applied repository ACL.
+                var (_, principalsArray) = await ApplyRepositoryAclAsync(
+                    conn,
+                    tx,
+                    evt.RepositoryId,
+                    evt.AclVersion,
+                    evt.AllowedPrincipals,
+                    cancellationToken);
+
                 if (evt.Chunks is { Count: > 0 } &&
-                    evt.AllowedPrincipals.Count > 0 &&
+                    principalsArray.Length > 0 &&
                     embeddingService is not null &&
                     profileProvider is not null)
                 {
                     var profile = profileProvider.Get(CodeIndexProfile);
                     var texts = evt.Chunks.Select(c => c.Content).ToArray();
                     var embedResult = await embeddingService.EmbedAsync(texts, CodeIndexProfile, cancellationToken);
-                    var principalsArray = evt.AllowedPrincipals.ToArray();
 
                     for (var i = 0; i < evt.Chunks.Count; i++)
                     {
@@ -212,11 +228,43 @@ public sealed class CodeKnowledgeOutboxConsumer(
         await tx.CommitAsync(cancellationToken);
     }
 
-    private sealed record StoredCodeLocator(
-        [property: JsonPropertyName("repo")] string Repo,
-        [property: JsonPropertyName("path")] string Path,
-        [property: JsonPropertyName("commit_sha")] string CommitSha,
-        [property: JsonPropertyName("start_line")] int StartLine,
-        [property: JsonPropertyName("end_line")] int EndLine,
-        [property: JsonPropertyName("symbol_name")] string? SymbolName);
+    private static async Task<(bool Applied, string[] EffectivePrincipals)> ApplyRepositoryAclAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        Guid repositoryId,
+        long aclVersion,
+        IReadOnlyList<string> allowedPrincipals,
+        CancellationToken cancellationToken)
+    {
+        const string upsertSql = """
+            INSERT INTO retrieval.code_repository_acls (repository_id, acl_version, allowed_principals, updated_at)
+            VALUES (@RepositoryId, @AclVersion, @AllowedPrincipals, now())
+            ON CONFLICT (repository_id) DO UPDATE
+            SET acl_version = EXCLUDED.acl_version,
+                allowed_principals = EXCLUDED.allowed_principals,
+                updated_at = now()
+            WHERE retrieval.code_repository_acls.acl_version <= EXCLUDED.acl_version;
+            """;
+
+        const string selectSql = """
+            SELECT acl_version, allowed_principals
+            FROM retrieval.code_repository_acls
+            WHERE repository_id = @RepositoryId
+            FOR UPDATE;
+            """;
+
+        var applied = await conn.ExecuteAsync(new CommandDefinition(
+            upsertSql,
+            new { RepositoryId = repositoryId, AclVersion = aclVersion, AllowedPrincipals = allowedPrincipals.ToArray() },
+            transaction: tx,
+            cancellationToken: cancellationToken)) > 0;
+
+        var current = await conn.QuerySingleAsync<(long AclVersion, string[] AllowedPrincipals)>(new CommandDefinition(
+            selectSql,
+            new { RepositoryId = repositoryId },
+            transaction: tx,
+            cancellationToken: cancellationToken));
+
+        return (applied, current.AllowedPrincipals);
+    }
 }

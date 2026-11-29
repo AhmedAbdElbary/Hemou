@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Dapper;
 using Hemou.Application;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge;
+using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Domain.SoftwareKnowledge;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
@@ -215,6 +217,52 @@ public sealed class MixedProfileIsolationTests(PostgresContainerFixture postgres
         Assert.Equal(CodeDims, ex.ExpectedDimensions);
         Assert.Equal(DocsDims, ex.ActualDimensions);
     }
+
+    [Fact]
+    public async Task DelayedCodeUnitIndexed_WithOlderAclVersion_NeverRestoresRevokedPrincipal()
+    {
+        var consumer = _provider.GetServices<IOutboxConsumer>().OfType<CodeKnowledgeOutboxConsumer>().Single();
+        var repositoryId = Guid.NewGuid();
+        var codeUnitId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        var revoked = new RepositoryAclChangedV1(
+            Guid.NewGuid(), now, "role:admin", "corr-acl", repositoryId, "billing-service", "fp-v2",
+            ["group:b"], [codeUnitId], AclVersion: 2);
+        var delayedIndexed = new CodeUnitIndexedV1(
+            Guid.NewGuid(), now.AddSeconds(-30), "role:admin", "corr-index", codeUnitId, repositoryId, "billing-service",
+            "src/Invoice.cs", "abc123", "csharp", ["group:a", "group:b"], AclVersion: 1,
+            Chunks: [new CodeUnitChunkPayloadV1(0, "billing-service · src/Invoice.cs · class Invoice\npublic sealed class Invoice { }", 20, 1, 1, "Invoice")]);
+
+        await consumer.ConsumeAsync(ToOutboxRecord(1, revoked.EventId, RepositoryAclChangedV1.EventTypeName, revoked));
+        await consumer.ConsumeAsync(ToOutboxRecord(2, delayedIndexed.EventId, CodeUnitIndexedV1.EventTypeName, delayedIndexed));
+
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        const string countSql = """
+            SELECT count(*) FROM retrieval.chunks
+            WHERE source_context = 'code' AND source_entity_id = @codeUnitId AND allowed_principals && @principals;
+            """;
+        Assert.Equal(0, await conn.ExecuteScalarAsync<long>(countSql, new { codeUnitId, principals = new[] { "group:a" } }));
+        Assert.Equal(1, await conn.ExecuteScalarAsync<long>(countSql, new { codeUnitId, principals = new[] { "group:b" } }));
+
+        var stored = await conn.QuerySingleAsync<(long AclVersion, string[] AllowedPrincipals)>(
+            "SELECT acl_version, allowed_principals FROM retrieval.code_repository_acls WHERE repository_id = @repositoryId;",
+            new { repositoryId });
+        Assert.Equal(2, stored.AclVersion);
+        Assert.Equal(["group:b"], stored.AllowedPrincipals);
+
+        await using (var scope = _provider.CreateAsyncScope())
+        {
+            var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+            var revokedSearch = await sender.Send(new HybridSearchQuery("Invoice", ["group:a"], IndexProfile: "code"));
+            Assert.Empty(revokedSearch.Hits);
+        }
+    }
+
+    private static OutboxMessageRecord ToOutboxRecord<TEvent>(long id, Guid eventId, string eventType, TEvent evt) =>
+        new(id, eventId, DateTimeOffset.UtcNow, eventType, 1,
+            JsonSerializer.Serialize(evt, new JsonSerializerOptions(JsonSerializerDefaults.Web)), null, 0);
 
     private static void CreateSampleBareRepo(string barePath)
     {

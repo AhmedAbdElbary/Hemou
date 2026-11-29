@@ -80,6 +80,7 @@ public sealed class SoftwareKnowledgeDomainTests
             BranchName.Parse("main"),
             acl1,
             Now);
+        Assert.Equal(1, repo.AclVersion);
 
         var commit1 = CommitSha.Parse(new string('a', 40));
         var outcome1 = repo.RecordSync(commit1, acl1, Now.AddMinutes(1));
@@ -92,11 +93,13 @@ public sealed class SoftwareKnowledgeDomainTests
         var acl1Reordered = AccessControlList.Create([Principal.Parse("user:alice"), Principal.Parse("role:dev")]);
         var outcome2 = repo.RecordSync(commit1, acl1Reordered, Now.AddMinutes(2));
         Assert.Equal(RepositorySyncChange.None, outcome2);
+        Assert.Equal(1, repo.AclVersion);
         Assert.Empty(repo.DomainEvents);
 
         // Same commit, revoked principal -> AclOnly
         var outcome3 = repo.RecordSync(commit1, acl2, Now.AddMinutes(3));
         Assert.Equal(RepositorySyncChange.AclOnly, outcome3);
+        Assert.Equal(2, repo.AclVersion);
         var aclEvent = Assert.IsType<RepositoryAclChanged>(repo.DomainEvents.Single());
         Assert.Equal(["role:dev"], aclEvent.AllowedPrincipals);
         repo.ClearDomainEvents();
@@ -105,6 +108,7 @@ public sealed class SoftwareKnowledgeDomainTests
         var commit2 = CommitSha.Parse(new string('b', 40));
         var outcome4 = repo.RecordSync(commit2, acl1, Now.AddMinutes(4));
         Assert.Equal(RepositorySyncChange.CommitSynced, outcome4);
+        Assert.Equal(3, repo.AclVersion);
         Assert.Equal(2, repo.DomainEvents.Count);
         Assert.Contains(repo.DomainEvents, e => e is RepositorySynced);
         Assert.Contains(repo.DomainEvents, e => e is RepositoryAclChanged);

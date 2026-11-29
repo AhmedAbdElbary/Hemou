@@ -9,5 +9,6 @@ public sealed class CodeRepositoryEntity
     public string? LastSyncedCommitSha { get; set; }
     public string AclHash { get; set; } = string.Empty;
     public string[] AllowedPrincipals { get; set; } = [];
+    public long AclVersion { get; set; } = 1;
     public DateTimeOffset UpdatedAt { get; set; }
 }

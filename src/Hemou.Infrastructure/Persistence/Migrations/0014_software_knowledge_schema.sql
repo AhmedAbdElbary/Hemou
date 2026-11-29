@@ -13,6 +13,7 @@ CREATE TABLE software_knowledge.code_repositories (
     ),
     acl_hash char(64) NOT NULL CHECK (acl_hash ~ '^[0-9a-f]{64}$'),
     allowed_principals text[] NOT NULL CHECK (cardinality(allowed_principals) > 0),
+    acl_version bigint NOT NULL DEFAULT 1 CHECK (acl_version >= 1),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 

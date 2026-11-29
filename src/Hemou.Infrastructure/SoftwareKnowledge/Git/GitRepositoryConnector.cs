@@ -18,10 +18,13 @@ public sealed class GitRepositoryConnector(
 
     public async Task<GitSyncResult> SyncRepositoryAsync(
         ConfiguredRepositorySpec repository,
+        Guid repositoryId,
         string? lastSyncedCommitSha,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(repository);
+        if (repositoryId == Guid.Empty)
+            throw new ArgumentException("Repository id is required.", nameof(repositoryId));
 
         var options = optionsMonitor.CurrentValue;
         var timeout = TimeSpan.FromSeconds(options.SyncTimeoutSeconds);
@@ -40,7 +43,7 @@ public sealed class GitRepositoryConnector(
 
         try
         {
-            var repoDir = Path.Combine(workspaceRoot, SanitizeDirectoryName(repository.Name) + ".git");
+            var repoDir = Path.Combine(workspaceRoot, repositoryId.ToString("N") + ".git");
             var existingSize = Directory.Exists(repoDir) ? ComputeDirectoryBytes(repoDir) : 0L;
             var workspaceSize = ComputeDirectoryBytes(workspaceRoot);
             if (workspaceSize > options.MaxWorkspaceDiskBytes)
@@ -309,6 +312,18 @@ public sealed class GitRepositoryConnector(
             return;
         }
 
+        // Re-pin origin before every fetch so a cached bare repo can never pull from a stale/foreign remote.
+        await RunGitCheckedAsync(
+            ["config", "remote.origin.url", repository.RemoteUrl],
+            repoDir,
+            isolatedHome,
+            emptyHooksDir,
+            emptyGlobalConfig,
+            options.AllowedProtocols,
+            timeout,
+            secret,
+            cancellationToken);
+
         var filteredFetch = await processRunner.RunAsync(
             [
                 "fetch", "--no-recurse-submodules", "--prune",
@@ -492,15 +507,6 @@ public sealed class GitRepositoryConnector(
         return result;
     }
 
-    private static string SanitizeDirectoryName(string name)
-    {
-        var sb = new StringBuilder(name.Length);
-        foreach (var ch in name)
-        {
-            sb.Append(char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_');
-        }
-        return sb.ToString();
-    }
 
     private static long ComputeDirectoryBytes(string path)
     {
@@ -591,6 +597,4 @@ public sealed class GitRepositoryConnector(
             _ => "text"
         };
     }
-
-    private sealed record TreeEntry(string Mode, string Type, string ObjectId, long Size);
 }

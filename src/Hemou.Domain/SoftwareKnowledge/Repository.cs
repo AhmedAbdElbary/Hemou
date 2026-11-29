@@ -12,6 +12,7 @@ public sealed class Repository : AggregateRoot<RepoId>
         CommitSha? lastSyncedCommitSha,
         AclFingerprint aclFingerprint,
         AccessControlList accessControlList,
+        long aclVersion,
         DateTimeOffset updatedAtUtc)
         : base(id)
     {
@@ -21,6 +22,7 @@ public sealed class Repository : AggregateRoot<RepoId>
         LastSyncedCommitSha = lastSyncedCommitSha;
         AclFingerprint = aclFingerprint;
         AccessControlList = accessControlList;
+        AclVersion = aclVersion;
         UpdatedAtUtc = updatedAtUtc;
     }
 
@@ -30,6 +32,7 @@ public sealed class Repository : AggregateRoot<RepoId>
     public CommitSha? LastSyncedCommitSha { get; private set; }
     public AclFingerprint AclFingerprint { get; private set; }
     public AccessControlList AccessControlList { get; private set; }
+    public long AclVersion { get; private set; }
     public DateTimeOffset UpdatedAtUtc { get; private set; }
 
     public static Repository Create(
@@ -56,6 +59,7 @@ public sealed class Repository : AggregateRoot<RepoId>
             lastSyncedCommitSha: null,
             fingerprint,
             accessControlList,
+            aclVersion: 1,
             utcNow);
     }
 
@@ -67,8 +71,12 @@ public sealed class Repository : AggregateRoot<RepoId>
         CommitSha? lastSyncedCommitSha,
         AclFingerprint aclFingerprint,
         AccessControlList accessControlList,
+        long aclVersion,
         DateTimeOffset updatedAtUtc)
     {
+        if (aclVersion < 1)
+            throw new ArgumentOutOfRangeException(nameof(aclVersion), "ACL version must be at least 1.");
+
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Repository name cannot be empty.", nameof(name));
 
@@ -85,6 +93,7 @@ public sealed class Repository : AggregateRoot<RepoId>
             lastSyncedCommitSha,
             aclFingerprint,
             accessControlList,
+            aclVersion,
             updatedAtUtc);
     }
 
@@ -106,6 +115,8 @@ public sealed class Repository : AggregateRoot<RepoId>
         AccessControlList = accessControlList;
         AclFingerprint = newFingerprint;
         UpdatedAtUtc = utcNow;
+        if (aclChanged)
+            AclVersion++;
 
         if (!commitChanged)
         {
@@ -145,6 +156,7 @@ public sealed class Repository : AggregateRoot<RepoId>
         AccessControlList = accessControlList;
         AclFingerprint = newFingerprint;
         UpdatedAtUtc = utcNow;
+        AclVersion++;
 
         RaiseDomainEvent(new RepositoryAclChanged(
             Id.Value,

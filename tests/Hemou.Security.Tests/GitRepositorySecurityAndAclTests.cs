@@ -128,7 +128,8 @@ public sealed class GitRepositorySecurityAndAclTests
             var configProvider = provider.GetRequiredService<ICodeRepositoryConfigProvider>();
 
             var spec = configProvider.GetByName("malicious-repo")!;
-            var result = await connector.SyncRepositoryAsync(spec, lastSyncedCommitSha: null);
+            var repositoryId = Guid.NewGuid();
+            var result = await connector.SyncRepositoryAsync(spec, repositoryId, lastSyncedCommitSha: null);
 
             // Verify no malicious hook or filter executed
             Assert.False(File.Exists(hookMarker), "Git hook should never execute.");
@@ -156,7 +157,7 @@ public sealed class GitRepositorySecurityAndAclTests
             if (File.Exists(filterMarker))
                 File.Delete(filterMarker);
 
-            var resyncResult = await connector.SyncRepositoryAsync(spec, result.CommitSha);
+            var resyncResult = await connector.SyncRepositoryAsync(spec, repositoryId, result.CommitSha);
             Assert.Contains(resyncResult.ChangedFiles, f => f.RelativePath == "src/Next.cs");
             Assert.False(File.Exists(hookMarker), "Workspace repo hooks (reference-transaction/post-merge/post-checkout) must never execute.");
             Assert.False(File.Exists(filterMarker), "Workspace repo smudge/clean filters must never execute.");
@@ -176,10 +177,67 @@ public sealed class GitRepositorySecurityAndAclTests
             // Also verify secret never leaks on failed git command
             var badSpec = spec with { Branch = "nonexistent-branch-xyz" };
             var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                connector.SyncRepositoryAsync(badSpec, lastSyncedCommitSha: null));
+                connector.SyncRepositoryAsync(badSpec, repositoryId, lastSyncedCommitSha: null));
             Assert.DoesNotContain(secretToken, ex.Message, StringComparison.Ordinal);
             Assert.All(loggerProvider.Entries, entry =>
                 Assert.DoesNotContain(secretToken, entry, StringComparison.Ordinal));
+        }
+        finally
+        {
+            TryDeleteDirectory(tempRoot);
+        }
+    }
+
+    [Fact]
+    public async Task CollidingSanitizedRepositoryNames_UseIsolatedCaches_AndRepinOriginBeforeFetch()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"hemou_sec_git_cache_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var dottedRemote = CreateBareRemote(tempRoot, "dotted", "src/Billing.cs", "public sealed class DottedSecret { }\n");
+            var underscoreRemote = CreateBareRemote(tempRoot, "underscore", "src/Billing.cs", "public sealed class UnderscoreSecret { }\n");
+            var workspaceRoot = Path.Combine(tempRoot, "workspace");
+
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Hemou:CodeKnowledge:WorkspaceRoot"] = workspaceRoot,
+                    ["Hemou:CodeKnowledge:SnapshotRoot"] = Path.Combine(tempRoot, "snapshots"),
+                    ["Hemou:CodeKnowledge:SyncTimeoutSeconds"] = "30"
+                })
+                .Build();
+
+            var services = new ServiceCollection();
+            services.AddSingleton<IConfiguration>(config);
+            services.AddLogging();
+            services.AddHemouSoftwareKnowledge(config);
+            await using var provider = services.BuildServiceProvider();
+            var connector = provider.GetRequiredService<IGitSyncService>();
+
+            var dottedSpec = new ConfiguredRepositorySpec("billing.api", new Uri(dottedRemote).AbsoluteUri, "main", ["group:billing-dotted"], null);
+            var underscoreSpec = new ConfiguredRepositorySpec("billing_api", new Uri(underscoreRemote).AbsoluteUri, "main", ["group:billing-underscore"], null);
+            var dottedId = Guid.NewGuid();
+            var underscoreId = Guid.NewGuid();
+
+            var dottedResult = await connector.SyncRepositoryAsync(dottedSpec, dottedId, lastSyncedCommitSha: null);
+            var underscoreResult = await connector.SyncRepositoryAsync(underscoreSpec, underscoreId, lastSyncedCommitSha: null);
+
+            Assert.Contains("DottedSecret", ReadSingleContent(dottedResult), StringComparison.Ordinal);
+            Assert.DoesNotContain("UnderscoreSecret", ReadSingleContent(dottedResult), StringComparison.Ordinal);
+            Assert.Contains("UnderscoreSecret", ReadSingleContent(underscoreResult), StringComparison.Ordinal);
+            Assert.DoesNotContain("DottedSecret", ReadSingleContent(underscoreResult), StringComparison.Ordinal);
+            Assert.NotEqual(dottedResult.CommitSha, underscoreResult.CommitSha);
+
+            var cacheDirs = Directory.GetDirectories(workspaceRoot, "*.git").Select(Path.GetFileName).Order().ToArray();
+            Assert.Equal(new[] { $"{dottedId:N}.git", $"{underscoreId:N}.git" }.Order(), cacheDirs);
+
+            // Re-sync the same repository id against a different origin: the cached remote must be re-pinned.
+            var repointedResult = await connector.SyncRepositoryAsync(dottedSpec with { RemoteUrl = underscoreSpec.RemoteUrl }, dottedId, lastSyncedCommitSha: null);
+            Assert.Equal(underscoreResult.CommitSha, repointedResult.CommitSha);
+            var dottedCacheDir = Path.Combine(workspaceRoot, $"{dottedId:N}.git");
+            Assert.Equal(underscoreSpec.RemoteUrl, RunGit(dottedCacheDir, "--git-dir", dottedCacheDir, "config", "remote.origin.url").Trim());
         }
         finally
         {
@@ -377,6 +435,24 @@ public sealed class GitRepositorySecurityAndAclTests
             TryDeleteDirectory(tempRoot);
         }
     }
+
+    private static string CreateBareRemote(string tempRoot, string name, string relativePath, string content)
+    {
+        var workRepo = Path.Combine(tempRoot, $"{name}-work");
+        var bareRepo = Path.Combine(tempRoot, $"{name}-remote.git");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(workRepo, relativePath))!);
+        RunGit(workRepo, "init", "-b", "main");
+        RunGit(workRepo, "config", "user.email", "test@hemou.local");
+        RunGit(workRepo, "config", "user.name", "Hemou Test");
+        File.WriteAllText(Path.Combine(workRepo, relativePath), content);
+        RunGit(workRepo, "add", relativePath);
+        RunGit(workRepo, "commit", "-m", $"{name} fixture");
+        RunGit(tempRoot, "clone", "--bare", workRepo, bareRepo);
+        return bareRepo;
+    }
+
+    private static string ReadSingleContent(GitSyncResult result) =>
+        Encoding.UTF8.GetString(Assert.Single(result.ChangedFiles).ContentBytes!);
 
     private static string RunGit(string workingDir, params string[] args)
     {
