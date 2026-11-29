@@ -69,11 +69,11 @@ test('M8: Engineer searches symbols in Code Explorer and opens highlighted snaps
   );
 
   await page.goto('/');
-  await signInWithMockOidc(page);
+  await signInWithMockOidc(page, 'eng-e2e');
 
   await page.getByRole('link', { name: 'Code' }).click();
   await expect(page).toHaveURL(/\/code$/);
-  await expect(page.getByText('order-service')).toBeVisible();
+  await expect(page.locator('.repo-name', { hasText: 'order-service' })).toBeVisible();
 
   await page.getByPlaceholder('Search symbols, methods, or classes…').fill('Validate');
   await page.getByRole('button', { name: 'Search' }).click();
