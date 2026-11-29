@@ -11,4 +11,14 @@ public interface IAstCodeParser
         string language,
         string content,
         CancellationToken cancellationToken = default);
+
+    async Task<AstParseResult> ParseDetailedAsync(
+        string relativePath,
+        string language,
+        string content,
+        CancellationToken cancellationToken = default)
+    {
+        var symbols = await ParseAsync(relativePath, language, content, cancellationToken);
+        return new AstParseResult(symbols, HasErrors: false);
+    }
 }

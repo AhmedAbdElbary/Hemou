@@ -226,5 +226,6 @@ public sealed class Migration0014And0015Tests(PostgresContainerFixture postgres)
         Assert.NotNull(codeHnswIndex);
         Assert.Contains("hnsw", codeHnswIndex, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("code", codeHnswIndex, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("768", codeHnswIndex, StringComparison.OrdinalIgnoreCase);
     }
 }

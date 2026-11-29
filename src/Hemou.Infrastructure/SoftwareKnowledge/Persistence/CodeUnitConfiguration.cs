@@ -17,6 +17,7 @@ public sealed class CodeUnitConfiguration : IEntityTypeConfiguration<CodeUnitEnt
         builder.Property(x => x.FileHash).HasColumnName("file_hash").IsRequired();
         builder.Property(x => x.CommitSha).HasColumnName("commit_sha").IsRequired();
         builder.Property(x => x.LineCount).HasColumnName("line_count").IsRequired();
+        builder.Property(x => x.HasParseErrors).HasColumnName("has_parse_errors").IsRequired();
         builder.Property(x => x.AllowedPrincipals)
             .HasColumnName("allowed_principals")
             .HasColumnType("text[]")

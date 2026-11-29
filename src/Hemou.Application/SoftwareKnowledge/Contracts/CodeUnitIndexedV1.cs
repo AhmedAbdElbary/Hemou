@@ -13,7 +13,8 @@ public sealed record CodeUnitIndexedV1(
     string RelativePath,
     string CommitSha,
     string Language,
-    IReadOnlyList<string> AllowedPrincipals) : IIntegrationEvent
+    IReadOnlyList<string> AllowedPrincipals,
+    IReadOnlyList<CodeUnitChunkPayloadV1>? Chunks = null) : IIntegrationEvent
 {
     public const string EventTypeName = "software_knowledge.code_unit_indexed.v1";
 

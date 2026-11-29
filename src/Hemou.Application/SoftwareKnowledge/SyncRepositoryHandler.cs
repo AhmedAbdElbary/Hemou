@@ -1,5 +1,6 @@
 using System.Text;
 using Hemou.Application.Common;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Domain.SoftwareKnowledge;
 using Hemou.SharedKernel;
@@ -16,7 +17,8 @@ public sealed class SyncRepositoryHandler(
     ICodeSnapshotCatalog snapshotCatalog,
     IAstCodeParserRegistry parserRegistry,
     IIntegrationEventOutbox outbox,
-    IUnitOfWork unitOfWork)
+    IUnitOfWork unitOfWork,
+    IIndexProfileProvider? indexProfileProvider = null)
     : ICommandHandler<SyncRepositoryCommand, Result<SyncRepositoryOutcome>>
 {
     public async ValueTask<Result<SyncRepositoryOutcome>> Handle(
@@ -185,11 +187,14 @@ public sealed class SyncRepositoryHandler(
                 cancellationToken);
 
             IReadOnlyList<SymbolDescriptor> symbols = [];
+            var hasParseErrors = false;
+            var contentText = Encoding.UTF8.GetString(file.ContentBytes);
             var parser = parserRegistry.Resolve(language);
             if (parser is not null)
             {
-                var contentText = Encoding.UTF8.GetString(file.ContentBytes);
-                symbols = await parser.ParseAsync(relPath.Value, language, contentText, cancellationToken);
+                var parseResult = await parser.ParseDetailedAsync(relPath.Value, language, contentText, cancellationToken);
+                symbols = parseResult.Symbols;
+                hasParseErrors = parseResult.HasErrors;
             }
 
             var unit = await codeUnitRepository.GetByPathAsync(repository.Id, relPath, cancellationToken);
@@ -205,7 +210,8 @@ public sealed class SyncRepositoryHandler(
                     file.LineCount,
                     acl,
                     symbols,
-                    now);
+                    now,
+                    hasParseErrors);
                 codeUnitRepository.Add(unit);
             }
             else
@@ -217,8 +223,19 @@ public sealed class SyncRepositoryHandler(
                     file.LineCount,
                     acl,
                     symbols,
-                    now);
+                    now,
+                    hasParseErrors);
             }
+
+            var (targetTokens, maxTokens, overlapTokens) = ResolveCodeChunkBudget(indexProfileProvider);
+            var chunks = CodeChunker.Chunk(
+                repository.Name,
+                relPath.Value,
+                contentText,
+                symbols,
+                targetTokens,
+                maxTokens,
+                overlapTokens);
 
             outbox.Enqueue(new CodeUnitIndexedV1(
                 Guid.NewGuid(),
@@ -231,7 +248,8 @@ public sealed class SyncRepositoryHandler(
                 relPath.Value,
                 commitSha.Value,
                 language,
-                sortedPrincipals));
+                sortedPrincipals,
+                chunks));
             indexedCount++;
         }
 
@@ -243,5 +261,22 @@ public sealed class SyncRepositoryHandler(
             indexedCount,
             removedCount,
             gitResult.SkippedCount));
+    }
+
+    private static (int TargetTokens, int MaxTokens, int OverlapTokens) ResolveCodeChunkBudget(
+        IIndexProfileProvider? provider)
+    {
+        if (provider is null)
+            return (300, 512, 40);
+
+        try
+        {
+            var profile = provider.Get("code");
+            return (profile.TargetTokens, profile.MaxTokens, profile.OverlapTokens);
+        }
+        catch (KeyNotFoundException)
+        {
+            return (300, 512, 40);
+        }
     }
 }

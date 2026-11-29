@@ -39,6 +39,7 @@ CREATE TABLE software_knowledge.code_units (
     file_hash char(64) NOT NULL CHECK (file_hash ~ '^[0-9a-f]{64}$'),
     commit_sha text NOT NULL CHECK (commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
     line_count int NOT NULL CHECK (line_count >= 0),
+    has_parse_errors boolean NOT NULL DEFAULT false,
     allowed_principals text[] NOT NULL CHECK (cardinality(allowed_principals) > 0),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (repository_id, relative_path)

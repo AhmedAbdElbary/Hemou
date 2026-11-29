@@ -30,5 +30,5 @@ CREATE INDEX IF NOT EXISTS ix_retrieval_chunks_source_identity
     ON retrieval.chunks (source_context, source_entity_id);
 
 CREATE INDEX IF NOT EXISTS ix_retrieval_chunks_code_hnsw
-    ON retrieval.chunks USING hnsw ((embedding::vector(1024)) vector_cosine_ops)
-    WHERE index_profile = 'code' AND vector_dims(embedding) = 1024;
+    ON retrieval.chunks USING hnsw ((embedding::vector(768)) vector_cosine_ops)
+    WHERE index_profile = 'code' AND vector_dims(embedding) = 768;

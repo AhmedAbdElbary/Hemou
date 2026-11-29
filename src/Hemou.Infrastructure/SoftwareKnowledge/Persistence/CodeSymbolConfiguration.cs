@@ -10,7 +10,7 @@ public sealed class CodeSymbolConfiguration : IEntityTypeConfiguration<CodeSymbo
         builder.ToTable("code_symbols", "software_knowledge");
 
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.Id).HasColumnName("id");
+        builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(x => x.CodeUnitId).HasColumnName("code_unit_id").IsRequired();
         builder.Property(x => x.RepositoryId).HasColumnName("repository_id").IsRequired();
         builder.Property(x => x.Kind).HasColumnName("kind").IsRequired();

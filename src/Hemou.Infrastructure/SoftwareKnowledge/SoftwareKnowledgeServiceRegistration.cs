@@ -1,6 +1,7 @@
 using Hemou.Application.SoftwareKnowledge;
 using Hemou.Domain.SoftwareKnowledge;
 using Hemou.Infrastructure.SoftwareKnowledge.Git;
+using Hemou.Infrastructure.SoftwareKnowledge.Parsing;
 using Hemou.Infrastructure.SoftwareKnowledge.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,8 @@ public static class SoftwareKnowledgeServiceRegistration
         services.AddSingleton<GitProcessRunner>();
         services.AddSingleton<IGitSyncService, GitRepositoryConnector>();
         services.AddSingleton<ICodeSnapshotStore, FileSystemCodeSnapshotStore>();
+        services.AddSingleton<IAstCodeParser, RoslynCSharpAstParser>();
+        services.AddSingleton<IAstCodeParser, TreeSitterAstParser>();
         services.AddSingleton<IAstCodeParserRegistry, DefaultAstCodeParserRegistry>();
 
         services.AddScoped<IRepositoryStore, EfRepositoryStore>();

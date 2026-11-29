@@ -16,7 +16,8 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
         int lineCount,
         AccessControlList accessControlList,
         IEnumerable<SymbolDescriptor> symbols,
-        DateTimeOffset updatedAtUtc)
+        DateTimeOffset updatedAtUtc,
+        bool hasParseErrors)
         : base(id)
     {
         RepositoryId = repositoryId;
@@ -25,6 +26,7 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
         FileHash = fileHash;
         CommitSha = commitSha;
         LineCount = lineCount;
+        HasParseErrors = hasParseErrors;
         AccessControlList = accessControlList;
         _symbols.AddRange(symbols);
         UpdatedAtUtc = updatedAtUtc;
@@ -36,6 +38,7 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
     public string FileHash { get; private set; }
     public CommitSha CommitSha { get; private set; }
     public int LineCount { get; private set; }
+    public bool HasParseErrors { get; private set; }
     public AccessControlList AccessControlList { get; private set; }
     public IReadOnlyList<SymbolDescriptor> Symbols => _symbols.AsReadOnly();
     public DateTimeOffset UpdatedAtUtc { get; private set; }
@@ -50,7 +53,8 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
         int lineCount,
         AccessControlList accessControlList,
         IEnumerable<SymbolDescriptor> symbols,
-        DateTimeOffset utcNow)
+        DateTimeOffset utcNow,
+        bool hasParseErrors = false)
     {
         ValidateUnitFields(language, fileHash, lineCount, accessControlList, symbols);
 
@@ -64,7 +68,8 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
             lineCount,
             accessControlList,
             symbols,
-            utcNow);
+            utcNow,
+            hasParseErrors);
 
         unit.RaiseDomainEvent(new CodeUnitIndexed(
             unit.Id.Value,
@@ -86,7 +91,8 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
         int lineCount,
         AccessControlList accessControlList,
         IEnumerable<SymbolDescriptor> symbols,
-        DateTimeOffset updatedAtUtc)
+        DateTimeOffset updatedAtUtc,
+        bool hasParseErrors = false)
     {
         ValidateUnitFields(language, fileHash, lineCount, accessControlList, symbols);
 
@@ -100,7 +106,8 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
             lineCount,
             accessControlList,
             symbols,
-            updatedAtUtc);
+            updatedAtUtc,
+            hasParseErrors);
     }
 
     public void Update(
@@ -110,7 +117,8 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
         int lineCount,
         AccessControlList accessControlList,
         IEnumerable<SymbolDescriptor> symbols,
-        DateTimeOffset utcNow)
+        DateTimeOffset utcNow,
+        bool hasParseErrors = false)
     {
         ArgumentNullException.ThrowIfNull(commitSha);
         ValidateUnitFields(language, fileHash, lineCount, accessControlList, symbols);
@@ -119,6 +127,7 @@ public sealed class CodeUnit : AggregateRoot<CodeUnitId>
         FileHash = fileHash.Trim().ToLowerInvariant();
         CommitSha = commitSha;
         LineCount = lineCount;
+        HasParseErrors = hasParseErrors;
         AccessControlList = accessControlList;
         _symbols.Clear();
         _symbols.AddRange(symbols);

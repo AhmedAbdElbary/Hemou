@@ -160,7 +160,8 @@ public sealed class EfCodeUnitRepository : ICodeUnitRepository, IDisposable
             entity.LineCount,
             acl,
             symbols,
-            entity.UpdatedAt);
+            entity.UpdatedAt,
+            entity.HasParseErrors);
 
         _tracked.Add((aggregate, entity));
         return aggregate;
@@ -183,6 +184,7 @@ public sealed class EfCodeUnitRepository : ICodeUnitRepository, IDisposable
         entity.FileHash = aggregate.FileHash;
         entity.CommitSha = aggregate.CommitSha.Value;
         entity.LineCount = aggregate.LineCount;
+        entity.HasParseErrors = aggregate.HasParseErrors;
         entity.AllowedPrincipals = principals;
         entity.UpdatedAt = aggregate.UpdatedAtUtc;
 

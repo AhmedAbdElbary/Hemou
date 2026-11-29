@@ -1,15 +1,24 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Dapper;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge.Contracts;
+using Hemou.Domain.Retrieval;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
+using Npgsql;
+using NpgsqlTypes;
+using Pgvector;
 
 namespace Hemou.Infrastructure.Retrieval;
 
 public sealed class CodeKnowledgeOutboxConsumer(
-    IDbConnectionFactory connectionFactory) : IOutboxConsumer
+    IDbConnectionFactory connectionFactory,
+    IBatchEmbeddingService? embeddingService = null,
+    IIndexProfileProvider? profileProvider = null) : IOutboxConsumer
 {
     private const string CodeSourceContext = "code";
+    private const string CodeIndexProfile = "code";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public string ConsumerName => "retrieval-code-knowledge";
@@ -102,10 +111,112 @@ public sealed class CodeKnowledgeOutboxConsumer(
                 break;
             }
             case CodeUnitIndexedV1.EventTypeName:
-                // Phase B adds AST chunking and code-profile embedding here.
+            {
+                var evt = JsonSerializer.Deserialize<CodeUnitIndexedV1>(message.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("Failed to deserialize CodeUnitIndexedV1 payload.");
+
+                const string deleteExistingSql = """
+                    DELETE FROM retrieval.chunks
+                    WHERE source_context = @SourceContext
+                      AND source_entity_id = @SourceEntityId;
+                    """;
+
+                await conn.ExecuteAsync(new CommandDefinition(
+                    deleteExistingSql,
+                    new
+                    {
+                        SourceContext = CodeSourceContext,
+                        SourceEntityId = evt.CodeUnitId
+                    },
+                    transaction: tx,
+                    cancellationToken: cancellationToken));
+
+                if (evt.Chunks is { Count: > 0 } &&
+                    evt.AllowedPrincipals.Count > 0 &&
+                    embeddingService is not null &&
+                    profileProvider is not null)
+                {
+                    var profile = profileProvider.Get(CodeIndexProfile);
+                    var texts = evt.Chunks.Select(c => c.Content).ToArray();
+                    var embedResult = await embeddingService.EmbedAsync(texts, CodeIndexProfile, cancellationToken);
+                    var principalsArray = evt.AllowedPrincipals.ToArray();
+
+                    for (var i = 0; i < evt.Chunks.Count; i++)
+                    {
+                        var chunk = evt.Chunks[i];
+                        var vector = embedResult.Vectors[i];
+
+                        if (vector.Length != profile.EmbeddingDimensions)
+                        {
+                            throw new EmbeddingDimensionMismatchException(
+                                profile.Name,
+                                profile.EmbeddingDimensions,
+                                vector.Length);
+                        }
+
+                        var locator = new ChunkLocator(
+                            StartLine: chunk.StartLine,
+                            EndLine: chunk.EndLine,
+                            SectionPath: chunk.SymbolName);
+
+                        var codeLocatorPayload = new StoredCodeLocator(
+                            evt.RepositoryName,
+                            evt.RelativePath,
+                            evt.CommitSha,
+                            chunk.StartLine,
+                            chunk.EndLine,
+                            chunk.SymbolName);
+
+                        await using var cmd = new NpgsqlCommand(
+                            """
+                            INSERT INTO retrieval.chunks
+                                (id, document_id, source_context, source_entity_id, code_locator, ordinal, content, locator, embedding, embedding_model, fts_config, allowed_principals, document_type, is_current_revision, index_profile, token_count)
+                            VALUES
+                                (@id, NULL, @source_context, @source_entity_id, @code_locator, @ordinal, @content, @locator, @embedding, @embedding_model, CAST(@fts_config AS regconfig), @allowed_principals, @document_type, true, @index_profile, @token_count);
+                            """,
+                            (NpgsqlConnection)conn,
+                            (NpgsqlTransaction)tx);
+
+                        cmd.Parameters.AddWithValue("id", Guid.NewGuid());
+                        cmd.Parameters.AddWithValue("source_context", CodeSourceContext);
+                        cmd.Parameters.AddWithValue("source_entity_id", evt.CodeUnitId);
+                        cmd.Parameters.Add(new NpgsqlParameter("code_locator", NpgsqlDbType.Jsonb)
+                        {
+                            Value = JsonSerializer.Serialize(codeLocatorPayload, JsonOptions)
+                        });
+                        cmd.Parameters.AddWithValue("ordinal", chunk.Ordinal);
+                        cmd.Parameters.AddWithValue("content", chunk.Content);
+                        cmd.Parameters.Add(new NpgsqlParameter("locator", NpgsqlDbType.Jsonb)
+                        {
+                            Value = JsonSerializer.Serialize(locator, JsonOptions)
+                        });
+                        cmd.Parameters.AddWithValue("embedding", new Vector(vector));
+                        cmd.Parameters.AddWithValue("embedding_model", profile.EmbeddingModel);
+                        cmd.Parameters.AddWithValue("fts_config", profile.FullTextConfig);
+                        cmd.Parameters.Add(new NpgsqlParameter("allowed_principals", NpgsqlDbType.Array | NpgsqlDbType.Text)
+                        {
+                            Value = principalsArray
+                        });
+                        cmd.Parameters.AddWithValue("document_type", evt.Language);
+                        cmd.Parameters.AddWithValue("index_profile", CodeIndexProfile);
+                        cmd.Parameters.AddWithValue("token_count", chunk.TokenCount);
+
+                        await cmd.ExecuteNonQueryAsync(cancellationToken);
+                    }
+                }
+
                 break;
+            }
         }
 
         await tx.CommitAsync(cancellationToken);
     }
+
+    private sealed record StoredCodeLocator(
+        [property: JsonPropertyName("repo")] string Repo,
+        [property: JsonPropertyName("path")] string Path,
+        [property: JsonPropertyName("commit_sha")] string CommitSha,
+        [property: JsonPropertyName("start_line")] int StartLine,
+        [property: JsonPropertyName("end_line")] int EndLine,
+        [property: JsonPropertyName("symbol_name")] string? SymbolName);
 }

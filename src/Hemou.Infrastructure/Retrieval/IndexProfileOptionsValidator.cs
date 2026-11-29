@@ -1,17 +1,14 @@
-using Hemou.Infrastructure.Ai;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Retrieval;
 
-public sealed class IndexProfileOptionsValidator(IOptions<AiProviderOptions> aiOptions)
+public sealed class IndexProfileOptionsValidator
     : IValidateOptions<IndexProfileOptions>
 {
     public ValidateOptionsResult Validate(string? name, IndexProfileOptions options)
     {
         if (options.Count == 0 || !options.ContainsKey("docs"))
             return ValidateOptionsResult.Fail($"{IndexProfileOptions.SectionName}:docs profile is required.");
-
-        var ai = aiOptions.Value;
 
         foreach (var (profileName, item) in options)
         {
@@ -42,13 +39,6 @@ public sealed class IndexProfileOptionsValidator(IOptions<AiProviderOptions> aiO
             {
                 return ValidateOptionsResult.Fail(
                     $"Index profile '{profileName}' retrieval VectorWeight and FtsWeight cannot both be zero.");
-            }
-
-            if (!string.Equals(item.EmbeddingModel, ai.EmbeddingModel, StringComparison.Ordinal) ||
-                item.EmbeddingDimensions != ai.EmbeddingDimensions)
-            {
-                return ValidateOptionsResult.Fail(
-                    $"Index profile '{profileName}' ({item.EmbeddingModel}, {item.EmbeddingDimensions} dims) does not match {AiProviderOptions.SectionName} ({ai.EmbeddingModel}, {ai.EmbeddingDimensions} dims).");
             }
         }
 
