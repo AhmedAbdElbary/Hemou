@@ -107,6 +107,7 @@ app.UseAuthorization();
 app.MapIdentityEndpoints();
 app.MapIngestionEndpoints();
 app.MapKnowledgeEndpoints();
+app.MapCodeEndpoints();
 app.MapReviewEndpoints();
 app.MapConversationEndpoints();
 app.MapApprovalEndpoints();

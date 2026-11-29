@@ -12,4 +12,5 @@ public sealed record CitationEventDto(
     double? BboxBottom,
     double? BboxRight,
     double? BboxTop,
-    string QuoteSnippet);
+    string QuoteSnippet,
+    CodeCitationDto? Code = null);

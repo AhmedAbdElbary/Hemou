@@ -5,4 +5,5 @@ public sealed record ChatRequest(
     string Message,
     string? DocumentType = null,
     string? Source = null,
-    bool IncludeSuperseded = false);
+    bool IncludeSuperseded = false,
+    string? Mode = null);

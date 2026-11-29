@@ -31,8 +31,8 @@ public static class SoftwareKnowledgeServiceRegistration
         services.AddScoped<IRepositoryStore, EfRepositoryStore>();
         services.AddScoped<ICodeUnitRepository, EfCodeUnitRepository>();
         services.AddScoped<ICodeRepositoryReadStore, DapperCodeRepositoryReadStore>();
-        services.AddScoped<ICodeSymbolReadStore, StubCodeSymbolReadStore>();
-        services.AddScoped<ICodeSnapshotReadStore, StubCodeSnapshotReadStore>();
+        services.AddScoped<ICodeSymbolReadStore, DapperCodeSymbolReadStore>();
+        services.AddScoped<ICodeSnapshotReadStore, DapperCodeSnapshotReadStore>();
         services.AddScoped<ICodeSnapshotCatalog, DapperCodeSnapshotCatalog>();
 
         return services;

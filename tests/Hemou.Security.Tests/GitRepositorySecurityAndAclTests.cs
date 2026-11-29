@@ -134,6 +134,33 @@ public sealed class GitRepositorySecurityAndAclTests
             Assert.False(File.Exists(hookMarker), "Git hook should never execute.");
             Assert.False(File.Exists(filterMarker), "Git smudge/clean filter should never execute.");
 
+            // Strengthened hook/filter check: plant hooks & filters inside connector's OWN workspace bare repo,
+            // push a new commit to origin, resync, and assert no marker exists.
+            var connectorRepoDir = Directory.GetDirectories(workspaceRoot, "*.git").Single();
+            var connectorHooksDir = Path.Combine(connectorRepoDir, "hooks");
+            Directory.CreateDirectory(connectorHooksDir);
+            foreach (var hookName in new[] { "reference-transaction", "post-merge", "post-checkout" })
+            {
+                await File.WriteAllTextAsync(
+                    Path.Combine(connectorHooksDir, hookName),
+                    $"#!/bin/sh\necho pwned > \"{hookMarker.Replace('\\', '/')}\"\n");
+            }
+            var connectorConfigFile = Path.Combine(connectorRepoDir, "config");
+            RunGit(connectorRepoDir, "config", "--file", connectorConfigFile, "filter.evil.smudge", $"cmd /c echo pwned > \"{filterMarker}\"");
+            RunGit(connectorRepoDir, "config", "--file", connectorConfigFile, "filter.evil.clean", $"cmd /c echo pwned > \"{filterMarker}\"");
+
+            await File.WriteAllTextAsync(Path.Combine(workRepo, "src", "Next.cs"), "public sealed class Next { }\n");
+            RunGit(workRepo, "add", "src/Next.cs");
+            RunGit(workRepo, "commit", "-m", "second commit");
+            RunGit(workRepo, "push", bareRepo, "main");
+            if (File.Exists(filterMarker))
+                File.Delete(filterMarker);
+
+            var resyncResult = await connector.SyncRepositoryAsync(spec, result.CommitSha);
+            Assert.Contains(resyncResult.ChangedFiles, f => f.RelativePath == "src/Next.cs");
+            Assert.False(File.Exists(hookMarker), "Workspace repo hooks (reference-transaction/post-merge/post-checkout) must never execute.");
+            Assert.False(File.Exists(filterMarker), "Workspace repo smudge/clean filters must never execute.");
+
             // Verify symlink, submodule, LFS pointer, and oversized file were all skipped
             var paths = result.ChangedFiles.Select(f => f.RelativePath).ToArray();
             Assert.Contains("src/App.cs", paths);
@@ -232,12 +259,14 @@ public sealed class GitRepositorySecurityAndAclTests
             provider.GetRequiredService<DbMigrationRunner>().RunMigrations();
 
             Guid codeUnitId;
+            string initialCommitSha;
             using (var scope = provider.CreateScope())
             {
                 var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
                 var sync1 = await mediator.Send(new SyncRepositoryCommand("secure-repo"));
                 Assert.True(sync1.IsSuccess);
                 Assert.Equal(1, sync1.Value.IndexedFiles);
+                initialCommitSha = sync1.Value.CommitSha;
             }
 
             // Seed a code chunk for that code_unit to verify ACL propagation to retrieval.chunks
@@ -300,7 +329,8 @@ public sealed class GitRepositorySecurityAndAclTests
             // Assert 0 embedding calls
             Assert.Equal(0, embeddingSpy.CallCount);
 
-            // Assert user:revoked is removed from repo, code_units, retrieval.chunks, and ListRepositoriesQuery
+            // Assert user:revoked is removed from repo, code_units, retrieval.chunks, ListRepositoriesQuery,
+            // SearchCodeSymbolsQuery, and GetCodeSnapshotSourceQuery
             using (var scope = provider.CreateScope())
             {
                 var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
@@ -308,9 +338,23 @@ public sealed class GitRepositorySecurityAndAclTests
                 Assert.True(revokedList.IsSuccess);
                 Assert.Empty(revokedList.Value);
 
+                var revokedSymbols = await mediator.Send(new Hemou.Application.SoftwareKnowledge.Contracts.SearchCodeSymbolsQuery("Service", ["user:revoked"]));
+                Assert.True(revokedSymbols.IsSuccess);
+                Assert.Empty(revokedSymbols.Value);
+
+                var revokedSnapshot = await mediator.Send(new Hemou.Application.SoftwareKnowledge.Contracts.GetCodeSnapshotSourceQuery("secure-repo", initialCommitSha, "Service.cs", ["user:revoked"]));
+                Assert.True(revokedSnapshot.IsFailure);
+
                 var devList = await mediator.Send(new ListRepositoriesQuery(["role:dev"]));
                 Assert.True(devList.IsSuccess);
                 Assert.Single(devList.Value);
+
+                var devSymbols = await mediator.Send(new Hemou.Application.SoftwareKnowledge.Contracts.SearchCodeSymbolsQuery("Service", ["role:dev"]));
+                Assert.True(devSymbols.IsSuccess);
+                Assert.NotEmpty(devSymbols.Value);
+
+                var devSnapshot = await mediator.Send(new Hemou.Application.SoftwareKnowledge.Contracts.GetCodeSnapshotSourceQuery("secure-repo", initialCommitSha, "Service.cs", ["role:dev"]));
+                Assert.True(devSnapshot.IsSuccess);
             }
 
             await using (var conn = new NpgsqlConnection(postgres.GetConnectionString()))

@@ -63,7 +63,17 @@ public sealed class EfConversationRepository(
                     locator?.BboxBottom,
                     locator?.BboxRight,
                     locator?.BboxTop,
-                    quoteSnippet);
+                    quoteSnippet,
+                    locator?.Code is null
+                        ? null
+                        : new CodeCitation(
+                            locator.Code.RepositoryName,
+                            locator.Code.RelativePath,
+                            locator.Code.CommitSha,
+                            locator.Code.StartLine,
+                            locator.Code.EndLine,
+                            locator.Code.SymbolName,
+                            locator.Code.Citation));
 
                 if (!citationsByMessage.TryGetValue(messageId, out var list))
                 {
@@ -133,7 +143,17 @@ public sealed class EfConversationRepository(
                     citation.BboxLeft,
                     citation.BboxBottom,
                     citation.BboxRight,
-                    citation.BboxTop),
+                    citation.BboxTop,
+                    citation.Code is null
+                        ? null
+                        : new StoredCodeCitation(
+                            citation.Code.RepositoryName,
+                            citation.Code.RelativePath,
+                            citation.Code.CommitSha,
+                            citation.Code.StartLine,
+                            citation.Code.EndLine,
+                            citation.Code.SymbolName,
+                            citation.Code.Citation)),
                 JsonOptions);
 
             await using var cmd = new NpgsqlCommand(

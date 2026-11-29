@@ -9,4 +9,5 @@ public sealed record SyncRepositoryOutcome(
     RepositorySyncChange ChangeKind,
     int IndexedFiles,
     int RemovedFiles,
-    int SkippedFiles);
+    int SkippedFiles,
+    bool IsInitialSync = false);

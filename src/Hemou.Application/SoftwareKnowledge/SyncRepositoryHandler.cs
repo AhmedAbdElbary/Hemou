@@ -50,6 +50,7 @@ public sealed class SyncRepositoryHandler(
 
         var repository = await repositoryStore.GetByNameAsync(spec.Name, cancellationToken);
         var isNewRepository = repository is null;
+        var isInitialSync = repository?.LastSyncedCommitSha is null;
         if (repository is null)
         {
             repository = Repository.Create(RepoId.New(), spec.Name, remoteUrl, branch, acl, now);
@@ -260,7 +261,8 @@ public sealed class SyncRepositoryHandler(
             RepositorySyncChange.CommitSynced,
             indexedCount,
             removedCount,
-            gitResult.SkippedCount));
+            gitResult.SkippedCount,
+            isInitialSync));
     }
 
     private static (int TargetTokens, int MaxTokens, int OverlapTokens) ResolveCodeChunkBudget(

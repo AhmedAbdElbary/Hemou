@@ -69,11 +69,15 @@ public sealed class StreamChatReplyHandler(
         var structuredRowLines = new List<(Guid ChunkId, string Line)>();
         string? structuredRowsText = null;
 
-        var structuredQuery = structuredQuestionDetector.TryDetect(
-            command.Message,
-            principals,
-            command.Source,
-            command.IncludeSuperseded);
+        var isCodeMode = string.Equals(command.Mode, "code", StringComparison.OrdinalIgnoreCase);
+
+        var structuredQuery = isCodeMode
+            ? null
+            : structuredQuestionDetector.TryDetect(
+                command.Message,
+                principals,
+                command.Source,
+                command.IncludeSuperseded);
 
         if (structuredQuery is not null)
         {
@@ -97,7 +101,8 @@ public sealed class StreamChatReplyHandler(
                 new HybridSearchQuery(
                     command.Message,
                     principals,
-                    new RetrievalFilterDto(command.DocumentType, command.Source, command.IncludeSuperseded)),
+                    new RetrievalFilterDto(command.DocumentType, command.Source, command.IncludeSuperseded),
+                    IndexProfile: isCodeMode ? "code" : null),
                 cancellationToken);
 
             var abstention = abstentionPolicy.Evaluate(searchResult, ragSettings);
@@ -111,11 +116,37 @@ public sealed class StreamChatReplyHandler(
             foreach (var hit in searchResult.Hits)
             {
                 verifiedChunkIds.Add(hit.ChunkId);
-                var header = BuildCitationHeader(hit.Title, hit.RevisionLabel, hit.Locator.SectionPath, hit.Locator.PageNumber);
+                CodeCitationDto? codeCitation = null;
+                string title;
+                string header;
+
+                if (hit.CodeLocator is not null)
+                {
+                    var formattedCitation =
+                        $"{hit.CodeLocator.Repo}/{hit.CodeLocator.Path}:L{hit.CodeLocator.StartLine}-L{hit.CodeLocator.EndLine}@{hit.CodeLocator.CommitSha}";
+                    codeCitation = new CodeCitationDto(
+                        hit.CodeLocator.Repo,
+                        hit.CodeLocator.Path,
+                        hit.CodeLocator.CommitSha,
+                        hit.CodeLocator.StartLine,
+                        hit.CodeLocator.EndLine,
+                        hit.CodeLocator.SymbolName,
+                        formattedCitation);
+                    title = $"{hit.CodeLocator.Repo}/{hit.CodeLocator.Path}";
+                    header = string.IsNullOrWhiteSpace(hit.CodeLocator.SymbolName)
+                        ? formattedCitation
+                        : $"{formattedCitation} ({hit.CodeLocator.SymbolName})";
+                }
+                else
+                {
+                    title = hit.Title;
+                    header = BuildCitationHeader(hit.Title, hit.RevisionLabel, hit.Locator.SectionPath, hit.Locator.PageNumber);
+                }
+
                 packedChunks.Add(new PackedEvidenceChunk(
                     hit.ChunkId,
                     hit.DocumentId,
-                    hit.Title,
+                    title,
                     hit.RevisionLabel,
                     hit.Locator.SectionPath,
                     hit.Locator.PageNumber,
@@ -125,7 +156,7 @@ public sealed class StreamChatReplyHandler(
                 citations.Add(new CitationEventDto(
                     hit.ChunkId,
                     hit.DocumentId,
-                    hit.Title,
+                    title,
                     DocNumber: null,
                     hit.RevisionLabel,
                     hit.Locator.SectionPath,
@@ -134,7 +165,8 @@ public sealed class StreamChatReplyHandler(
                     hit.Locator.BboxBottom,
                     hit.Locator.BboxRight,
                     hit.Locator.BboxTop,
-                    BuildSnippet(hit.Content)));
+                    BuildSnippet(hit.Content),
+                    codeCitation));
             }
         }
 
@@ -404,7 +436,17 @@ public sealed class StreamChatReplyHandler(
                 c.BboxBottom,
                 c.BboxRight,
                 c.BboxTop,
-                c.QuoteSnippet)).ToArray();
+                c.QuoteSnippet,
+                c.Code is null
+                    ? null
+                    : new CodeCitation(
+                        c.Code.RepositoryName,
+                        c.Code.RelativePath,
+                        c.Code.CommitSha,
+                        c.Code.StartLine,
+                        c.Code.EndLine,
+                        c.Code.SymbolName,
+                        c.Code.Citation))).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
@@ -503,7 +545,17 @@ public sealed class StreamChatReplyHandler(
                 c.BboxBottom,
                 c.BboxRight,
                 c.BboxTop,
-                c.QuoteSnippet)).ToArray();
+                c.QuoteSnippet,
+                c.Code is null
+                    ? null
+                    : new CodeCitation(
+                        c.Code.RepositoryName,
+                        c.Code.RelativePath,
+                        c.Code.CommitSha,
+                        c.Code.StartLine,
+                        c.Code.EndLine,
+                        c.Code.SymbolName,
+                        c.Code.Citation))).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(

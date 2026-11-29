@@ -46,7 +46,8 @@ public static class ConversationEndpoints
                         principals,
                         request.DocumentType,
                         request.Source,
-                        request.IncludeSuperseded),
+                        request.IncludeSuperseded,
+                        request.Mode),
                     ct);
             }
             catch (CommandValidationException ex)

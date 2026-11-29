@@ -169,11 +169,18 @@ public sealed class EfCodeUnitRepository : ICodeUnitRepository, IDisposable
 
     private void OnSavingChanges(object? sender, SavingChangesEventArgs e)
     {
+        var changed = false;
         foreach (var (aggregate, entity) in _tracked)
-            CopyToEntity(aggregate, entity);
+        {
+            if (CopyToEntity(aggregate, entity))
+                changed = true;
+        }
+
+        if (changed)
+            _dbContext.ChangeTracker.DetectChanges();
     }
 
-    private static void CopyToEntity(CodeUnit aggregate, CodeUnitEntity entity)
+    private static bool CopyToEntity(CodeUnit aggregate, CodeUnitEntity entity)
     {
         var principals = aggregate.AccessControlList.AllowedPrincipals
             .Select(p => p.ToString())
@@ -187,6 +194,9 @@ public sealed class EfCodeUnitRepository : ICodeUnitRepository, IDisposable
         entity.HasParseErrors = aggregate.HasParseErrors;
         entity.AllowedPrincipals = principals;
         entity.UpdatedAt = aggregate.UpdatedAtUtc;
+
+        if (SymbolsMatch(aggregate.Symbols, entity.Symbols, principals))
+            return false;
 
         entity.Symbols.Clear();
         foreach (var sym in aggregate.Symbols)
@@ -205,5 +215,34 @@ public sealed class EfCodeUnitRepository : ICodeUnitRepository, IDisposable
                 AllowedPrincipals = principals
             });
         }
+
+        return true;
+    }
+
+    private static bool SymbolsMatch(
+        IReadOnlyList<SymbolDescriptor> expected,
+        List<CodeSymbolEntity> actual,
+        string[] principals)
+    {
+        if (expected.Count != actual.Count)
+            return false;
+
+        for (var i = 0; i < expected.Count; i++)
+        {
+            var e = expected[i];
+            var a = actual[i];
+            if (!string.Equals(a.Kind, e.Kind.ToString(), StringComparison.Ordinal) ||
+                !string.Equals(a.FullyQualifiedName, e.FullyQualifiedName, StringComparison.Ordinal) ||
+                !string.Equals(a.Signature, e.Signature, StringComparison.Ordinal) ||
+                !string.Equals(a.DocComment, e.DocComment, StringComparison.Ordinal) ||
+                a.StartLine != e.LineRange.StartLine ||
+                a.EndLine != e.LineRange.EndLine ||
+                !a.AllowedPrincipals.SequenceEqual(principals, StringComparer.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
