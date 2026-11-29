@@ -138,19 +138,4 @@ public static class CodeEndpoints
 
     private static string[] GetCallerPrincipals(ICurrentUserAccessor currentUserAccessor) =>
         currentUserAccessor.GetRequiredUser().AllPrincipals.Select(p => p.ToString()).ToArray();
-
-    private sealed record CodeRepositoryApiResponse(
-        Guid Id,
-        string Name,
-        string RemoteUrl,
-        string Branch,
-        string? LastSyncedCommitSha,
-        DateTimeOffset UpdatedAtUtc);
-
-    private sealed record SyncCodeRepositoryApiResponse(
-        string RepositoryName,
-        string CommitSha,
-        string Mode,
-        int FilesProcessed,
-        int FilesRemoved);
 }
