@@ -20,11 +20,13 @@ Hemou Track B introduces software engineering knowledge (`FR-DEV-1`, `FR-DEV-2`,
   - Bare repositories and `git cat-file --batch` read committed blobs directly without a working-tree checkout.
   - Blob-filtered partial fetch (`--filter=blob:limit=...`) is used where supported, with a bounded fallback where unsupported, under strict quotas (`MaxRepoBytes`, `MaxObjectBytes`, `MaxDownloadBytes`, `MaxWorkspaceDiskBytes`, `MaxFileCount`, `MaxFileSizeBytes`) and `SyncTimeoutSeconds`.
   - Credential-free HTTPS/file URLs are persisted; tokens are resolved at sync time via `CredentialSecretName` and redacted from logs/responses.
+  - The bare-repo cache directory is keyed by the collision-proof repository id (`{repositoryId:N}.git`), never by a sanitized repository name, and `remote.origin.url` is re-pinned to the configured remote before every fetch so a cache can never serve another repository's objects under the wrong ACL.
 
 ### 3. Syntax-Only AST Parsing (Roslyn + `TreeSitter.DotNet`)
 - C# is parsed via `Microsoft.CodeAnalysis.CSharp` (Roslyn, MIT) in syntax-only mode—never compiling or executing untrusted repo targets/scripts.
 - TypeScript, JavaScript, Python, and Go are parsed via `TreeSitter.DotNet` `1.3.0` (MIT, zero transitive dependencies), gated on maintenance review and execution tests on both `win-x64` and `linux-x64`.
 - Fallback if a Tree-sitter native gate fails: a pinned, isolated Tree-sitter CLI host preserving full AST semantics. Lexer/line chunking is explicitly `DEGRADED` and never satisfies AST acceptance criteria.
+- `CodeChunker` enforces `MaxTokens` as a hard cap: windows that still exceed the budget (e.g. a single very long line) are split into character segments so every emitted code chunk is `<= MaxTokens`.
 
 ### 4. `code` Index Profile, Isolation, and Offline Immutable Snapshots
 - Retrieval activates a second index profile, `code`, configured with `FullTextConfig: "simple"` (preserving camelCase/snake_case identifiers without English stemming), trigram indexing on `fully_qualified_name`, and per-profile embedding model/dimensions (supporting distinct dimensions, e.g. `768` vs `docs` `1024`, with strict dimension isolation on both index and query).
@@ -32,6 +34,7 @@ Hemou Track B introduces software engineering knowledge (`FR-DEV-1`, `FR-DEV-2`,
 
 ### 5. ACL-Only Sync Without Re-Embedding & Explicit Chat `code` Mode
 - `Repository` tracks `AclFingerprint` separately from `LastSyncedCommitSha`. When only `AllowedPrincipals` change on an unchanged commit, ACLs propagate across `code_repositories`, `code_units`, `code_symbols`, `retrieval.chunks`, and snapshot previews with **0 embedding calls**.
+- ACL changes are ordered by a monotonic `acl_version` on `software_knowledge.code_repositories` (incremented on every ACL change) carried in both `CodeUnitIndexedV1` and `RepositoryAclChangedV1`. Retrieval keeps the latest applied `(acl_version, allowed_principals)` per repository in `retrieval.code_repository_acls` (no cross-schema FK): `RepositoryAclChangedV1` applies only when its version is `>=` the stored one, and a delayed/retried `CodeUnitIndexedV1` with an older version indexes chunks under the latest stored principals, so an out-of-order event can never restore a revoked principal.
 - Chat (`POST /api/chat/stream`) adds an explicit user-selected `mode` (`"docs"` default | `"code"`). Automatic cross-index query routing (`IQueryRouter`) is deferred to M9.
 
 ## Consequences
