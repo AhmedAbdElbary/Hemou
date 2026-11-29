@@ -154,8 +154,8 @@ public static class CodeChunker
                 winEnd = cursor;
 
             var body = string.Join('\n', allLines.Skip(cursor - 1).Take(winEnd - cursor + 1));
-            var chunkText = $"{header}\n{body}";
-            yield return (cursor, winEnd, chunkText, EstimateTokens(chunkText));
+            foreach (var piece in EmitWithinBudget(cursor, header, body, maxTokens))
+                yield return piece;
 
             if (winEnd >= endLine)
                 break;
@@ -181,4 +181,52 @@ public static class CodeChunker
 
     private static int EstimateTokens(string text) =>
         Math.Max(1, (int)Math.Ceiling(text.Length / CharsPerToken));
+
+    // Splits a window whose text exceeds maxTokens (e.g. one very long line) into character segments
+    // so every emitted chunk stays within the token budget.
+    private static IEnumerable<(int StartLine, int EndLine, string Text, int TokenCount)> EmitWithinBudget(
+        int startLine,
+        string header,
+        string body,
+        int maxTokens)
+    {
+        var text = $"{header}\n{body}";
+        var tokens = EstimateTokens(text);
+        if (tokens <= maxTokens)
+        {
+            yield return (startLine, startLine + CountNewlines(body, 0, body.Length), text, tokens);
+            yield break;
+        }
+
+        var budgetChars = Math.Max(2, (int)Math.Floor(maxTokens * CharsPerToken));
+        var boundedHeader = header.Length > budgetChars / 2 ? header[..(budgetChars / 2)] : header;
+        var segmentChars = Math.Max(1, budgetChars - boundedHeader.Length - 1);
+
+        var offset = 0;
+        while (offset < body.Length)
+        {
+            var length = Math.Min(segmentChars, body.Length - offset);
+            if (length > 1 && offset + length < body.Length && char.IsHighSurrogate(body[offset + length - 1]))
+                length--;
+
+            var segment = body.Substring(offset, length);
+            var segmentStart = startLine + CountNewlines(body, 0, offset);
+            var segmentEnd = segmentStart + CountNewlines(body, offset, segment.EndsWith('\n') ? length - 1 : length);
+            var segmentText = $"{boundedHeader}\n{segment}";
+            yield return (segmentStart, segmentEnd, segmentText, EstimateTokens(segmentText));
+            offset += length;
+        }
+    }
+
+    private static int CountNewlines(string value, int start, int length)
+    {
+        var count = 0;
+        for (var i = start; i < start + length; i++)
+        {
+            if (value[i] == '\n')
+                count++;
+        }
+
+        return count;
+    }
 }

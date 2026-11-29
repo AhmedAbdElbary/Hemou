@@ -285,4 +285,26 @@ public sealed class AstCodeParsersTests
             Assert.InRange(c.EndLine, c.StartLine, 63);
         });
     }
+
+    [Fact]
+    public async Task CodeChunker_SplitsSingleOverlongLine_FromTreeSitterTypeScript_WithinMaxTokens()
+    {
+        const int maxTokens = 512;
+        var source = "export function banner(): string {\n    return \"" + new string('x', 10_000) + "\";\n}\n";
+
+        var parsed = await new TreeSitterAstParser().ParseDetailedAsync("src/banner.ts", "typescript", source);
+        Assert.False(parsed.HasErrors);
+        Assert.Contains(parsed.Symbols, s => s.FullyQualifiedName == "banner");
+
+        var chunks = CodeChunker.Chunk("billing-service", "src/banner.ts", source, parsed.Symbols, targetTokens: 300, maxTokens: maxTokens, overlapTokens: 40);
+
+        Assert.True(chunks.Count > 1);
+        Assert.All(chunks, c =>
+        {
+            Assert.InRange(c.TokenCount, 1, maxTokens);
+            Assert.True(Math.Ceiling(c.Content.Length / 3.5) <= maxTokens);
+            Assert.InRange(c.StartLine, 1, 3);
+            Assert.InRange(c.EndLine, c.StartLine, 3);
+        });
+    }
 }
