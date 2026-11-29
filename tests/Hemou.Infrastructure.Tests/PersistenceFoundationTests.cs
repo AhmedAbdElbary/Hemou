@@ -102,7 +102,7 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
     }
 
     [Fact]
-    public async Task OnlyDocsPartialHnswIndex_ExistsInDatabase()
+    public async Task OnlyPerProfilePartialHnswIndexes_ExistInDatabase()
     {
         var connectionFactory = _provider.GetRequiredService<IDbConnectionFactory>();
         await using var conn = await connectionFactory.OpenConnectionAsync();
@@ -112,11 +112,21 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
             SELECT indexdef
             FROM pg_indexes
             WHERE indexdef ~* '\mUSING\s+(hnsw|ivfflat)\M'
+            ORDER BY indexname
             """)).ToList();
 
-        var hnsw = Assert.Single(annIndexes);
-        Assert.Contains("ix_retrieval_chunks_docs_hnsw", hnsw, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("index_profile = 'docs'", hnsw, StringComparison.OrdinalIgnoreCase);
+        Assert.Collection(
+            annIndexes,
+            code =>
+            {
+                Assert.Contains("ix_retrieval_chunks_code_hnsw", code, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("index_profile = 'code'", code, StringComparison.OrdinalIgnoreCase);
+            },
+            docs =>
+            {
+                Assert.Contains("ix_retrieval_chunks_docs_hnsw", docs, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("index_profile = 'docs'", docs, StringComparison.OrdinalIgnoreCase);
+            });
     }
 
     [Fact]
