@@ -1,6 +1,24 @@
-import { Routes } from '@angular/router';
+import { Routes, UrlMatchResult, UrlSegment } from '@angular/router';
 import { roleGuard } from './core/auth/role.guard';
 import { ChatComponent } from './features/chat/chat.component';
+
+export function codeSnapshotMatcher(segments: UrlSegment[]): UrlMatchResult | null {
+  if (segments.length >= 4 && segments[0].path === 'code') {
+    const path = segments
+      .slice(3)
+      .map((s) => s.path)
+      .join('/');
+    return {
+      consumed: segments,
+      posParams: {
+        repo: segments[1],
+        commit: segments[2],
+        path: new UrlSegment(path, {}),
+      },
+    };
+  }
+  return null;
+}
 
 export const routes: Routes = [
   { path: '', component: ChatComponent },
@@ -9,6 +27,18 @@ export const routes: Routes = [
     canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
     loadComponent: () =>
       import('./features/library/document-library.component').then((m) => m.DocumentLibraryComponent),
+  },
+  {
+    path: 'code',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/code/code-explorer.component').then((m) => m.CodeExplorerComponent),
+  },
+  {
+    matcher: codeSnapshotMatcher,
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/code/code-explorer.component').then((m) => m.CodeExplorerComponent),
   },
   {
     path: 'review',

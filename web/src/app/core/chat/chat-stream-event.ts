@@ -1,3 +1,13 @@
+export interface CodeCitationDto {
+  repositoryName: string;
+  relativePath: string;
+  commitSha: string;
+  startLine: number;
+  endLine: number;
+  symbolName?: string | null;
+  citation: string;
+}
+
 export interface CitationEventDto {
   chunkId: string;
   documentId: string;
@@ -11,6 +21,7 @@ export interface CitationEventDto {
   bboxRight?: number | null;
   bboxTop?: number | null;
   quoteSnippet: string;
+  code?: CodeCitationDto | null;
 }
 
 export interface ToolCallEventDto {

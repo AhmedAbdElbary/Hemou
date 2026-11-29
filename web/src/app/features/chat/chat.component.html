@@ -45,10 +45,13 @@
           } @else if (isStreaming() && $last) {
             <div class="pending">{{ i18n.t('chat.thinking') }}</div>
           }
-          @if (message.citations?.length) {
+          @if (docCitations(message).length) {
             <app-citation-chips
-              [citations]="message.citations!"
+              [citations]="docCitations(message)"
               (citationSelected)="openCitation($event)" />
+          }
+          @if (codeCitations(message).length) {
+            <app-code-citations [citations]="codeCitations(message)" />
           }
           @if (message.role === 'assistant' && !message.isError && !(isStreaming() && $last)) {
             <app-feedback-buttons [messageId]="message.id" />
