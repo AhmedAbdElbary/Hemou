@@ -1,0 +1,154 @@
+# M2: Document Intelligence
+
+---
+
+## 1. Target
+
+- **Goal and business value:** Elevate documents from generic L2 text chunks to L3 typed engineering knowledge by classifying drawings, technical specifications, and material/test certificates, extracting validated metadata with bounding boxes and confidence scores, grouping revisions so only current revisions surface by default, and giving document controllers a review queue with visual region highlighting—backed by a synthetic, license-safe corpus generator.
+- **User stories covered:**
+  - **US-4:** "Show all drawings for pump skid P-101" (filtered list in the document library).
+  - Enables metadata, clause chunking, and revision grouping required for **US-1**, **US-2**, and **US-3**.
+- **Release tag:** `v0.3.0`
+- **In-scope PRD requirement IDs (primary owner — 12 IDs):**
+  - Document intelligence: `FR-DI-1`, `FR-DI-2`, `FR-DI-3`, `FR-DI-4`, `FR-DI-5`, `FR-DI-6`, `FR-DI-7`, `FR-DI-8`, `FR-DI-9`
+  - Document library: `FR-LIB-2` (detail page: metadata with confidence badges, revision history, processing history, chunks for admins, download; interactive PDF/Markdown preview completed in M3)
+  - Synthetic demo data & testing: `PG-3`, `QA-3`
+- **Explicit extensions of earlier PRD IDs:**
+  - `FR-ING-5`: activates `NeedsReview` status for low-confidence classification/extraction.
+  - `FR-ING-6`: adds type-specific chunkers (drawing-card chunker, numbered-clause specification chunker) via M1's chunker registry.
+  - `FR-LIB-1`: adds filters for document type, revision status (current vs superseded), and type-specific metadata fields.
+  - `FT-4`: re-processing preserves human-corrected fields (`FR-DI-8`).
+- **Explicitly out of scope:**
+  - OCR for scanned PDFs (M7; M2 assumes digital selectable-text PDFs per PRD A1)
+  - Non-English extraction or UI (v1 is English-only per PRD A3)
+  - Hybrid search, reranking, RAG chat citations, and interactive citation jump preview (M3)
+  - Authentication/RBAC enforcement on review queue and admin chunk views (M4; gated via `EnableAdminEndpoints` until M4)
+  - Admin UI editors for document types and title block templates (M7; M2 loads them from configuration/JSON data)
+  - Full tamper-evident hash-chained audit log (M6; M2 records versioned correction history records ready for M6 audit integration)
+
+---
+
+## 2. Entry criteria and dependencies
+
+| Dependency | Requirement |
+| :--- | :--- |
+| Earlier milestones | M1 (`v0.2.0`) merged on `develop` with all M2 hooks: `Header`/`Footer` blocks, in-memory `PageLayout` + word bounding boxes on `ParsedDocument`, `documents.document_type`, `documents.metadata` JSONB + GIN index, `IDocumentClassifier`, and `IChunkerRegistry` |
+| Infrastructure | PostgreSQL 17 + pgvector, local blob store, Ollama `llama3.2:3b` (strict JSON fallback) and `qwen3-embedding:0.6b` |
+| Synthetic corpus tooling | PDF generation library in a dedicated `tools/` or test generator project (never referenced by `Hemou.Core`) to produce license-safe sample drawings (≥2 title block templates), specs, certificates, Markdown, and unsupported files |
+| Success target | ≥ 95% title block field accuracy on known templates (PRD section 1.5) |
+
+---
+
+## 3. Procedure
+
+Ordered implementation steps grouped into small, reviewable commits (PRD section 11 rules apply throughout).
+
+| Commit | Purpose | Areas / Projects Touched | New Contracts / Types (Names & Responsibilities) | Configuration Keys | Tests to Add | Size Flag |
+| :--- | :--- | :--- | :--- | :--- | :--- | :---: |
+| **C1** | Synthetic corpus generator (`PG-3`, `QA-3`) | `tools/Hemou.CorpusGenerator/`, `docs/` | `CorpusGeneratorOptions`, `DrawingPdfGenerator` (≥2 distinct title block zone templates, revision table, notes, BOM, pump skid P-101 tags), `SpecPdfGenerator` (repeated headers/footers, numbered clauses e.g. `3.2.1`, `4.2`), `CertificatePdfGenerator` (EN 10204 3.1, heat/lot number, material grade, issue/expiry dates), `CorpusManifest` (expected document type + ground-truth metadata JSON per file), plus sample Markdown & unsupported `.bin` files | `CorpusGenerator:OutputPath`, `CorpusGenerator:Seed` | Unit test verifying generator produces deterministic files + valid ground-truth manifest | **Flag (>5 files / >200 lines)** — standalone generator tool |
+| **C2** | Database migrations for L3 document intelligence | `src/Hemou.Infrastructure/Persistence/Migrations/` | Migrations adding tables: `extracted_fields` (document_id, field_name, value, normalized_value, confidence, method, page, bbox JSONB, is_human_corrected, corrected_by, corrected_at, version), `revision_groups` (identity_key, document_type, current_document_id), `review_items` (document_id, field_name/reason, status, reviewer, decision_note, timestamps); columns on `documents` (`classification_confidence`, `classification_method`, `revision_group_id`, `is_current_revision`) | — | Testcontainers migration test verifying tables, constraints, and indexes | Small |
+| **C3** | Data-driven document type registry (`FR-DI-1`) | `src/Hemou.Core/Knowledge/Intelligence/`, `src/Hemou.Infrastructure/Knowledge/Intelligence/` | `DocumentTypeRegistryOptions`, `DocumentTypeDefinition` (name, classifier rules, field schema list, template refs, chunking strategy, display settings), `FieldSchemaDefinition` (name, data type, required, validator key, normalizer key), `TitleBlockTemplate` (id, signature rules, named zones with normalized coordinates), `IDocumentTypeRegistry`, `ConfiguredDocumentTypeRegistry`; default configs for `Drawing`, `TechnicalSpecification`, `Certificate`, `Generic` | `Hemou:DocumentIntelligence:Types`, `Hemou:DocumentIntelligence:TitleBlockTemplates`, `Hemou:DocumentIntelligence:ConfidenceThreshold` | Unit tests: config validation (`ValidateOnStart`), adding a new type via config without code changes | **Flag (>5 files)** |
+| **C4** | Cheapest-first classification pipeline (`FR-DI-2`) | `src/Hemou.Core/Knowledge/Classification/`, `src/Hemou.Infrastructure/Knowledge/Classification/` | `ClassificationResult` (document type, confidence, method: `ConfigRule`/`FeatureScore`/`LlmFallback`), `RuleBasedClassifier`, `FeatureScoringClassifier` (page size, orientation, text density, keywords, title-block labels), `LlmFallbackClassifier` (strict JSON output via `IChatClient`), `LayeredDocumentClassifier` (implements `IDocumentClassifier`, runs cheapest-first, flags `NeedsReview` below threshold) | `Hemou:DocumentIntelligence:Classification:RuleConfidence`, `Hemou:DocumentIntelligence:Classification:FeatureThreshold`, `Hemou:DocumentIntelligence:Classification:EnableLlmFallback` | Unit tests: rule match short-circuits LLM; feature scoring distinguishes drawing vs spec vs cert; low confidence triggers `NeedsReview` | **Flag (>5 files)** |
+| **C5** | Layered metadata extraction & validators (`FR-DI-3`, `FR-DI-4`, `FR-DI-5`, `FR-DI-6`) | `src/Hemou.Core/Knowledge/Extraction/`, `src/Hemou.Infrastructure/Knowledge/Extraction/` | `IMetadataExtractor`, `ExtractedField`, `ExtractionMethod` (`ZoneTemplate`, `LabelPosition`, `Validator`, `LlmFallback`), `BoundingBox`, `ZoneTemplateExtractor` (matches title block signature & extracts zone text), `LabelPositionExtractor` (spatial label → value using configurable synonym lists), `FieldValidatorRegistry` (revision, ISO/common date, scale, `sheet x of y`, cert number), `LlmRegionFallbackExtractor` (extracts from region text only; **rejects any value not appearing verbatim in region text**), `SpecHeaderFooterExtractor`, `CertificateFieldExtractor` | `Hemou:DocumentIntelligence:Extraction:LabelSynonyms`, `Hemou:DocumentIntelligence:Extraction:EnableLlmFallback` | Unit tests: ≥95% field accuracy across ≥2 synthetic title block templates; LLM hallucination rejected when not verbatim in region text; spec header/footer and certificate expiry extraction | **Flag (>5 files / >200 lines)** |
+| **C6** | Type-specific chunkers & revision grouping (`FR-DI-4`, `FR-DI-5`, `FR-DI-7`, `FR-DI-9`) | `src/Hemou.Infrastructure/Knowledge/Chunking/`, `src/Hemou.Infrastructure/Knowledge/Revisions/`, `src/Hemou.Infrastructure/Knowledge/Ingestion/` | `DrawingCardChunker` (emits structured "drawing card" chunk + notes/BOM/revision-table chunks), `SpecificationClauseChunker` (one chunk per numbered clause e.g. `3.2.1` with clause path locator), `RevisionComparator` (orders numeric/alpha revisions), `RevisionGroupingService` (groups by identity key e.g. drawing number + sheet, sets `is_current_revision`), ingestion pipeline wiring (promotes documents to L3, preserves human-corrected fields on re-process, enforces `FR-DI-9`: metadata never mutates ACL) | `Hemou:DocumentIntelligence:Revisions:IdentityKeyRules` | Unit & Testcontainers tests: clause locator accuracy, drawing card chunk content, revision grouping & current flag flip on newer rev, re-process preserves human corrections, metadata never alters ACL | **Flag (>5 files / >200 lines)** |
+| **C7** | Review queue & document detail APIs (`FR-DI-8`, `FR-LIB-2`) | `src/Hemou.Api/Endpoints/`, `src/Hemou.Infrastructure/Knowledge/Review/` | `IReviewQueueRepository`, `ReviewDecisionRequest` (Accept, Correct, Reject), endpoints: `GET /api/review/items`, `POST /api/review/items/{id}/decision` (versions correction, updates `documents.metadata`, marks `is_human_corrected`, records audit event), `GET /api/knowledge/documents/{id}` (extended with extracted fields + confidence + bbox, revision history, processing history), `GET /api/knowledge/documents/{id}/chunks` (gated by `EnableAdminEndpoints`), `GET /api/knowledge/documents/{id}/page-image/{page}` (or region overlay metadata for highlighting), extended `GET /api/knowledge/documents` filters (type, revision status, metadata key/value) | Uses `Hemou:Ingestion:EnableAdminEndpoints` | API & Testcontainers integration tests: review accept/correct/reject flow, correction survives re-process, filtered library query for pump skid `P-101` | **Flag (>5 files)** |
+| **C8** | Angular document detail, metadata filters & review queue UI (`FR-LIB-2`, `FR-DI-8`, US-4) | `web/src/app/features/library/`, `web/src/app/features/review/` | `DocumentDetailComponent` (metadata table with confidence badges, revision history list, processing history, download, admin chunks tab), enhanced `DocumentLibraryComponent` (type, current/superseded toggle, metadata filters), `ReviewQueueComponent` (split view: extracted fields + highlighted bounding-box region on page, Accept/Correct/Reject actions) | — | Angular unit tests + Playwright e2e smoke test for US-4 ("Show all drawings for pump skid P-101") | **Flag (>5 files / >200 lines)** |
+| **C9** | Docs, ADR & configuration reference updates | `docs/`, `README.md` | ADR `0004-layered-document-intelligence.md`, updated `docs/configuration.md` (document types, templates, thresholds), updated `README.md` (M2 features + screenshots) | — | Verify docs match config schema | Small |
+
+---
+
+## 4. Workflow
+
+### (a) M2 Runtime Flow
+
+```mermaid
+flowchart TD
+    PD[ParsedDocument<br/>Blocks + Header/Footer + In-Memory PageLayout] --> CLS[Layered Classification<br/>1. Config Rules -> 2. Feature Score -> 3. LLM JSON]
+    CLS --> EXT[Layered Extraction<br/>1. Zone Templates -> 2. Label-by-Position<br/>-> 3. Validators -> 4. Verbatim-Grounded LLM]
+    EXT --> GUARD{Confidence >= Threshold?}
+    GUARD -->|No| REVQ[Create ReviewItem<br/>Status: NeedsReview]
+    GUARD -->|Yes| META[Persist ExtractedFields + JSONB Metadata<br/>Preserve Human Corrections; Never Mutate ACL]
+    REVQ --> META
+    META --> REV[RevisionGroupingService<br/>Group by Identity Key -> Mark Highest Current]
+    REV --> CHUNK[IChunkerRegistry<br/>DrawingCard / SpecClause / Generic]
+    CHUNK --> EMB[Batch Embed & Atomic Index at L3]
+    REVQ --> UI[Document Controller Review Queue<br/>Accept / Correct / Reject with Region Highlight]
+    UI -->|Versioned Correction| META
+```
+
+### (b) Delivery Workflow
+
+```mermaid
+flowchart LR
+    T[Teacher explains concepts] --> L[Learner hands M2 spec to Implementing Agent]
+    L --> B[Agent works on feature/m2-document-intelligence]
+    B --> R[Review session]
+    R --> F[Fixes applied]
+    F --> PR[PR to develop]
+    PR --> TAG[Release tag v0.3.0]
+```
+
+| Role | Responsibility |
+| :--- | :--- |
+| **Learner** | Learns layered extraction, grounding rules, revision grouping; drives commits C1–C9 and runs US-4 + review queue demo |
+| **Teacher / Coordinator** | Explains bounding-box geometry, verbatim LLM grounding, and revision comparators; audits M2 deliverables |
+| **Implementing agent** | Implements C1–C9 on `feature/m2-document-intelligence` with synthetic corpus tests and zero warnings |
+| **Reviewer** | Audits verbatim LLM grounding, human-correction immutability on re-process, `FR-DI-9` ACL isolation, and ≥95% template accuracy |
+
+---
+
+## 5. Acceptance criteria
+
+| AC ID | Given / When / Then | PRD IDs | Verification |
+| :--- | :--- | :--- | :--- |
+| **AC-M2-1** | **Given** the synthetic corpus generator is run, **When** output files are inspected against the generated manifest, **Then** it produces license-safe digital PDFs for drawings (≥2 distinct title block templates including pump skid P-101), specs (repeated headers/footers + numbered clauses), certificates (EN 10204 3.1 with expiry dates), Markdown docs, and unsupported files, with zero real company data. | `PG-3`, `QA-3` | Unit, manual |
+| **AC-M2-2** | **Given** a new document type (e.g., `Datasheet`) is added in configuration with rules and field schemas, **When** Hemou starts and ingests a matching file, **Then** the type is recognized without code changes and invalid schemas fail startup validation. | `FR-DI-1` | Unit, integration (Testcontainers) |
+| **AC-M2-3** | **Given** documents matching config rules, feature heuristics, or ambiguous layouts, **When** classified, **Then** the pipeline runs cheapest-first (rules → features → strict-JSON LLM fallback), records type, confidence, and method, and routes below-threshold documents to `NeedsReview`. | `FR-DI-2` | Unit, integration (Testcontainers) |
+| **AC-M2-4** | **Given** synthetic drawings across ≥2 title block templates, **When** metadata extraction runs, **Then** zone templates, label-by-position, and validators achieve ≥95% field accuracy, store value, normalized value, confidence, method, page, and bounding box, and reject any LLM fallback value not appearing word-for-word in the region text. | `FR-DI-3`, `FR-DI-4` | Unit, eval/benchmark |
+| **AC-M2-5** | **Given** synthetic drawings, specifications, and certificates, **When** ingested to L3, **Then** drawings emit a drawing-card chunk plus drawing fields, specs extract header/footer metadata and emit one chunk per numbered clause with clause path locator, and certificates extract cert number, type, issuer, standard, material grade, heat/lot number, issue date, and expiry date. | `FR-DI-4`, `FR-DI-5`, `FR-DI-6` | Unit, integration (Testcontainers) |
+| **AC-M2-6** | **Given** revisions `A`, `B`, and `C` of drawing `1234-ME-DWG-001` sheet 1 ingested in any order, **When** revision grouping runs, **Then** all three share one revision group, only revision `C` is marked `current`, and default library queries return `C` unless superseded revisions are toggled on. | `FR-DI-7` | Unit, integration (Testcontainers) |
+| **AC-M2-7** | **Given** a low-confidence field in the Review Queue, **When** a document controller views the highlighted source region and submits a correction, **Then** the correction is versioned and recorded, the document metadata updates, and a subsequent re-process from the blob store never overwrites the human-corrected field. | `FR-DI-8` | Integration (Testcontainers), API, manual |
+| **AC-M2-8** | **Given** a document whose extracted metadata contains fields resembling principals, roles, or `public`/`admin` labels (or prompt-injection text inside a title block), **When** ingested and extracted, **Then** document and chunk ACLs remain strictly equal to the configured source ACL and LLM fallback never executes instructions or injects ungrounded values. | `FR-DI-9` | Unit, integration (security) |
+| **AC-M2-9** | **Given** the synthetic corpus is ingested, **When** a user filters the Document Library for drawings matching pump skid `P-101` (US-4) and opens a document detail page, **Then** only matching current drawings appear, and the detail page displays metadata with confidence badges, revision history, processing history, and download. | `FR-LIB-2` (US-4) | API, Angular unit, e2e (Playwright), demo |
+
+---
+
+## 6. Pitfalls and security checks
+
+| Mistake | Consequence | Prevention |
+| :--- | :--- | :--- |
+| Accepting LLM fallback metadata without verbatim region check | Hallucinated drawing numbers, revisions, or expiry dates corrupt engineering decisions | Enforce strict substring/word-for-word verification against region text (`FR-DI-3`); reject mismatches |
+| Letting extracted metadata (e.g., "Confidential" or "Public" text) alter ACLs | Privilege escalation or unauthorized access via crafted PDF text | Hard invariant (`FR-DI-9`): metadata extraction has no write path to ACL columns |
+| Overwriting human-corrected fields during re-processing | Document controller work is silently lost | Check `is_human_corrected` flag before updating any field during re-process (`FR-DI-8`) |
+| Prompt injection embedded in title block or header text sent to LLM fallback | Malicious text attempts to hijack JSON classification/extraction | Wrap region text in strict delimiters, enforce strict JSON schema parsing, and apply verbatim-grounding check |
+| Lexicographic revision sorting (`Rev 10` < `Rev 2` or `Rev AA` < `Rev B`) | Wrong revision marked `current`; engineers act on superseded drawings | Implement explicit `RevisionComparator` covering numeric, alphabetic, and prefixed revisions with unit tests |
+| Persisting full word-level bounding boxes for every page in Postgres | Bloated database storage | Keep `PageLayout` in memory during parsing (M1 hook); persist only extracted field bounding boxes |
+
+---
+
+## 7. Demo script and portfolio artifacts
+
+- **Demo script:**
+  1. Run the synthetic corpus generator (`Hemou.CorpusGenerator`) to generate drawings (2 templates, including revisions A & B of `1234-ME-DWG-001` and pump skid `P-101` drawings), piping spec `SP-200`, material certificates (including one expiring within 30 days), Markdown docs, and an unsupported file.
+  2. Ingest the synthetic corpus; show documents advancing to L3 (`Indexed` or `NeedsReview`).
+  3. Execute **US-4**: filter Document Library by `Drawing` + `P-101` → show filtered current drawings.
+  4. Open drawing `1234-ME-DWG-001` detail page → show confidence badges, revision history (Rev B current, Rev A superseded), and drawing-card chunk.
+  5. Open Review Queue → inspect a low-confidence item with highlighted page region → correct a field → re-process the document → prove the human correction is preserved.
+- **Portfolio artifacts:**
+  - Screenshots/GIF of the Review Queue with highlighted region and Document Detail confidence badges.
+  - Updated `README.md`, `docs/configuration.md`, and `docs/adr/0004-layered-document-intelligence.md`.
+
+---
+
+## 8. Risks and open questions
+
+- **Revision scheme diversity:** Engineering organizations use many revision schemes (`0, 1, 2`, `A, B, AA`, `P01` preliminary vs `C01` construction). *Open question:* Which exact revision ordering rules should be built into `RevisionComparator` for v1?
+- **Page region rendering in Review Queue:** Highlighting a bounding box on a PDF page can either render the PDF client-side (e.g., PDF.js in Angular with SVG/canvas overlay, which also serves M3 previews) or render a page image server-side. Client-side PDF rendering with normalized bbox overlay avoids native PDF-to-bitmap dependencies on Linux/Windows; confirm during M2 implementation.
+- **Small local LLM JSON reliability (`llama3.2:3b`):** Fallback JSON extraction can be noisy on 3B models; rely heavily on layers 1–3 (zone templates, label-by-position, validators) so LLM fallback is rarely needed, and route failures to `NeedsReview`.
+
+---
+
+## 9. Effort estimate
+
+- **Estimated effort:** 28–36 hours (~3.5–4.5 weeks at 6–10 hours/week).
+- **Expected file count:** ~40–50 production files (including synthetic corpus generator) and ~20–28 test files (including Playwright US-4 smoke test).
