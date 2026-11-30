@@ -312,6 +312,6 @@ The authoritative DDD bounded-context map, ubiquitous language glossary, aggrega
 - A2: A few known title block templates exist. More are added through configuration.
 - A3: English only for v1.
 - A4: The local LLM may be used as a fallback for classification and extraction, under the grounding rule in FR-DI-3.
-- Q1: Which real external systems should tools target after the mock API (for example Jira, SAP PM, Maximo)?
-- Q2: Which cloud SharePoint or file-share connectors matter first?
-- Q3: Should certificate expiry trigger notifications (email or Teams) in v1?
+- Q1: Which real external systems should tools target after the mock API (for example Jira, SAP PM, Maximo)? *(Recommended default, pending user confirmation: mock API only for v1; external connectors deferred.)*
+- Q2: Which cloud SharePoint or file-share connectors matter first? *(Recommended default, pending user confirmation: local folder + Git only for v1; SharePoint and cloud file-share connectors deferred.)*
+- Q3: Should certificate expiry trigger notifications (email or Teams) in v1? *(Recommended default, pending user confirmation: no expiry notifications in v1; expiry queries only.)*
