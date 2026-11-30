@@ -28,7 +28,7 @@
 | :--- | :--- |
 | Earlier milestones | M6 (`v0.7.0`) merged on `develop`: full audit log, OTel observability, evaluation runner & CI smoke gate |
 | Permissively licensed parsers | Only permissive OSS libraries (e.g. Open XML SDK MIT for `.docx`/`.xlsx`/`.pptx`, CsvHelper Apache 2.0, MimeKit MIT for `.eml`, AngleSharp MIT for HTML, Tesseract Apache 2.0 sidecar/binding for optional OCR) — zero commercial/AGPL dependencies |
-| Optional Docker Compose services | Optional Compose profiles for **SeaweedFS** (Apache-2.0, S3-compatible — replacing AGPLv3 MinIO) and an isolated OCR worker container (disabled by default to respect the 4.8 GB Docker RAM budget; concurrency 1, offline language data with verified licenses) |
+| Optional Docker Compose services | Optional Compose profiles for **SeaweedFS** (Apache-2.0, S3-compatible) and an isolated OCR worker container (disabled by default to respect the 4.8 GB Docker RAM budget; concurrency 1, offline language data with verified licenses) |
 
 ---
 
@@ -147,7 +147,7 @@ flowchart LR
 ## 9. Risks and open questions
 
 - **Resolved design decisions:**
-  - **S3-compatible storage license:** Replaced AGPLv3 MinIO with **SeaweedFS** (Apache-2.0, S3-compatible) across Compose and Testcontainers; reuses M1's `S3BlobStore` and `Hemou:BlobStore` configuration.
+  - **S3-compatible storage license:** Uses **SeaweedFS** (Apache-2.0, S3-compatible) across Compose and Testcontainers to uphold the permissive-licenses-only policy; reuses M1's `S3BlobStore` and `Hemou:BlobStore` configuration.
   - **Hosted provider testing in CI:** Use WireMock-style local HTTP fakes for OpenAI and Azure OpenAI (streaming, usage, tool calls, errors, timeouts, dimension mismatch) and an SDK-level fake for the Copilot SDK; live hosted-provider tests are optional and never an acceptance dependency.
   - **Local OCR memory footprint:** Optional Compose profile disabled by default (`Hemou:Ocr:Enabled=false`), isolated worker with concurrency 1, per-page/per-document deadlines, pixel/page limits, and offline language data with verified licenses.
 
