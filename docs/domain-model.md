@@ -1,0 +1,186 @@
+# Hemou: Domain Model and Clean Architecture Specification
+
+> Authoritative DDD + Clean Architecture specification for Hemou (`docs/PRD.md`). All backend milestones (M1–M10) follow this bounded-context map, aggregate design, layer structure, and architectural rules.
+
+---
+
+## 1. Architectural Style and Solution Layout
+
+Hemou is a **DDD + Clean Architecture modular monolith**. To keep project count manageable for learning while enforcing strict boundaries, the solution uses **layer projects** containing **bounded-context folders and namespaces**, guarded by automated architecture tests:
+
+| Project | Layer | Responsibility | Allowed Dependencies |
+| :--- | :--- | :--- | :--- |
+| `Hemou.SharedKernel` | Shared Kernel | Minimal cross-context primitives: `AggregateRoot`, `IDomainEvent`, `Result`, `DomainError`, `Principal`, `AccessControlList`, base strongly-typed IDs | None (.NET BCL only) |
+| `Hemou.Domain` | Domain | Bounded-context aggregates, entities, value objects, domain events, domain services, repository interfaces (`I*Repository`), domain invariants | `Hemou.SharedKernel` only (zero framework or vendor SDKs) |
+| `Hemou.Application` | Application | Commands, queries, mediator handlers, command validators, application ports (e.g., `IKnowledgeSourceConnector`, `IBlobStore`, `IDocumentParser`, `IUnitOfWork`), integration event contracts, pipeline behaviors | `Hemou.Domain`, `Hemou.SharedKernel`, permissive Mediator & validation abstractions |
+| `Hemou.Infrastructure` | Infrastructure | EF Core aggregate repositories (write side), Dapper/raw SQL query handlers (CQRS read side), DbUp SQL migrations (single schema owner), AI/Ollama/ONNX/Copilot SDK adapters, blob stores, parsers, Keycloak/HTTP clients | `Hemou.Application`, `Hemou.Domain`, `Hemou.SharedKernel` |
+| `Hemou.Api` | Presentation / Host | ASP.NET Core Minimal API endpoints, SSE streaming, ProblemDetails, auth/RBAC middleware, DI composition root, startup option validation (`ValidateOnStart`) | `Hemou.Application`, `Hemou.Infrastructure` (composition root only) |
+| `Hemou.Architecture.Tests` | Verification | Automated architecture tests (`NetArchTest` or `ArchUnitNET`, permissive license) enforcing inward dependency direction, Domain purity, and zero cross-context Domain/Application references | Test references to all projects |
+
+### Key Technical Decisions (Recorded as M1 ADRs)
+- **Migration from M0 `Hemou.Core`:** In M1 Commit C0, `Hemou.Core` is split into `Hemou.SharedKernel`, `Hemou.Domain`, and `Hemou.Application`. Existing seams move to their proper layer (e.g., `SourceLocator`, `KnowledgeSourceKind`, `IndexProfile` → Domain value objects; `IKnowledgeSourceConnector` → Application port).
+- **Mediator:** Uses the permissively licensed source-generated `Mediator` library (MIT; avoids MediatR v13+ commercial licensing) with pipeline behaviors for command validation, structured logging, and unit-of-work transaction management.
+- **CQRS Persistence:** Write side persists aggregates through EF Core + Npgsql repositories (`Pgvector.EntityFrameworkCore` where needed); read side (hybrid search, document library lists, audit viewer, dashboards) uses Dapper/raw SQL query handlers. **DbUp SQL scripts remain the single source of truth for schema migrations**; EF Core maps existing tables and never generates migrations.
+- **Domain & Integration Events:** Aggregates raise domain events dispatched after commit inside the same unit of work starting in M1. A **transactional outbox** for guaranteed integration-event delivery (required for tamper-evident audit and cross-context reliability) is introduced in M6.
+- **Validation Split:** Command/input shape validation lives in `Hemou.Application` (pipeline behavior); business invariants live inside `Hemou.Domain` aggregates; configuration validation stays on `ValidateOnStart`.
+
+---
+
+## 2. Bounded-Context Map
+
+```mermaid
+flowchart TB
+    SK[Shared Kernel<br/>Principal · AccessControlList · Result · DomainError · IDomainEvent]
+
+    subgraph Core["Core Domain Contexts"]
+        K[Knowledge<br/>Sources · Blobs · Ingestion · Documents<br/>Doc Intelligence · Revisions · Review]
+        R[Retrieval<br/>Index Profiles · Chunk Projections<br/>Hybrid Search · Reranker · Query Router]
+        C[Conversation<br/>Conversations · Messages<br/>Citations · Feedback]
+        W[Workflow<br/>Tools · Workflow Runs · Approvals]
+    end
+
+    subgraph Supporting["Supporting & Governance Contexts"]
+        ID[Identity & Access<br/>OIDC/JWT · RBAC · Principal Resolution]
+        A[Audit<br/>Hash-Chained Log · Verification · Redaction]
+        E[Evaluation<br/>Golden Sets · Eval Runs · Quality Gates]
+    end
+
+    subgraph TrackB["Track B Context"]
+        SW[Software Knowledge<br/>Git Repos · AST Symbols<br/>API Contracts · Service Graph]
+    end
+
+    K -->|Integration Events:<br/>DocumentIndexed / RevisionChanged / DocumentDeleted| R
+    SW -->|Integration Events:<br/>CodeIndexed / ApiSpecIndexed / GraphUpdated| R
+    C -->|Application Query Contract| R
+    C -->|Application Command Contract| W
+    ID -->|Principal / Policy Contract| K
+    ID -->|Principal / Policy Contract| R
+    ID -->|Principal / Policy Contract| C
+    ID -->|Principal / Policy Contract| W
+    K -.->|Audit Events| A
+    C -.->|Audit Events| A
+    W -.->|Audit Events| A
+    C -.->|Feedback Events| E
+    R -.->|Query Metrics| E
+    K -.->|Metadata Accuracy| E
+```
+
+### Why Software Knowledge (Track B) Is a Separate Bounded Context
+Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather than a sub-context inside Knowledge because:
+1. Its ubiquitous language (`Repository`, `CommitSha`, `CodeSymbol`, `ApiOperation`, `ServiceNode`, `ServiceEdge`, `BlastRadius`) is fundamentally different from engineering document control (`Drawing`, `TitleBlock`, `RevisionGroup`, `Certificate`, `ReviewItem`).
+2. Its sync lifecycle (Git commit-diff incremental sync, AST symbol extraction, dependency graph rebuilding) does not share invariants with engineering document ingestion or human metadata review.
+3. Keeping it separate prevents `Knowledge` aggregates from accumulating software-only state while letting both contexts feed `Retrieval` uniformly via index projections (`docs`, `code`, `api_specs`) and integration events.
+
+---
+
+## 3. Ubiquitous Language Glossary
+
+| Term | Context | Definition |
+| :--- | :--- | :--- |
+| **AccessControlList (ACL)** | Shared Kernel | Immutable set of allowed `Principal` entries (users, groups, roles); deny-by-default; never mutated by extracted document metadata. |
+| **StoredBlob** | Knowledge | Immutable original file bytes addressed by SHA-256 content hash, reference-counted until all referencing documents are deleted. |
+| **Document** | Knowledge | Managed knowledge artifact tracking processing level (`L0`–`L4`), status, content hash, parser/classifier/extractor versions, extracted metadata, and ACL. |
+| **RevisionGroup** | Knowledge | Logical grouping of documents sharing an identity key (e.g., drawing number + sheet), owning the single `CurrentDocumentId`. |
+| **ReviewItem** | Knowledge | Human-in-the-loop verification task for a low-confidence classification or extracted field; accepted corrections are versioned and immune to overwrite. |
+| **IngestionJob** | Knowledge | Durable, claimable unit of ingestion or re-processing work for one source, ensuring at most one active job per source. |
+| **ChunkProjection** | Retrieval | Read/search projection owned by Retrieval holding chunk text, locator, embedding vector, `tsvector`, denormalized `document_type`, `is_current_revision`, and ACL copy. **Not** an entity inside `Document`. |
+| **IndexProfile** | Retrieval | Named retrieval/indexing configuration (`docs`, `code`, `api_specs`) defining embedding model, dimensions, FTS config, chunking budget, and ranking weights. |
+| **Conversation** | Conversation | User-owned multi-turn Q&A session storing messages, verified `Citation` references, and optional answer `Feedback`. |
+| **WorkflowRun** | Workflow | Stateful, pause/resume multi-step agent execution coordinating read tools and approval-gated write tools. |
+| **ApprovalRequest** | Workflow | Expiring human decision gate for a proposed write action showing before/after diff, enforcing separation of duties and exactly-once execution via idempotency key. |
+| **AuditEntry** | Audit | Append-only, hash-chained record linking to the previous entry's SHA-256 hash to provide tamper evidence. |
+| **EvalRun** | Evaluation | Automated quality measurement run against a golden dataset computing faithfulness, recall, citation precision, and metadata accuracy. |
+| **Repository** | Software Knowledge | Tracked Git repository with commit sync cursor, branch, and repository-level ACL mapping. |
+| **ServiceGraph** | Software Knowledge | Directed dependency graph of `ServiceNode` and `ServiceEdge` entries (HTTP, gRPC, messaging, DB) supporting GraphRAG and blast-radius analysis. |
+
+---
+
+## 4. Aggregate Candidate Decisions
+
+| Candidate | Decision | Context | Rationale (One-Line) |
+| :--- | :--- | :--- | :--- |
+| `StoredBlob` | **Confirmed Aggregate Root** | Knowledge | Enforces content-addressed immutability and reference-count invariant before garbage collection. |
+| `Document` | **Confirmed Aggregate Root** | Knowledge | Enforces processing level/status transitions, version tracking, human-correction protection, and ACL-isolation invariant (chunks live outside in Retrieval). |
+| `IngestionJob` | **Confirmed Aggregate Root** | Knowledge | Enforces job state machine (`Queued` → `Running` → `Completed`/`Failed`), progress counters, and single-active-job-per-source rule. |
+| `RevisionGroup` | **Confirmed Aggregate Root** | Knowledge | Owns `CurrentDocumentId` as single source of truth so concurrent ingestion cannot create two current revisions. |
+| `ReviewItem` | **Confirmed Aggregate Root** | Knowledge | Enforces single resolution lifecycle (`Pending` → `Accepted`/`Corrected`/`Rejected`) and auditability of reviewer decisions. |
+| `FormatDefinition` / `DocumentTypeDefinition` | **Value Objects (Config)** | Knowledge | Configuration-driven value objects validated at startup (persisted admin snapshots added in M7). |
+| `Chunk` / Embeddings | **Read/Index Projection (Not Aggregate Entity)** | Retrieval | Owned by Retrieval as an atomically rebuilt projection; avoids loading thousands of chunks per `Document` aggregate. |
+| `Conversation` | **Confirmed Aggregate Root** | Conversation | Owns its `Message` entities, `Citation` value objects, and `Feedback` entries, enforcing per-user ownership. |
+| `WorkflowRun` | **Confirmed Aggregate Root** | Workflow | Owns step execution state and pause/resume transitions independently of approval lifecycle. |
+| `ApprovalRequest` | **Confirmed Aggregate Root** | Workflow | Enforces separation of duties, expiry, single decision transition, and exactly-once execution via `IdempotencyKey`. |
+| `AuditEntry` | **Confirmed Aggregate Root (Append-Only)** | Audit | Enforces immutability (no update/delete) and cryptographic `PreviousHash` → `EntryHash` chain continuity. |
+| `EvalRun` | **Confirmed Aggregate Root** | Evaluation | Owns its `EvalResult` items and threshold pass/fail verdict for a golden dataset run. |
+| `Repository` | **Confirmed Aggregate Root** | Software Knowledge | Owns Git sync cursor (`LastSyncedCommit`), branch, and repo ACL mapping (M8). |
+| `ServiceNode` / `ServiceEdge` | **Confirmed Aggregate Root (`ServiceNode` with outgoing edges)** | Software Knowledge | Keeps graph mutations bounded per service node while allowing recursive/AGE blast-radius queries on the read side (M10). |
+
+---
+
+## 5. Per-Context Domain Specification
+
+### 5.1 Knowledge Context (`M1`, `M2`, `M4`, `M7`)
+- **Aggregates:**
+  - `StoredBlob` (M1): root `StoredBlob`; VOs: `BlobHash` (SHA-256), `ByteSize`, `MimeType`. **Invariants:** hash matches content; cannot be deleted while `ReferenceCount > 0`.
+  - `Document` (M1, extended M2/M7): root `Document`; child entities: `ExtractedField` (M2); VOs: `DocumentId`, `SourceLocator`, `KnowledgeSourceKind`, `ProcessingLevel`, `DocumentStatus`, `ContentHash`, `DocumentTypeName`, `ExtractedFieldValue`, `BoundingBox`, `VersionStamp` (parser/classifier/extractor versions), `AccessControlList`. **Invariants:** ACL is non-empty (deny-by-default); metadata extraction can never mutate ACL; human-corrected `ExtractedField` cannot be overwritten by automated re-processing; invalid status transitions are rejected.
+  - `IngestionJob` (M1): root `IngestionJob`; VOs: `JobId`, `SourceName`, `JobStatus`, `ProgressCounters`. **Invariants:** at most one `Queued` or `Running` job per source; counters are non-negative and monotonic within a run.
+  - `RevisionGroup` (M2): root `RevisionGroup`; VOs: `RevisionIdentityKey`, `RevisionLabel`. **Invariants:** `CurrentDocumentId` points to exactly one highest-ranked valid revision; unrecognized revision labels never become current automatically.
+  - `ReviewItem` (M2): root `ReviewItem`; VOs: `ReviewDecision`, `ReviewStatus`. **Invariants:** a resolved item cannot be resolved again; `Corrected` decision requires a non-empty value and reviewer principal.
+- **Configuration Value Objects:** `FormatDefinition` (M1), `DocumentTypeDefinition` (M2), `FieldSchemaDefinition` (M2), `TitleBlockTemplate` (M2), `SourceDefinition` (M1).
+- **Domain Events:** `BlobStored`, `DocumentStoredAtL0`, `DocumentParsed`, `DocumentClassified`, `DocumentMetadataExtracted`, `DocumentAclUpdated`, `DocumentDeleted`, `RevisionCurrentChanged`, `ReviewItemCreated`, `ReviewItemResolved`, `IngestionJobCompleted`.
+- **Integration Events (published to Retrieval / Audit):** `DocumentReadyForIndexing`, `DocumentAclChanged`, `DocumentRevisionStatusChanged`, `DocumentRemovedFromIndex`, `MetadataCorrectionApplied`.
+- **Commands / Queries:** `StartIngestionJobCommand`, `ReprocessDocumentsCommand`, `UploadDocumentCommand` (M4), `SubmitReviewDecisionCommand` (M2); `ListDocumentsQuery`, `GetDocumentDetailQuery`, `GetDocumentPreviewQuery` (M3), `DownloadDocumentQuery`, `ListIngestionJobsQuery`, `ListReviewItemsQuery` (M2).
+- **Repositories:** `IStoredBlobRepository`, `IDocumentRepository`, `IIngestionJobRepository`, `IRevisionGroupRepository`, `IReviewItemRepository`.
+
+### 5.2 Retrieval Context (`M1` projection, `M3`, `M8`, `M9`, `M10`)
+- **Projections & Value Objects (no mutable business aggregate; CQRS index/query context):**
+  - `ChunkProjection` (M1/M3): owned by Retrieval; stores chunk text, `BlockLocator`, `IndexProfileName`, embedding vector, `embedding_model`, `fts_config`, `tsvector`, `AccessControlList`, `document_type`, `is_current_revision`. **Invariants:** vector length matches profile `EmbeddingDimensions`; rebuilt atomically per document; every query pre-filters `AccessControlList` in SQL before ranking.
+  - `IndexProfile` (M0/M1/M3/M8/M9): VO holding model, dimensions, FTS config, chunking budget, and hybrid weights (`docs`, `code`, `api_specs`).
+  - `QueryRoutingPlan` (M3 seam, M9 full): VO selecting target profiles, metadata filters, and structured-vs-hybrid execution.
+- **Domain/Application Services:** `IChunkIndexWriter` (atomic replace/delete/ACL-sync/revision-sync on Knowledge/Software Knowledge integration events), `IHybridSearchReadStore` (Dapper/raw SQL), `IMetadataQueryReadStore` (allow-listed parameterized Dapper query), `IReranker`, `IQueryRouter`.
+- **Queries:** `HybridSearchQuery` (M3), `StructuredMetadataQuery` (M3), `RouteQueryCommand`/`Query` (M9), `GraphAugmentedSearchQuery` (M10).
+
+### 5.3 Conversation Context (`M0` baseline, `M3`, `M4`, `M6`)
+- **Aggregates:**
+  - `Conversation` (M3, user-scoped M4): root `Conversation`; child entities: `Message`, `Feedback` (M6); VOs: `ConversationId`, `ConversationTitle`, `Citation` (doc id, title, doc number, revision, clause/section, page, bbox, chunk id), `FeedbackRating`. **Invariants:** only owner principal can read, rename, append, or delete; citations must reference chunk IDs actually returned by Retrieval; at most one `Feedback` per `(MessageId, UserPrincipal)`.
+- **Domain Events:** `ConversationCreated`, `MessageAppended`, `AnswerFeedbackRecorded` (M6).
+- **Integration Events:** `ChatTurnCompleted` (to Audit M6), `FeedbackSubmitted` (to Evaluation M6).
+- **Commands / Queries:** `StreamChatReplyCommand` (M0/M3), `RenameConversationCommand` (M3), `DeleteConversationCommand` (M3), `SubmitFeedbackCommand` (M6); `ListConversationsQuery` (M3), `GetConversationQuery` (M3).
+- **Repositories:** `IConversationRepository`.
+
+### 5.4 Workflow Context (`M4`, `M5`)
+- **Aggregates:**
+  - `WorkflowRun` (M5): root `WorkflowRun`; child entities: `WorkflowStep`; VOs: `WorkflowRunId`, `WorkflowStatus`, `SerializedAgentState`. **Invariants:** cannot resume a completed/cancelled run; pauses automatically when a write tool requires approval.
+  - `ApprovalRequest` (M5): root `ApprovalRequest`; VOs: `ApprovalId`, `IdempotencyKey`, `ActionDiff` (before/after), `ApprovalStatus`, `ExpiresAt`. **Invariants:** **executes at most once** (enforced by `IdempotencyKey` and state transition `Pending` → `Approved` → `Executed`); expired requests cannot be approved; requester cannot approve own request when separation-of-duties is enabled; rejected requests never execute.
+- **Value Objects:** `ToolDefinition` (M4: name, description, JSON schema, `Read`/`Write` classification, required JWT scopes).
+- **Domain Events:** `ReadToolExecuted` (M4), `WorkflowPausedForApproval` (M5), `ApprovalGranted` (M5), `ApprovalRejected` (M5), `WriteToolExecuted` (M5).
+- **Integration Events:** `ToolInvocationAudited` (M4/M6), `ApprovalDecisionAudited` (M5/M6), `ApprovalStatusChanged` (real-time UI M5).
+- **Commands / Queries:** `InvokeReadToolCommand` (M4), `StartWorkflowCommand` (M5), `DecideApprovalCommand` (M5: Approve, EditAndApprove, Reject); `ListPendingApprovalsQuery` (M5), `GetWorkflowRunQuery` (M5).
+- **Repositories:** `IWorkflowRunRepository`, `IApprovalRequestRepository`.
+
+### 5.5 Identity & Access Context (`M4`)
+- **Model:** Policy & principal resolution context (no local user-password store; Keycloak is the OIDC IdP).
+- **Value Objects / Contracts:** `AuthenticatedUser` (subject, username, roles, groups → `Principal` set), `HemouRole` (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), `AclOverrideRule`.
+- **Application Ports:** `ICurrentUserAccessor`, `IUserTokenAccessor` (for JWT pass-through / OBO in M4 tools; never logs tokens).
+- **Commands / Queries:** `GetCurrentUserProfileQuery` (M4), `UpdateDocumentAclOverrideCommand` (M4/M7).
+
+### 5.6 Audit Context (`M6`)
+- **Aggregates:**
+  - `AuditEntry` (M6): root `AuditEntry` (append-only); VOs: `AuditEntryId`, `SequenceNumber`, `AuditAction`, `ActorPrincipal`, `RedactedPayload`, `PreviousHash`, `EntryHash`. **Invariants:** strictly append-only (updates/deletes forbidden); `EntryHash = SHA-256(PreviousHash + canonical payload + timestamp + sequence)`; sensitive fields and document content are redacted before persistence.
+- **Domain Services:** `AuditChainVerifier` (recomputes hashes over a range to detect tampering).
+- **Commands / Queries:** `AppendAuditEntryCommand` (internal/outbox consumer), `VerifyAuditChainQuery`, `SearchAuditEntriesQuery` (Dapper read side), `ExportAuditLogQuery`.
+- **Repositories:** `IAuditEntryRepository` (append + range read only; no update/delete methods).
+
+### 5.7 Evaluation Context (`M6`)
+- **Aggregates:**
+  - `EvalRun` (M6): root `EvalRun`; child entities: `EvalResult`; VOs: `EvalRunId`, `DatasetVersion`, `MetricScores` (faithfulness, relevance, recall@10, precision, citation precision, metadata accuracy, latency, token cost), `EvalStatus`. **Invariants:** cannot finalize without all dataset items scored; pass/fail verdict is computed deterministically against configured PRD section 1.5 thresholds.
+- **Commands / Queries:** `StartEvalRunCommand`, `ExportEvalReportCommand`; `ListEvalRunsQuery`, `GetEvalRunDetailQuery`.
+- **Repositories:** `IEvalRunRepository`.
+
+### 5.8 Software Knowledge Context — Track B (`M8`, `M9`, `M10`)
+- **Aggregates:**
+  - `Repository` (M8): root `Repository`; VOs: `RepositoryId`, `GitRemoteUrl`, `BranchName`, `CommitSha`, `AccessControlList`. **Invariants:** incremental sync advances `LastSyncedCommit` only after atomic symbol indexing succeeds; ACL is non-empty.
+  - `ApiContract` (M9): root `ApiContract`; child entities: `ApiOperation`, `ApiEvent`, `ApiSchema`; VOs: `ContractFormat` (`OpenApi`, `AsyncApi`, `Protobuf`), `ContractVersion`. **Invariants:** parsed strictly without executing external `$ref` network calls.
+  - `ServiceNode` (M10): root `ServiceNode`; child entities: `ServiceEdge` (direction, protocol: `Http`/`Grpc`/`Messaging`/`Database`, contract ref); VOs: `ServiceName`, `EdgeKind`. **Invariants:** no self-duplicate identical edges; edges carry source evidence provenance.
+- **Integration Events:** `CodeSymbolsIndexed` (M8 → Retrieval `code` profile), `ApiContractsIndexed` (M9 → Retrieval `api_specs` profile), `ServiceGraphUpdated` (M10 → Retrieval GraphRAG).
+- **Commands / Queries:** `SyncGitRepositoryCommand` (M8), `IngestApiContractCommand` (M9), `RebuildServiceGraphCommand` (M10); `GetBlastRadiusQuery` (M10, recursive SQL / AGE read handler), `ListRepositoriesQuery` (M8), `ListApiOperationsQuery` (M9).
+- **Repositories:** `IRepositoryStore`, `IApiContractRepository`, `IServiceNodeRepository`.
