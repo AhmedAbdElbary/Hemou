@@ -85,7 +85,7 @@ The repository `AhmedAbdElbary/Hemou` must work as a **professional portfolio pr
 | Frontend | Modern Angular (standalone components, signals), streaming chat UI, document library, admin and approval screens |
 | Observability | OpenTelemetry (traces, metrics, logs), with the .NET Aspire Dashboard locally |
 | Packaging | Docker Compose for the full stack; every service is configured through environment variables |
-| Architecture style | Pragmatic DDD modular monolith with bounded contexts: Knowledge, Retrieval, Workflows, Audit, Identity, Admin |
+| Architecture style | DDD + Clean Architecture modular monolith with bounded contexts: Knowledge, Retrieval, Conversation, Workflow, Audit, Identity & Access, Evaluation, and Track B Software Knowledge (plus minimal Shared Kernel) |
 | Later options | Qdrant (vector store at scale), Apache AGE (graph queries), OCR container, vision models |
 
 The **current state** is Phase 0, on `develop`. It has the .NET API with SSE chat and a health check, config validation, ProblemDetails error handling, the Angular chat shell, and Docker with Postgres and Ollama.
@@ -264,6 +264,9 @@ Every document records its current level, the parser and extractor versions used
 ## 8. Data model overview (entities, not SQL)
 Source · IngestionJob · Blob · Document (level, status, type, metadata, revision group, current flag, parser versions, ACL) · DocumentVersion/Revision group · Chunk (content, locator, embedding, ACL, profile) · FormatDefinition · DocumentTypeDefinition (field schema, rules) · TitleBlockTemplate · ExtractedField (value, confidence, method, bbox, corrected-by) · ReviewItem · Conversation · Message · Citation · Feedback · ToolDefinition · WorkflowRun · ApprovalRequest · AuditEntry · EvalRun · EvalResult · (Track B) Repository · CodeSymbol · ApiOperation · ServiceNode · ServiceEdge.
 
+### Domain model
+The authoritative DDD bounded-context map, ubiquitous language glossary, aggregate boundaries, invariants, domain events, commands/queries, repositories, and integration events are defined in [docs/domain-model.md](domain-model.md).
+
 ---
 
 ## 9. API surface (endpoint groups)
@@ -284,11 +287,13 @@ Source · IngestionJob · Blob · Document (level, status, type, metadata, revis
 1. Keep changes small and reviewable. State the scope before editing, with planned files and exclusions. Changes over 5 production files or 200 lines need to be flagged in the PR.
 2. One class, record, enum or interface per `.cs` file. New private static methods go after the public methods. Never reorder existing members.
 3. No hardcoded settings. Use options with validation and `ValidateOnStart`.
-4. `Hemou.Core` has no vendor SDK references. Vendor code lives in `Hemou.Infrastructure`.
-5. Never log document content or tokens. Never expose internal URLs or exception text to clients.
-6. Treat document content and tool output as untrusted. Never execute file content.
-7. Commits use conventional commit messages, with no AI co-author trailers. Nothing is pushed without approval.
-8. Update `docs/` and the README in the same pull request as the behaviour change.
+4. Dependencies point inward only: `Api` -> `Application` -> `Domain`; `Infrastructure` -> `Application`/`Domain`. `Domain` has no framework or vendor SDK references. Vendor code lives in `Hemou.Infrastructure`.
+5. Aggregates are changed only through their own methods; invariants are enforced inside the aggregate. Every aggregate root is loaded and saved only through its repository.
+6. Contexts talk only through application contracts or integration events, never through another context's domain or tables. Architecture tests enforce layer direction and bounded-context isolation.
+7. Never log document content or tokens. Never expose internal URLs or exception text to clients.
+8. Treat document content and tool output as untrusted. Never execute file content.
+9. Commits use conventional commit messages, with no AI co-author trailers. Nothing is pushed without approval.
+10. Update `docs/` and the README in the same pull request as the behaviour change.
 
 ---
 
