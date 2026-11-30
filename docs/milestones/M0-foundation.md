@@ -9,13 +9,16 @@
 - **Goal and business value:** Establish a clean, runnable vertical slice of Hemou—a .NET 10 modular-monolith API streaming chat responses from local Ollama over SSE, an Angular standalone chat shell, and a Docker Compose local stack with PostgreSQL 17 + pgvector—proving end-to-end local AI execution before adding ingestion or retrieval.
 - **User stories covered:** Foundation enabler (no end-user PRD story completed yet; unblocks US-1 through US-7).
 - **Release tag:** `v0.1.0`
-- **In-scope PRD requirement IDs (primary owner):**
-  - `FR-CHAT-1` (SSE streaming with `delta`, `done`, `error` events; extended in M3, M4, M5 for `citation`, `tool_call`, `approval_required`)
-  - `NFR-SEC-1` (ProblemDetails error handling without internal details, strict CORS, input limits; extended in M1–M7)
-  - `NFR-CFG-1` (validated typed options at startup, no hardcoded settings; `docs/configuration.md` created in M1)
-  - `NFR-MAINT-1` (bounded-context project layout, one type per `.cs` file; enforced across all milestones)
-  - `PG-5` (conventional commits, semantic version tags, release workflow)
-  - `QA-5` (feature branch → PR to `develop` → review → release tag)
+- **In-scope PRD requirement IDs:**
+
+| PRD ID | Role in M0 | Status | Primary Owner / Remainder |
+| :--- | :--- | :--- | :--- |
+| `FR-CHAT-1` | SSE streaming (`delta`, `done`, `error`) | Done (base) | **M0** (extended in M3 `citation`, M4 `tool_call`, M5 `approval_required`) |
+| `NFR-MAINT-1` | Bounded-context layout, one type per `.cs` file | Done (base) | **M0** (enforced in all milestones; ADRs added from M1) |
+| `NFR-CFG-1` | Validated typed options with `ValidateOnStart` | Partial | **M1** (`docs/configuration.md` created in M1) |
+| `NFR-SEC-1` | ProblemDetails without internal details, strict CORS, input length limit | Partial | **M7** (OWASP ASVS L2 baseline & security headers in M7) |
+| `PG-5` | Release versioning plan (`v0.1.0`) | Partial | **M1** (early M0 commits non-conventional; CHANGELOG, `v0.1.0` tag at `00c4601`, and GitHub Release handled in M1) |
+| `QA-5` | Branching/release process defined | Partial | **M1** (M0 merged directly via cherry-pick/ours merge; M1 is first milestone delivered via PR to `develop`) |
 - **Out of scope:**
   - Document storage, blob store, parsing, chunking, or embeddings persistence (M1)
   - Document classification or metadata extraction (M2)
@@ -103,16 +106,16 @@ flowchart LR
 
 ## 5. Acceptance criteria
 
-All M0 acceptance criteria are **verified** as of `develop` (`00c4601`).
+Status reflects actual as-built verification on `develop` (`00c4601`):
 
 | AC ID | Given / When / Then | PRD IDs | Verification | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| **AC-M0-1** | **Given** `docker compose up` is running with `llama3.2:3b` and `qwen3-embedding:0.6b` pulled, **When** `GET /api/health/ai` is called, **Then** the API confirms chat and embedding reachability and returns HTTP 200 (or ProblemDetails on failure). | `NFR-SEC-1`, `NFR-CFG-1` | API / manual | Verified |
+| **AC-M0-1** | **Given** `docker compose up` is running with `qwen3-embedding:0.6b` pulled, **When** `GET /api/health/ai` is called, **Then** the API runs one embedding call against the configured embedding provider, validates the returned vector dimension against the configured 1024, and returns HTTP 200 (or ProblemDetails on failure). | `NFR-SEC-1`, `NFR-CFG-1` | API / manual | Verified |
 | **AC-M0-2** | **Given** a valid prompt in the Angular chat shell, **When** the user submits it, **Then** `POST /api/chat/stream` streams `delta` events and terminates with `done`, and the user can abort mid-stream via the Stop button. | `FR-CHAT-1` | Manual / Angular unit | Verified |
 | **AC-M0-3** | **Given** invalid input or an upstream AI failure, **When** an endpoint responds, **Then** it returns RFC 7807 ProblemDetails (or an SSE `error` event) without leaking stack traces, and the UI displays an error bubble. | `FR-CHAT-1`, `NFR-SEC-1` | API / Angular unit | Verified |
 | **AC-M0-4** | **Given** invalid or missing `Hemou:Ai`, `Hemou:Chat`, or `Hemou:Cors` options, **When** `Hemou.Api` starts, **Then** startup fails immediately via `ValidateOnStart`. | `NFR-CFG-1` | Manual | Verified |
 | **AC-M0-5** | **Given** the solution structure in `Hemou.slnx`, **When** dependencies are inspected, **Then** `Hemou.Core` has zero vendor SDK references and every `.cs` file defines one type. | `NFR-MAINT-1` | Manual / review | Verified |
-| **AC-M0-6** | **Given** the Phase 0 branch history, **When** merged to `develop` (`00c4601`), **Then** commits follow conventional format, no secrets are committed, and the baseline is ready to tag `v0.1.0`. | `PG-5`, `QA-5` | Manual / review | Verified |
+| **AC-M0-6** | **Given** the Phase 0 branch history on `develop` (`00c4601`), **When** release hygiene is checked, **Then** no secrets are committed; however, early commits predate conventional commits, M0 was merged directly rather than via PR, and CHANGELOG + `v0.1.0` tag/release remain pending for M1. | `PG-5`, `QA-5` | Manual / review | Partial |
 
 ---
 
