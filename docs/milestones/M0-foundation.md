@@ -1,6 +1,6 @@
 # M0: Foundation (As-Built Record)
 
-> **Status:** Complete and twice-reviewed on `develop` (`00c4601`). This document is a concise as-built record of Phase 0. Carry-over review items (L1–L7) are tracked into M1.
+> **Status:** Complete and twice-reviewed on `develop` (`00c4601`). This document is a concise as-built record of Phase 0. Its project layout (`Hemou.Core` / `Hemou.Infrastructure` / `Hemou.Api`) **predates the DDD + Clean Architecture decision** (`docs/domain-model.md`) and is migrated to `Hemou.SharedKernel`, `Hemou.Domain`, `Hemou.Application`, `Hemou.Infrastructure`, and `Hemou.Api` in M1 Commit C0 with zero behavior change. Carry-over review items (L1–L7) are also tracked into M1.
 
 ---
 
@@ -55,7 +55,21 @@ As-built commits already merged on `develop` (summarized by logical delivery sli
 
 ---
 
-## 4. Workflow
+## 4. Domain design
+
+> **Pre-DDD baseline note:** M0 was implemented before the DDD + Clean Architecture decision. Existing seams in `Hemou.Core` are migrated in M1 Commit C0 without changing runtime behavior:
+
+| M0 Type (`Hemou.Core`) | Target Layer & Context (M1 C0) | DDD Role |
+| :--- | :--- | :--- |
+| `SourceLocator`, `KnowledgeSourceKind` | `Hemou.Domain/Knowledge` | Value Objects |
+| `KnowledgeDocument` | Replaced/evolved into `Document` in `Hemou.Domain/Knowledge` | Aggregate Root |
+| `IKnowledgeSourceConnector` | `Hemou.Application/Knowledge` | Application Port |
+| `IndexProfile` | `Hemou.Domain/Retrieval` | Value Object |
+| `ChatRequest`, `ChatStreamEvent` | `Hemou.Application/Conversation` | Command / Stream DTO |
+
+---
+
+## 5. Workflow
 
 ### (a) As-Built Runtime Flow
 
@@ -104,7 +118,7 @@ flowchart LR
 
 ---
 
-## 5. Acceptance criteria
+## 6. Acceptance criteria
 
 Status reflects actual as-built verification on `develop` (`00c4601`):
 
@@ -119,7 +133,7 @@ Status reflects actual as-built verification on `develop` (`00c4601`):
 
 ---
 
-## 6. Pitfalls and security checks
+## 7. Pitfalls and security checks
 
 | Mistake | Consequence | Prevention |
 | :--- | :--- | :--- |
@@ -131,7 +145,7 @@ Status reflects actual as-built verification on `develop` (`00c4601`):
 
 ---
 
-## 7. Demo script and portfolio artifacts
+## 8. Demo script and portfolio artifacts
 
 - **Demo script (verified):**
   1. Start Postgres and Ollama via Docker Compose with `.env` populated.
@@ -143,14 +157,14 @@ Status reflects actual as-built verification on `develop` (`00c4601`):
 
 ---
 
-## 8. Risks and open questions
+## 9. Risks and open questions
 
 - **Carry-over items from Phase 0 reviews (L1–L7):** All seven items are explicitly scheduled into M1 Commit C1.
 - **Local RAM ceiling (~4.8 GB Docker RAM, CPU-only):** Ollama memory tuning (`L5`) is required in M1 so chat and embedding models coexist reliably without OOM.
 
 ---
 
-## 9. Effort estimate
+## 10. Effort estimate
 
 - **Actual / baseline effort:** ~12–16 hours (completed).
 - **File footprint (as-built):** ~19 backend `.cs` / config files, ~15 Angular source/spec files, 3 repo root config/compose files.
