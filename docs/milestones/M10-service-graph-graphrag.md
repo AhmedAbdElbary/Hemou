@@ -90,10 +90,10 @@ flowchart LR
 
 | Role | Responsibility |
 | :--- | :--- |
-| **Learner** | Learns static dependency graph extraction, cycle-safe Postgres recursive CTEs, ACL-safe GraphRAG expansion, and interactive blast-radius UX; drives C1–C5 and demos US-7 (`v1.0.0`) |
-| **Teacher / Coordinator** | Explains per-hop ACL filtering in graph traversal and why Postgres recursive CTEs beat premature graph-DB sprawl; audits M10 & `v1.0.0` release |
+| **Learner** | Learns static dependency graph extraction, cycle-safe Postgres recursive CTEs, ACL-safe GraphRAG expansion, and interactive blast-radius UX; drives C1–C5 and demos US-7 (`v0.11.0`) |
+| **Teacher / Coordinator** | Explains per-hop ACL filtering in graph traversal and why Postgres recursive CTEs beat premature graph-DB sprawl; audits M10 (`v0.11.0`) |
 | **Implementing agent** | Implements C1–C5 on `feature/m10-service-graph-graphrag` with extractor, recursive CTE, security, and Playwright US-7 tests |
-| **Reviewer** | Audits cycle termination, per-hop ACL enforcement (zero transitive existence leaks), evidence accuracy, and final `v1.0.0` portfolio completeness |
+| **Reviewer** | Audits cycle termination, per-hop ACL enforcement (zero transitive existence leaks), evidence accuracy, and M10 (`v0.11.0`) completeness |
 
 ---
 
