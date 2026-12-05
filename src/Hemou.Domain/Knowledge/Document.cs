@@ -47,7 +47,8 @@ public sealed class Document : AggregateRoot<Guid>
         BlobHash blobHash,
         ContentHash contentHash,
         AccessControlList acl,
-        DateTimeOffset nowUtc) : base(id)
+        DateTimeOffset nowUtc,
+        Guid? parentDocumentId = null) : base(id)
     {
         Source = source;
         ExternalId = externalId;
@@ -63,6 +64,7 @@ public sealed class Document : AggregateRoot<Guid>
         Status = DocumentStatus.Pending;
         DocumentType = "Generic";
         Acl = acl;
+        ParentDocumentId = parentDocumentId;
         CreatedAtUtc = nowUtc;
         UpdatedAtUtc = nowUtc;
         Version = 1;
@@ -97,6 +99,7 @@ public sealed class Document : AggregateRoot<Guid>
     public Guid? RevisionGroupId { get; private set; }
     public string? RevisionLabel { get; private set; }
     public bool IsCurrentRevision { get; private set; } = true;
+    public Guid? ParentDocumentId { get; private set; }
     public string? EmbeddingModel { get; private set; }
     public string? IndexProfile { get; private set; }
     public bool IsOutdated { get; private set; }
@@ -154,6 +157,80 @@ public sealed class Document : AggregateRoot<Guid>
 
         doc.RaiseDomainEvent(new DocumentStoredAtL0(doc.Id, doc.Source, doc.ExternalId, doc.BlobHash, timestamp));
         return doc;
+    }
+
+    public static Document StoreChildAtL0(
+        Guid id,
+        Guid parentDocumentId,
+        AccessControlList parentAcl,
+        string source,
+        string externalId,
+        string title,
+        string fileName,
+        string extension,
+        string declaredMimeType,
+        MimeType detectedMimeType,
+        ByteSize size,
+        BlobHash blobHash,
+        ContentHash contentHash,
+        AccessControlList? requestedAcl = null,
+        IReadOnlyList<string>? warnings = null,
+        DateTimeOffset? nowUtc = null)
+    {
+        if (id == Guid.Empty)
+            throw new ArgumentException("Document Id cannot be empty.", nameof(id));
+        if (parentDocumentId == Guid.Empty)
+            throw new ArgumentException("ParentDocumentId cannot be empty.", nameof(parentDocumentId));
+        ArgumentNullException.ThrowIfNull(parentAcl);
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(externalId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        ArgumentNullException.ThrowIfNull(detectedMimeType);
+        ArgumentNullException.ThrowIfNull(size);
+        ArgumentNullException.ThrowIfNull(blobHash);
+        ArgumentNullException.ThrowIfNull(contentHash);
+
+        var effectiveAcl = requestedAcl is null
+            ? AccessControlList.Create(parentAcl.AllowedPrincipals)
+            : EnsureChildAclDoesNotWidenParent(requestedAcl, parentAcl);
+
+        var timestamp = nowUtc ?? DateTimeOffset.UtcNow;
+        var doc = new Document(
+            id,
+            source.Trim(),
+            externalId.Trim(),
+            title.Trim(),
+            fileName.Trim(),
+            extension.Trim().ToLowerInvariant(),
+            declaredMimeType.Trim().ToLowerInvariant(),
+            detectedMimeType,
+            size,
+            blobHash,
+            contentHash,
+            effectiveAcl,
+            timestamp,
+            parentDocumentId);
+
+        if (warnings is { Count: > 0 })
+            doc._warnings = warnings.ToList();
+
+        doc.RaiseDomainEvent(new DocumentStoredAtL0(doc.Id, doc.Source, doc.ExternalId, doc.BlobHash, timestamp));
+        return doc;
+    }
+
+    public static AccessControlList EnsureChildAclDoesNotWidenParent(
+        AccessControlList childAcl,
+        AccessControlList parentAcl)
+    {
+        ArgumentNullException.ThrowIfNull(childAcl);
+        ArgumentNullException.ThrowIfNull(parentAcl);
+
+        var parentSet = parentAcl.AllowedPrincipals.ToHashSet();
+        if (childAcl.AllowedPrincipals.Any(p => !parentSet.Contains(p)))
+            throw new InvalidOperationException("Child document ACL cannot widen parent ACL.");
+
+        return AccessControlList.Create(childAcl.AllowedPrincipals);
     }
 
     public void MarkUnsupported(string? warning = null, DateTimeOffset? nowUtc = null)

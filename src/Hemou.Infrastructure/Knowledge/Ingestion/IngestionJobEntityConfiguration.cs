@@ -40,6 +40,7 @@ public sealed class IngestionJobEntityConfiguration : IEntityTypeConfiguration<I
         builder.Property(x => x.ErrorMessage).HasColumnName("error_message");
         builder.Property(x => x.CreatedBy).HasColumnName("created_by");
         builder.Property(x => x.TargetDocumentId).HasColumnName("target_document_id");
+        builder.Property(x => x.RetryCount).HasColumnName("retry_count").IsRequired();
         builder.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
 
         builder.Ignore(x => x.DomainEvents);

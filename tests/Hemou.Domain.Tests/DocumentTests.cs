@@ -64,6 +64,74 @@ public sealed class DocumentTests
         Assert.IsType<DocumentAclUpdated>(evt);
     }
 
+    [Fact]
+    public void StoreChildAtL0_CopiesParentAcl_AndRejectsWidening()
+    {
+        var parentId = Guid.NewGuid();
+        var parentAcl = AccessControlList.Create([
+            new Principal(PrincipalKind.Group, "engineering"),
+            new Principal(PrincipalKind.User, "alice")
+        ]);
+
+        var child = Document.StoreChildAtL0(
+            Guid.NewGuid(),
+            parentId,
+            parentAcl,
+            "docs-dev",
+            "archive.zip!/readme.md",
+            "readme",
+            "readme.md",
+            ".md",
+            "text/markdown",
+            MimeType.Parse("text/markdown"),
+            ByteSize.From(50),
+            SampleBlob,
+            SampleContent);
+
+        Assert.Equal(parentId, child.ParentDocumentId);
+        Assert.Equal(parentAcl.AllowedPrincipals.ToHashSet(), child.Acl.AllowedPrincipals.ToHashSet());
+
+        // Narrowing (subset of parent) is permitted
+        var narrowedAcl = AccessControlList.Create([new Principal(PrincipalKind.User, "alice")]);
+        var narrowedChild = Document.StoreChildAtL0(
+            Guid.NewGuid(),
+            parentId,
+            parentAcl,
+            "docs-dev",
+            "archive.zip!/secret.md",
+            "secret",
+            "secret.md",
+            ".md",
+            "text/markdown",
+            MimeType.Parse("text/markdown"),
+            ByteSize.From(50),
+            SampleBlob,
+            SampleContent,
+            narrowedAcl);
+        Assert.Single(narrowedChild.Acl.AllowedPrincipals);
+
+        // Widening beyond parent ACL must be rejected
+        var widenedAcl = AccessControlList.Create([
+            new Principal(PrincipalKind.Group, "engineering"),
+            new Principal(PrincipalKind.Role, "everyone")
+        ]);
+        Assert.Throws<InvalidOperationException>(() => Document.StoreChildAtL0(
+            Guid.NewGuid(),
+            parentId,
+            parentAcl,
+            "docs-dev",
+            "archive.zip!/wide.md",
+            "wide",
+            "wide.md",
+            ".md",
+            "text/markdown",
+            MimeType.Parse("text/markdown"),
+            ByteSize.From(50),
+            SampleBlob,
+            SampleContent,
+            widenedAcl));
+    }
+
     private static Document CreateSample() =>
         Document.StoreAtL0(
             Guid.NewGuid(),
