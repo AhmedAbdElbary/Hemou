@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Hemou.Application\Hemou.Application.csproj" />
     <ProjectReference Include="..\Hemou.Domain\Hemou.Domain.csproj" />
+    <ProjectReference Include="..\Hemou.ParseWorker\Hemou.ParseWorker.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Hemou.SharedKernel\Hemou.SharedKernel.csproj" />
   </ItemGroup>
 

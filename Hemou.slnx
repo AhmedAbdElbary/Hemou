@@ -58,6 +58,7 @@
     <Project Path="src/Hemou.Domain/Hemou.Domain.csproj" />
     <Project Path="src/Hemou.Infrastructure/Hemou.Infrastructure.csproj" />
     <Project Path="src/Hemou.MockInternalApi/Hemou.MockInternalApi.csproj" />
+    <Project Path="src/Hemou.ParseWorker/Hemou.ParseWorker.csproj" />
     <Project Path="src/Hemou.SharedKernel/Hemou.SharedKernel.csproj" />
   </Folder>
   <Folder Name="/tests/">

@@ -9,6 +9,7 @@ public sealed class LayerDependencyTests
     private static readonly Assembly DomainAssembly = typeof(Hemou.Domain.Knowledge.KnowledgeSourceKind).Assembly;
     private static readonly Assembly ApplicationAssembly = typeof(Hemou.Application.DependencyInjection).Assembly;
     private static readonly Assembly InfrastructureAssembly = typeof(Hemou.Infrastructure.Ai.AiProviderOptions).Assembly;
+    private static readonly Assembly ParseWorkerAssembly = typeof(Hemou.ParseWorker.DocxParser).Assembly;
 
     [Fact]
     public void SharedKernel_ShouldHaveNoDependenciesOnOuterLayers()
@@ -133,4 +134,25 @@ public sealed class LayerDependencyTests
         result.FailingTypeNames is { Count: > 0 }
             ? $"Architecture rule violated by: {string.Join(", ", result.FailingTypeNames)}"
             : "Architecture rule violated.";
+
+    [Fact]
+    public void ParseWorker_ShouldHaveNoNetworkOrDatabaseOrApiDependencies()
+    {
+        var result = Types.InAssembly(ParseWorkerAssembly)
+            .ShouldNot()
+            .HaveDependencyOnAny("Hemou.Api", "Hemou.Infrastructure", "System.Net.Http")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, FormatFailures(result));
+
+        var referenced = ParseWorkerAssembly.GetReferencedAssemblies()
+            .Select(a => a.Name ?? string.Empty)
+            .ToArray();
+
+        foreach (var forbidden in new[] { "Npgsql", "Microsoft.EntityFrameworkCore", "Microsoft.AspNetCore", "System.Net.Http" })
+        {
+            Assert.DoesNotContain(referenced, name =>
+                name.StartsWith(forbidden, StringComparison.OrdinalIgnoreCase));
+        }
+    }
 }
