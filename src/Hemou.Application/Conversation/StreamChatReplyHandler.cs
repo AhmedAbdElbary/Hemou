@@ -29,7 +29,8 @@ public sealed class StreamChatReplyHandler(
     IReadToolCatalog? readToolCatalog = null,
     IWorkflowToolCatalog? workflowToolCatalog = null,
     IIntegrationEventOutbox? outbox = null,
-    IPiiRedactor? piiRedactor = null)
+    IPiiRedactor? piiRedactor = null,
+    IPromptGuardrail? promptGuardrail = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
     private const string RedactedNotice = "[Content redacted: source access revoked]";
@@ -44,6 +45,16 @@ public sealed class StreamChatReplyHandler(
         // Deny-by-default when principals are empty
         if (principals.Length == 0)
             return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId);
+
+        if (promptGuardrail is not null)
+        {
+            var inputVerdict = promptGuardrail.EvaluateInput(command.Message);
+            if (inputVerdict.Status == GuardrailStatus.Blocked)
+            {
+                logger.LogWarning("Direct prompt injection blocked by guardrail: {Reason}", inputVerdict.Reason);
+                return StreamChatReplyResult.Abstained("Request blocked by prompt safety guardrail.", command.ModelId);
+            }
+        }
 
         var ownerPrincipal = principals[0];
         var ragSettings = ragSettingsProvider.GetSettings();
@@ -136,6 +147,21 @@ public sealed class StreamChatReplyHandler(
                     hit.Locator.BboxTop,
                     BuildSnippet(hit.Content)));
             }
+        }
+
+        if (promptGuardrail is not null && packedChunks.Count > 0)
+        {
+            var filtered = new List<PackedEvidenceChunk>(packedChunks.Count);
+            foreach (var chunk in packedChunks)
+            {
+                var verdict = promptGuardrail.EvaluateIndirectContent(chunk.Content);
+                if (verdict.Status == GuardrailStatus.Blocked)
+                    continue;
+                filtered.Add(verdict.Status == GuardrailStatus.Sanitized
+                    ? chunk with { Content = verdict.Text }
+                    : chunk);
+            }
+            packedChunks = filtered;
         }
 
         var budget = budgetAllocator.Allocate(

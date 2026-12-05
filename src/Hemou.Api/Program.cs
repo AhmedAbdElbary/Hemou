@@ -1,5 +1,6 @@
 using Hemou.Api.Configuration;
 using Hemou.Api.Endpoints;
+using Hemou.Api.Middleware;
 using Hemou.Application;
 using Hemou.Application.Conversation;
 using Hemou.Api;
@@ -23,6 +24,7 @@ using Hemou.Infrastructure.Knowledge.Revisions;
 using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
+using Hemou.Infrastructure.Security;
 using Mediator;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.Options;
@@ -39,6 +41,8 @@ builder.Services.AddHemouAi(builder.Configuration);
 builder.Services.AddHemouPersistence(builder.Configuration);
 builder.Services.AddHemouAuditAndOutbox(builder.Configuration);
 builder.Services.AddHemouObservability(builder.Configuration);
+builder.Services.AddHemouGuardrails(builder.Configuration);
+builder.Services.AddHemouSecurityHardening(builder.Configuration);
 builder.Services.AddHemouEvaluation(builder.Configuration);
 builder.Services.AddHemouKnowledgeStorage(builder.Configuration);
 builder.Services.AddHemouKnowledgeFormats(builder.Configuration);
@@ -99,10 +103,12 @@ app.Use(async (context, next) =>
     }
 });
 
+app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseStatusCodePages();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapIdentityEndpoints();
 app.MapIngestionEndpoints();
