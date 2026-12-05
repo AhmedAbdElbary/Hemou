@@ -54,7 +54,24 @@ This starts PostgreSQL, Ollama, Keycloak (imported `hemou` realm), `Hemou.MockIn
 
 ---
 
-## Features (M0–M4)
+## Features (M0–M7)
+
+- **Multi-Format Isolated Parsing, Safe ZIP & Optional OCR (M7, `v0.8.0`):**
+  - Out-of-process `Hemou.ParseWorker` with CPU/memory/timeout/temp-storage limits, zero network resolution, and cumulative compressed-Office XML budgets for `.docx`, `.xlsx`, `.pptx` (`DocumentFormat.OpenXml` MIT), `.csv`/`.tsv` (`CsvHelper`), `.json`/`.yaml`/`.xml`, `.html` (`AngleSharp` MIT), `.eml` (`MimeKit` MIT), and safe ZIP archives (`ZipArchiveHandler` with bomb & `../` path-traversal guards and inherited parent ACLs).
+  - Optional isolated Tesseract OCR worker (`--profile ocr`, disabled by default, concurrency 1) for scanned PDFs (`NeedsOcr`) and images (`.png`, `.jpg`, `.tiff`).
+- **Admin UI, OWASP ASVS L2 Hardening & Provider Portability (M7, `v0.8.0`, `US-6`):**
+  - Lazy-loaded Angular Admin UI (`/admin`, `Admin`-guarded) for sources, jobs/dead-letter retry, formats, document types/field schemas, templates, index profiles, AI providers/models (zero secret exposure), settings, and `US-6` reprocess triggers.
+  - Security headers middleware, per-user/IP rate limiting (`429` + `Retry-After`), `IPromptGuardrail` direct/indirect injection protection, Polly v8 resilience with keyword-only retrieval fallback during embedding outages, ACL-aware bounded caching, and config-only provider swapping (`Ollama` / `AzureOpenAI` / `OpenAI` / `CopilotSdk` chat-only; LocalFS / SeaweedFS `--profile s3`).
+
+### Optional Docker Compose Profiles (`s3`, `ocr`, `observability`)
+
+```bash
+# Enable Apache-2.0 SeaweedFS S3-compatible blob store
+docker compose --profile s3 up -d
+
+# Enable isolated concurrency-1 OCR worker (off by default for 4.8 GB RAM budget)
+docker compose --profile ocr up -d
+```
 
 - **OIDC/JWT Auth, RBAC & Authorized Read Tools (M4):** Keycloak OIDC/PKCE (`angular-auth-oidc-client`), 5 realm roles (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), persistent ACL overrides (`0008_document_acl_overrides.sql`), authenticated multipart upload (`POST /api/ingestion/uploads`) with magic-byte sniffing, `Hemou.MockInternalApi` enforcing JWT audience & scopes, read-only `Workflow` tools (`get_asset_details`, `list_work_orders`, `get_change_request`) using user-delegated token pass-through / RFC 8693 exchange, `tool_call` SSE events, and `Hemou.Security.Tests` (`QA-2`).
 - **Workflows, Human Approval Gates & Real-Time Status (M5, `v0.6.0`, US-5):**
@@ -108,7 +125,8 @@ dotnet run --project tools/Hemou.CorpusGenerator -- --CorpusGenerator:OutputPath
 | M3 | Hybrid search (HNSW + FTS + RRF + reranker) and cited answers | `v0.4.0` |
 | M4–M5 | Identity/Keycloak, workflows & human-in-the-loop approvals | `v0.5.0`–`v0.6.0` |
 | **M6** | **Transactional outbox, hash-chained audit, OpenTelemetry, feedback & evaluation (`observability` Compose profile)** | **`v0.7.0`** |
-| M7–M11 | Admin UI, security hardening, Track B code/GraphRAG, production readiness | `v0.8.0`–`v1.0.0` |
+| **M7** | **Multi-format isolated parsing, Admin UI (`US-6`), OWASP ASVS L2 hardening, resilience & provider portability** | **`v0.8.0`** |
+| M8–M11 | Track B code/GraphRAG, production readiness | `v0.9.0`–`v1.0.0` |
 
 ---
 

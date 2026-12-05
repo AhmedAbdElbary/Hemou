@@ -46,4 +46,10 @@ export const routes: Routes = [
     loadComponent: () =>
       import('./features/evaluation/eval-dashboard.component').then((m) => m.EvalDashboardComponent),
   },
+  {
+    path: 'admin',
+    canActivate: [roleGuard(['Admin'])],
+    loadComponent: () =>
+      import('./features/admin/admin-dashboard.component').then((m) => m.AdminDashboardComponent),
+  },
 ];
