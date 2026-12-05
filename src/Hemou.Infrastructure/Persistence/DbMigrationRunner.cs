@@ -17,32 +17,59 @@ public sealed class DbMigrationRunner(
 
         var connectionString = databaseOptions.Value.Hemou;
 
-        using (var conn = new NpgsqlConnection(connectionString))
+        using var lockConn = new NpgsqlConnection(connectionString);
+        lockConn.Open();
+
+        using (var lockCmd = new NpgsqlCommand("SELECT pg_advisory_lock(@LockKey);", lockConn))
         {
-            conn.Open();
-            using var cmd = new NpgsqlCommand("CREATE SCHEMA IF NOT EXISTS hemou_meta;", conn);
-            cmd.ExecuteNonQuery();
+            lockCmd.CommandTimeout = 0;
+            lockCmd.Parameters.AddWithValue("LockKey", AdvisoryLockKeys.DbMigrations);
+            lockCmd.ExecuteNonQuery();
         }
 
-        var upgrader = DeployChanges.To
-            .PostgresqlDatabase(connectionString)
-            .WithScriptsEmbeddedInAssembly(
-                typeof(DbMigrationRunner).Assembly,
-                name => name.Contains(".Persistence.Migrations.", StringComparison.Ordinal))
-            .JournalToPostgresqlTable("hemou_meta", "schemaversions")
-            .WithTransactionPerScript()
-            .LogTo(new ScriptNameUpgradeLog(logger))
-            .Build();
+        try
+        {
+            using (var cmd = new NpgsqlCommand("CREATE SCHEMA IF NOT EXISTS hemou_meta;", lockConn))
+            {
+                cmd.ExecuteNonQuery();
+            }
 
-        var scripts = upgrader.GetScriptsToExecute();
+            var upgrader = DeployChanges.To
+                .PostgresqlDatabase(connectionString)
+                .WithScriptsEmbeddedInAssembly(
+                    typeof(DbMigrationRunner).Assembly,
+                    name => name.Contains(".Persistence.Migrations.", StringComparison.Ordinal))
+                .JournalToPostgresqlTable("hemou_meta", "schemaversions")
+                .WithTransactionPerScript()
+                .LogTo(new ScriptNameUpgradeLog(logger))
+                .Build();
 
-        backupGate.Validate(scripts.Count > 0);
+            var scripts = upgrader.GetScriptsToExecute();
 
-        foreach (var script in scripts)
-            logger.LogInformation("Applying database migration script {ScriptName}", script.Name);
+            backupGate.Validate(scripts.Count > 0);
 
-        var result = upgrader.PerformUpgrade();
-        if (!result.Successful)
-            throw new InvalidOperationException("Database migration failed.", result.Error);
+            foreach (var script in scripts)
+                logger.LogInformation("Applying database migration script {ScriptName}", script.Name);
+
+            var result = upgrader.PerformUpgrade();
+            if (!result.Successful)
+                throw new InvalidOperationException("Database migration failed.", result.Error);
+        }
+        finally
+        {
+            try
+            {
+                if (lockConn.State == System.Data.ConnectionState.Open)
+                {
+                    using var unlockCmd = new NpgsqlCommand("SELECT pg_advisory_unlock(@LockKey);", lockConn);
+                    unlockCmd.Parameters.AddWithValue("LockKey", AdvisoryLockKeys.DbMigrations);
+                    unlockCmd.ExecuteNonQuery();
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to explicitly release migration advisory lock {LockKey}.", AdvisoryLockKeys.DbMigrations);
+            }
+        }
     }
 }

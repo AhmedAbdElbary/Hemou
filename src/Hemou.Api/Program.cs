@@ -120,19 +120,24 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-app.MapIdentityEndpoints();
-app.MapIngestionEndpoints();
-app.MapKnowledgeEndpoints();
-app.MapCodeEndpoints();
-app.MapApiContractEndpoints();
-app.MapGraphEndpoints();
-app.MapReviewEndpoints();
-app.MapConversationEndpoints();
-app.MapApprovalEndpoints();
-app.MapAuditEndpoints();
-app.MapEvaluationEndpoints();
-app.MapAdminEndpoints();
-app.MapPrivacyEndpoints();
+var runtimeOptions = RuntimeOptions.FromConfiguration(app.Configuration);
+if (runtimeOptions.RunsApi)
+{
+    app.MapIdentityEndpoints();
+    app.MapIngestionEndpoints();
+    app.MapKnowledgeEndpoints();
+    app.MapCodeEndpoints();
+    app.MapApiContractEndpoints();
+    app.MapGraphEndpoints();
+    app.MapReviewEndpoints();
+    app.MapConversationEndpoints();
+    app.MapApprovalEndpoints();
+    app.MapAuditEndpoints();
+    app.MapEvaluationEndpoints();
+    app.MapAdminEndpoints();
+    app.MapPrivacyEndpoints();
+}
+
 app.MapHealthEndpoints();
 
 ProductionConfigStartupValidator.EnsureValid(app.Configuration, app.Environment, app.Logger);

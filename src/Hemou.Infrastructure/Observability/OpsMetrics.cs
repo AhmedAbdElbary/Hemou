@@ -1,9 +1,11 @@
 using System.Diagnostics.Metrics;
 using Dapper;
 using Hemou.Application.Common.Behaviors;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Observability;
 
@@ -23,13 +25,18 @@ public sealed class OpsMetrics : BackgroundService
     public OpsMetrics(
         IDbConnectionFactory connectionFactory,
         ILogger<OpsMetrics> logger,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        IOptions<RuntimeOptions>? runtimeOptions = null)
     {
         _connectionFactory = connectionFactory;
         _logger = logger;
         _pollInterval = pollInterval ?? DefaultPollInterval;
 
-        _meter = new Meter(ObservabilityConstants.MeterName);
+        var roleTag = (runtimeOptions?.Value.Role ?? RuntimeRole.All).ToString().ToLowerInvariant();
+        _meter = new Meter(
+            ObservabilityConstants.MeterName,
+            version: null,
+            tags: [new KeyValuePair<string, object?>("hemou.runtime.role", roleTag)]);
         _meter.CreateObservableGauge(
             "hemou.outbox.pending_messages",
             () => Interlocked.Read(ref _pendingOutboxMessages),
