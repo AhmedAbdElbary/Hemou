@@ -44,29 +44,34 @@ public sealed class PostgresHybridSearchReadStore(
         await using var conn = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var tx = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
-        await ConfigureIterativeScanAsync(conn, tx, scanMode, efSearch, maxScanTuples, cancellationToken);
-
-        var vectorCandidates = await QueryVectorAsync(
-            conn,
-            tx,
-            request,
-            cancellationToken);
-
+        IReadOnlyList<RetrievalCandidate> vectorCandidates = [];
         var usedExactFallback = false;
-        if (vectorCandidates.Count < request.CandidateLimit)
+
+        if (request.QueryEmbedding is { Length: > 0 })
         {
-            await SetExactScanAsync(conn, tx, enabled: true, cancellationToken);
-            var exactCandidates = await QueryVectorAsync(
+            await ConfigureIterativeScanAsync(conn, tx, scanMode, efSearch, maxScanTuples, cancellationToken);
+
+            vectorCandidates = await QueryVectorAsync(
                 conn,
                 tx,
                 request,
                 cancellationToken);
-            await SetExactScanAsync(conn, tx, enabled: false, cancellationToken);
 
-            if (exactCandidates.Count > vectorCandidates.Count)
+            if (vectorCandidates.Count < request.CandidateLimit)
             {
-                vectorCandidates = exactCandidates;
-                usedExactFallback = true;
+                await SetExactScanAsync(conn, tx, enabled: true, cancellationToken);
+                var exactCandidates = await QueryVectorAsync(
+                    conn,
+                    tx,
+                    request,
+                    cancellationToken);
+                await SetExactScanAsync(conn, tx, enabled: false, cancellationToken);
+
+                if (exactCandidates.Count > vectorCandidates.Count)
+                {
+                    vectorCandidates = exactCandidates;
+                    usedExactFallback = true;
+                }
             }
         }
 

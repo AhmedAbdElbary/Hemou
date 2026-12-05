@@ -1,10 +1,13 @@
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Ingestion;
 
-public sealed class EfIngestionJobRepository(HemouWriteDbContext dbContext) : IIngestionJobRepository
+public sealed class EfIngestionJobRepository(
+    HemouWriteDbContext dbContext,
+    IOptions<IngestionOptions>? ingestionOptions = null) : IIngestionJobRepository
 {
     public async Task<IngestionJob?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
         await dbContext.Set<IngestionJob>()
@@ -149,10 +152,12 @@ public sealed class EfIngestionJobRepository(HemouWriteDbContext dbContext) : II
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken = default)
     {
+        var maxRetries = ingestionOptions?.Value.MaxJobRetries ?? 3;
         var affected = await dbContext.Database.ExecuteSqlInterpolatedAsync(
             $"""
             UPDATE knowledge.ingestion_jobs
-            SET status = 'Failed',
+            SET retry_count = retry_count + 1,
+                status = CASE WHEN retry_count + 1 >= {maxRetries} THEN 'DeadLettered' ELSE 'Failed' END,
                 error_message = {safeMessage},
                 completed_at = {nowUtc},
                 heartbeat_at = {nowUtc},

@@ -1,0 +1,253 @@
+using Hemou.Application.Common;
+using Hemou.Application.Knowledge;
+using Hemou.Application.Retrieval;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Knowledge;
+using Hemou.Domain.Retrieval;
+using Hemou.Infrastructure.Caching;
+using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Resilience;
+using Hemou.SharedKernel;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Hemou.Infrastructure.Tests;
+
+public sealed class ResilienceAndCachingTests
+{
+    [Fact]
+    public async Task BoundedEmbeddingCache_CachesByModelProfileHash_AndEvictsAtCapacity()
+    {
+        var inner = new CountingEmbeddingService();
+        var cache = new BoundedEmbeddingCache(
+            inner,
+            new FakeProfileProvider(),
+            Options.Create(new CachingOptions { EmbeddingCacheMaxEntries = 2 }));
+
+        // First call computes 2 entries
+        var r1 = await cache.EmbedAsync(["alpha", "beta"], "docs");
+        Assert.Equal(1, r1.CallCount);
+        Assert.Equal(1, inner.TotalCalls);
+
+        // Repeat call hits cache -> 0 inner calls
+        var r2 = await cache.EmbedAsync(["alpha", "beta"], "docs");
+        Assert.Equal(0, r2.CallCount);
+        Assert.Equal(1, inner.TotalCalls);
+
+        // Third distinct entry evicts one old entry (MaxEntries = 2)
+        await cache.EmbedAsync(["gamma"], "docs");
+        Assert.Equal(2, inner.TotalCalls);
+    }
+
+    [Fact]
+    public async Task PollyCircuitBreaker_OpensAfterFailures_AndShortCircuitsSubsequentCalls()
+    {
+        var pipelines = new HemouResiliencePipelines(Options.Create(new ResilienceOptions
+        {
+            RetryCount = 0,
+            BaseDelayMs = 10,
+            CircuitBreakerFailureRatio = 0.5,
+            BreakDurationSeconds = 30,
+            RequestTimeoutSeconds = 5
+        }));
+
+        var failingInner = new FailingEmbeddingService();
+        var cache = new BoundedEmbeddingCache(
+            failingInner,
+            new FakeProfileProvider(),
+            Options.Create(new CachingOptions { EmbeddingCacheMaxEntries = 10 }),
+            pipelines);
+
+        for (var i = 0; i < 3; i++)
+        {
+            await Assert.ThrowsAsync<HttpRequestException>(() => cache.EmbedAsync([$"q{i}"], "docs"));
+        }
+
+        // Circuit is now open -> BrokenCircuitException without invoking inner service!
+        var callsBefore = failingInner.Calls;
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => cache.EmbedAsync(["q_after"], "docs"));
+        Assert.Contains("BrokenCircuit", ex.GetType().Name);
+        Assert.Equal(callsBefore, failingInner.Calls);
+    }
+
+    [Fact]
+    public async Task HybridSearchQueryHandler_OnEmbeddingOutage_DegradesToKeywordOnlyFtsWithZeroVectorCalls()
+    {
+        var readStore = new RecordingReadStore();
+        var handler = new HybridSearchQueryHandler(
+            new FixedQueryRouter(),
+            new FailingEmbeddingService(),
+            readStore,
+            new FixedSettingsProvider(),
+            new RrfFusionRanker(),
+            new PassthroughReranker());
+
+        var result = await handler.Handle(
+            new HybridSearchQuery("centrifugal pump", ["group:eng"], TopK: 5),
+            CancellationToken.None);
+
+        Assert.Single(result.Hits);
+        Assert.Equal("Centrifugal pump P-101 maintenance", result.Hits[0].Content);
+        Assert.NotNull(readStore.LastRequest);
+        Assert.Empty(readStore.LastRequest!.QueryEmbedding);
+    }
+
+    [Fact]
+    public async Task AclAwareRetrievalCache_InvalidatesImmediatelyOnAclRevocation()
+    {
+        var retrievalCache = new AclAwareRetrievalCache(Options.Create(new CachingOptions
+        {
+            RetrievalCacheEnabled = true,
+            RetrievalCacheTtlSeconds = 60
+        }));
+
+        var docId = Guid.NewGuid();
+        var doc = Document.StoreAtL0(
+            docId,
+            "docs-dev",
+            "secret.md",
+            "Secret",
+            "secret.md",
+            ".md",
+            "text/markdown",
+            MimeType.Parse("text/markdown"),
+            ByteSize.From(100),
+            BlobHash.Parse(new string('a', 64)),
+            ContentHash.Parse(new string('b', 64)),
+            AccessControlList.Create([Principal.Parse("group:eng")]));
+
+        var hit = new HybridSearchHitDto(
+            Guid.NewGuid(),
+            docId,
+            0,
+            "Secret content",
+            new ChunkLocatorDto(1, null, null, null, null, null, null, null, null, null),
+            "Secret",
+            "Generic",
+            null,
+            true,
+            "docs-dev",
+            null,
+            0.85,
+            0.9,
+            null);
+
+        retrievalCache.Set("secret", ["group:eng"], "||False|", "docs", "embed", new HybridSearchResult([hit], false, false, false));
+        Assert.True(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", out var cached));
+        Assert.Single(cached!.Hits);
+
+        // Different principal cannot hit group:eng cache entry
+        Assert.False(retrievalCache.TryGet("secret", ["group:sales"], "||False|", "docs", "embed", out _));
+
+        // Revoke ACL via UpdateDocumentAclOverrideHandler -> invalidates cache immediately (0 stale leaks)
+        var aclHandler = new UpdateDocumentAclOverrideHandler(
+            new SingleDocRepo(doc),
+            new NoOpWriter(),
+            NullLogger<UpdateDocumentAclOverrideHandler>.Instance,
+            outbox: null,
+            retrievalCache: retrievalCache);
+
+        var res = await aclHandler.Handle(
+            new UpdateDocumentAclOverrideCommand(docId, ["group:admin"], "admin-user"),
+            CancellationToken.None);
+        Assert.True(res.IsSuccess);
+
+        Assert.False(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", out _));
+    }
+
+    private sealed class CountingEmbeddingService : IBatchEmbeddingService
+    {
+        public int TotalCalls { get; private set; }
+        public Task<EmbeddingBatchResult> EmbedAsync(IReadOnlyList<string> texts, string profileName, CancellationToken cancellationToken = default)
+        {
+            TotalCalls++;
+            var vectors = texts.Select(_ => new float[] { 1f, 0f, 0f, 0f }).ToList();
+            return Task.FromResult(new EmbeddingBatchResult(vectors, 1));
+        }
+    }
+
+    private sealed class FailingEmbeddingService : IBatchEmbeddingService
+    {
+        public int Calls { get; private set; }
+        public Task<EmbeddingBatchResult> EmbedAsync(IReadOnlyList<string> texts, string profileName, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            throw new HttpRequestException("Embedding service down");
+        }
+    }
+
+    private sealed class FakeProfileProvider : IIndexProfileProvider
+    {
+        private static readonly IndexProfileDescriptor Profile = new("docs", "qwen3-embedding:0.6b", 4, "english", 400, 600, 50);
+        public IndexProfileDescriptor Get(string name) => Profile;
+        public IReadOnlyList<IndexProfileDescriptor> ListAll() => [Profile];
+    }
+
+    private sealed class RecordingReadStore : IHybridSearchReadStore
+    {
+        public HybridReadStoreRequest? LastRequest { get; private set; }
+
+        public Task<HybridCandidateBatch> SearchCandidatesAsync(HybridReadStoreRequest request, CancellationToken cancellationToken = default)
+        {
+            LastRequest = request;
+            var ftsHit = new RetrievalCandidate(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                0,
+                "Centrifugal pump P-101 maintenance",
+                new ChunkLocator(1),
+                "Pump Manual",
+                "Generic",
+                null,
+                true,
+                "docs-dev",
+                null,
+                0.85,
+                0.85,
+                null);
+            return Task.FromResult(new HybridCandidateBatch([], [ftsHit], false));
+        }
+    }
+
+    private sealed class FixedQueryRouter : IQueryRouter
+    {
+        public QueryRoutingPlan Route(string queryText, RetrievalFilter? filter = null) =>
+            new("docs", filter ?? RetrievalFilter.Default);
+    }
+
+    private sealed class FixedSettingsProvider : IRetrievalSettingsProvider
+    {
+        public ProfileRetrievalSettings GetForProfile(string profileName) =>
+            new(0.5, 0.5, 60, 20, 10, "strict_order", 1000, 40);
+
+        public int GetStructuredMaxRows() => 100;
+    }
+
+    private sealed class PassthroughReranker : IReranker
+    {
+        public Task<RerankOutcome> RerankAsync(string query, IReadOnlyList<RetrievalCandidate> candidates, int topK, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new RerankOutcome(candidates.Take(topK).ToArray(), false, false));
+    }
+
+    private sealed class SingleDocRepo(Document doc) : IDocumentRepository
+    {
+        public Task<Document?> GetAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult<Document?>(id == doc.Id ? doc : null);
+        public Task<Document?> GetBySourceAndExternalIdAsync(string source, string externalId, CancellationToken cancellationToken = default) => Task.FromResult<Document?>(null);
+        public Task<IReadOnlyList<Document>> ListBySourceAsync(string source, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<Document>>([]);
+        public Task<IReadOnlyList<Document>> ListByRevisionGroupAsync(Guid revisionGroupId, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<Document>>([]);
+        public Task<IReadOnlyList<Document>> ListForReprocessAsync(string? source, bool onlyOutdated, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<Document>>([]);
+        public Task<Document> ReloadFreshAsync(Document document, CancellationToken cancellationToken = default) => Task.FromResult(document);
+        public void Add(Document document) { }
+        public void Remove(Document document) { }
+    }
+
+    private sealed class NoOpWriter : IRetrievalProjectionWriter
+    {
+        public Task ReplaceDocumentChunksAsync(Guid documentId, IReadOnlyList<ChunkProjectionInput> chunks, IReadOnlyCollection<string> allowedPrincipals, string profileName, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UpdateDocumentAclAsync(Guid documentId, IReadOnlyCollection<string> allowedPrincipals, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UpdateRevisionStatusAsync(IReadOnlyCollection<Guid> documentIds, bool isCurrentRevision, string? documentType = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task DeleteDocumentChunksAsync(Guid documentId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UpsertDocumentMetadataAsync(DocumentMetadataProjectionInput metadata, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task DeleteDocumentMetadataAsync(Guid documentId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+}

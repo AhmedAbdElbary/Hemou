@@ -1,6 +1,7 @@
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Retrieval;
 using Mediator;
+using Microsoft.Extensions.Logging;
 
 namespace Hemou.Application.Retrieval;
 
@@ -10,7 +11,10 @@ public sealed class HybridSearchQueryHandler(
     IHybridSearchReadStore readStore,
     IRetrievalSettingsProvider settingsProvider,
     RrfFusionRanker ranker,
-    IReranker reranker)
+    IReranker reranker,
+    IRetrievalCache? retrievalCache = null,
+    IIndexProfileProvider? profileProvider = null,
+    ILogger<HybridSearchQueryHandler>? logger = null)
     : IQueryHandler<HybridSearchQuery, HybridSearchResult>
 {
     public async ValueTask<HybridSearchResult> Handle(
@@ -30,16 +34,36 @@ public sealed class HybridSearchQueryHandler(
 
         var plan = queryRouter.Route(query.Query, filter);
         var settings = settingsProvider.GetForProfile(plan.TargetProfile);
+        var embeddingModel = profileProvider?.Get(plan.TargetProfile).EmbeddingModel ?? "default";
+        var filterKey = $"{filter.DocumentType}|{filter.Source}|{filter.IncludeSuperseded}|{query.TopK}";
 
-        var embedResult = await embeddingService.EmbedAsync(
-            [query.Query],
-            plan.TargetProfile,
-            cancellationToken);
+        if (retrievalCache is not null &&
+            retrievalCache.TryGet(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, out var cached) &&
+            cached is not null)
+        {
+            return cached;
+        }
+
+        float[] queryEmbedding = [];
+        try
+        {
+            var embedResult = await embeddingService.EmbedAsync(
+                [query.Query],
+                plan.TargetProfile,
+                cancellationToken);
+            if (embedResult.Vectors.Count > 0)
+                queryEmbedding = embedResult.Vectors[0];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Embedding provider unavailable; degrading to authorized keyword-only FTS retrieval.");
+            queryEmbedding = [];
+        }
 
         var batch = await readStore.SearchCandidatesAsync(
             new HybridReadStoreRequest(
                 query.Query,
-                embedResult.Vectors[0],
+                queryEmbedding,
                 plan.TargetProfile,
                 query.CallerPrincipals,
                 plan.Filter,
@@ -53,7 +77,7 @@ public sealed class HybridSearchQueryHandler(
         var fused = ranker.Fuse(
             batch.VectorCandidates,
             batch.FtsCandidates,
-            settings.VectorWeight,
+            queryEmbedding.Length == 0 ? 0.0 : settings.VectorWeight,
             settings.FtsWeight,
             settings.RrfK,
             topK: null);
@@ -65,11 +89,16 @@ public sealed class HybridSearchQueryHandler(
             cancellationToken);
 
         var hits = rerankOutcome.Candidates.Select(MapToHit).ToArray();
-        return new HybridSearchResult(
+        var result = new HybridSearchResult(
             hits,
             batch.UsedExactFallback,
             rerankOutcome.Reranked,
             rerankOutcome.TimedOut);
+
+        if (queryEmbedding.Length > 0)
+            retrievalCache?.Set(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, result);
+
+        return result;
     }
 
     private static HybridSearchHitDto MapToHit(RetrievalCandidate candidate) =>
