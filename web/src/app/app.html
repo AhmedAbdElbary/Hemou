@@ -13,6 +13,7 @@
       <a routerLink="/jobs" routerLinkActive="active">{{ i18n.t('nav.jobs') }}</a>
     }
     @if (canAccessAudit()) {
+      <a routerLink="/admin" routerLinkActive="active">Admin</a>
       <a routerLink="/audit" routerLinkActive="active">Audit</a>
       <a routerLink="/evaluation" routerLinkActive="active">Evaluation</a>
     }
