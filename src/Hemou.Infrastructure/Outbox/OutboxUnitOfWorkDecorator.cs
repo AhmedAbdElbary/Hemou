@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dapper;
 using Hemou.Application.Common;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Persistence;
 using Hemou.SharedKernel;
 
@@ -9,7 +10,8 @@ namespace Hemou.Infrastructure.Outbox;
 public sealed class OutboxUnitOfWorkDecorator(
     IUnitOfWork inner,
     IIntegrationEventOutbox outbox,
-    IDbSession dbSession) : IUnitOfWork, IDisposable, IAsyncDisposable
+    IDbSession dbSession,
+    IRetrievalCache? retrievalCache = null) : IUnitOfWork, IDisposable, IAsyncDisposable
 {
     private const string InsertOutboxSql = """
         INSERT INTO hemou_meta.outbox_messages (
@@ -66,6 +68,7 @@ public sealed class OutboxUnitOfWorkDecorator(
         }
 
         await inner.CommitAsync(cancellationToken);
+        retrievalCache?.InvalidateAll();
     }
 
     public Task RollbackAsync(CancellationToken cancellationToken = default)

@@ -1,3 +1,4 @@
+using Hemou.Application.Admin;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Retrieval;
 using Mediator;
@@ -14,7 +15,8 @@ public sealed class HybridSearchQueryHandler(
     IReranker reranker,
     IRetrievalCache? retrievalCache = null,
     IIndexProfileProvider? profileProvider = null,
-    ILogger<HybridSearchQueryHandler>? logger = null)
+    ILogger<HybridSearchQueryHandler>? logger = null,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null)
     : IQueryHandler<HybridSearchQuery, HybridSearchResult>
 {
     public async ValueTask<HybridSearchResult> Handle(
@@ -34,11 +36,13 @@ public sealed class HybridSearchQueryHandler(
 
         var plan = queryRouter.Route(query.Query, filter);
         var settings = settingsProvider.GetForProfile(plan.TargetProfile);
-        var embeddingModel = profileProvider?.Get(plan.TargetProfile).EmbeddingModel ?? "default";
+        var profile = profileProvider?.Get(plan.TargetProfile);
+        var embeddingModel = profile?.EmbeddingModel ?? "default";
+        var indexVersion = $"{profile?.EmbeddingDimensions ?? 0}:{snapshotProvider?.Current.Version ?? 0}";
         var filterKey = $"{filter.DocumentType}|{filter.Source}|{filter.IncludeSuperseded}|{query.TopK}";
 
         if (retrievalCache is not null &&
-            retrievalCache.TryGet(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, out var cached) &&
+            retrievalCache.TryGet(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, indexVersion, out var cached) &&
             cached is not null)
         {
             return cached;
@@ -96,7 +100,7 @@ public sealed class HybridSearchQueryHandler(
             rerankOutcome.TimedOut);
 
         if (queryEmbedding.Length > 0)
-            retrievalCache?.Set(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, result);
+            retrievalCache?.Set(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, indexVersion, result);
 
         return result;
     }

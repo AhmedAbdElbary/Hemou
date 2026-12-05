@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.SharedKernel;
 using Mediator;
 
@@ -10,7 +11,8 @@ public sealed class UpsertAdminSourceHandler(
     IAdminConfigurationRepository repository,
     IAdminConfigurationSnapshotProvider snapshotProvider,
     IUnitOfWork unitOfWork,
-    IIntegrationEventOutbox outbox)
+    IIntegrationEventOutbox outbox,
+    IRetrievalCache? retrievalCache = null)
     : ICommandHandler<UpsertAdminSourceCommand, Result<AdminSourceDto>>
 {
     public async ValueTask<Result<AdminSourceDto>> Handle(UpsertAdminSourceCommand command, CancellationToken cancellationToken)
@@ -26,6 +28,7 @@ public sealed class UpsertAdminSourceHandler(
         }
 
         var trimmedName = command.Name.Trim();
+        retrievalCache?.InvalidateAll();
         await unitOfWork.BeginAsync(cancellationToken);
         try
         {
@@ -42,6 +45,7 @@ public sealed class UpsertAdminSourceHandler(
 
             await unitOfWork.CommitAsync(cancellationToken);
             await snapshotProvider.RefreshAsync(cancellationToken);
+            retrievalCache?.InvalidateAll();
             return Result.Success(dto);
         }
         catch

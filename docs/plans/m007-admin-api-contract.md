@@ -266,4 +266,7 @@
   - The snapshot refreshes immediately after any successful Admin commit and periodically (every 30s by default) for multi-instance safety.
 - **Restart-Required Changes:**
   - `ai-providers` and `index-profiles` are persisted and audited immediately, and take effect on service restart (changing an `index-profile` embedding model/dimensions requires re-indexing so the vector space never drifts silently).
+- **Retrieval Cache (`AclAwareRetrievalCache`):**
+  - The invalidation epoch is per-instance (in-memory) and bumped both before projection/source-ACL writes and after transaction commit (`CacheInvalidatingRetrievalProjectionWriter` + `OutboxUnitOfWorkDecorator` + `UpsertAdminSourceHandler`).
+  - `Hemou:Caching:RetrievalCacheEnabled` defaults to `false` so multi-instance deployments do not serve stale cross-instance entries unless explicitly enabled for single-instance setups.
 

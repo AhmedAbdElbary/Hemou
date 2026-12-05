@@ -24,6 +24,7 @@ public sealed class AclAwareRetrievalCache(
         string filterKey,
         string profileName,
         string embeddingModel,
+        string indexVersion,
         out HybridSearchResult? result)
     {
         result = null;
@@ -31,7 +32,7 @@ public sealed class AclAwareRetrievalCache(
         if (!enabled || callerPrincipals.Count == 0)
             return false;
 
-        var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, Interlocked.Read(ref _aclEpoch));
+        var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, indexVersion, Interlocked.Read(ref _aclEpoch));
         if (!_entries.TryGetValue(key, out var entry))
             return false;
 
@@ -51,6 +52,7 @@ public sealed class AclAwareRetrievalCache(
         string filterKey,
         string profileName,
         string embeddingModel,
+        string indexVersion,
         HybridSearchResult result)
     {
         var live = snapshotProvider?.Current.Settings;
@@ -60,7 +62,7 @@ public sealed class AclAwareRetrievalCache(
 
         var ttlSeconds = live?.RetrievalCacheTtlSeconds ?? options.Value.RetrievalCacheTtlSeconds;
         var ttl = TimeSpan.FromSeconds(Math.Max(1, ttlSeconds));
-        var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, Interlocked.Read(ref _aclEpoch));
+        var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, indexVersion, Interlocked.Read(ref _aclEpoch));
         var entry = new CacheEntry(result, _time.GetUtcNow().Add(ttl));
 
         if (_entries.TryAdd(key, entry))
@@ -87,10 +89,11 @@ public sealed class AclAwareRetrievalCache(
         string filterKey,
         string profileName,
         string embeddingModel,
+        string indexVersion,
         long epoch)
     {
         var sortedPrincipals = string.Join(",", callerPrincipals.OrderBy(p => p, StringComparer.Ordinal));
-        var raw = $"{epoch}|{profileName}|{embeddingModel}|{sortedPrincipals}|{filterKey}|{query.Trim()}";
+        var raw = $"{epoch}|{indexVersion}|{profileName}|{embeddingModel}|{sortedPrincipals}|{filterKey}|{query.Trim()}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 

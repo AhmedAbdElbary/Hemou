@@ -1,3 +1,5 @@
+using Hemou.Application.Admin;
+using Hemou.Application.Admin.Commands;
 using Hemou.Application.Common;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Retrieval;
@@ -6,6 +8,8 @@ using Hemou.Domain.Knowledge;
 using Hemou.Domain.Retrieval;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Outbox;
+using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Resilience;
 using Hemou.SharedKernel;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -132,27 +136,101 @@ public sealed class ResilienceAndCachingTests
             0.9,
             null);
 
-        retrievalCache.Set("secret", ["group:eng"], "||False|", "docs", "embed", new HybridSearchResult([hit], false, false, false));
-        Assert.True(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", out var cached));
+        retrievalCache.Set("secret", ["group:eng"], "||False|", "docs", "embed", "1024:1", new HybridSearchResult([hit], false, false, false));
+        Assert.True(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", "1024:1", out var cached));
         Assert.Single(cached!.Hits);
 
-        // Different principal cannot hit group:eng cache entry
-        Assert.False(retrievalCache.TryGet("secret", ["group:sales"], "||False|", "docs", "embed", out _));
+        // Different indexVersion or principal cannot hit cache entry
+        Assert.False(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", "1024:2", out _));
+        Assert.False(retrievalCache.TryGet("secret", ["group:sales"], "||False|", "docs", "embed", "1024:1", out _));
 
-        // Revoke ACL via UpdateDocumentAclOverrideHandler -> invalidates cache immediately (0 stale leaks)
+        // Revoke ACL via CacheInvalidatingRetrievalProjectionWriter -> invalidates cache immediately (0 stale leaks)
+        var writer = new CacheInvalidatingRetrievalProjectionWriter(new NoOpWriter(), retrievalCache);
         var aclHandler = new UpdateDocumentAclOverrideHandler(
             new SingleDocRepo(doc),
-            new NoOpWriter(),
-            NullLogger<UpdateDocumentAclOverrideHandler>.Instance,
-            outbox: null,
-            retrievalCache: retrievalCache);
+            writer,
+            NullLogger<UpdateDocumentAclOverrideHandler>.Instance);
 
         var res = await aclHandler.Handle(
             new UpdateDocumentAclOverrideCommand(docId, ["group:admin"], "admin-user"),
             CancellationToken.None);
         Assert.True(res.IsSuccess);
 
-        Assert.False(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", out _));
+        Assert.False(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+    }
+
+    [Fact]
+    public async Task RetrievalCache_InvalidatesOnAdminSourceAclRevocation_AndDocumentReprocess()
+    {
+        var cache = new AclAwareRetrievalCache(Options.Create(new CachingOptions
+        {
+            RetrievalCacheEnabled = true,
+            RetrievalCacheTtlSeconds = 60
+        }));
+
+        var sampleResult = new HybridSearchResult([], false, false, false);
+
+        // (1) Revoking a principal via UpsertAdminSourceHandler -> 0 stale hits
+        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        Assert.True(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+
+        var sourceHandler = new UpsertAdminSourceHandler(
+            new FakeAdminRepo(),
+            new NoOpSnapshotProvider(),
+            new FakeUow(cache),
+            new FakeOutbox(),
+            cache);
+
+        var srcRes = await sourceHandler.Handle(
+            new UpsertAdminSourceCommand(
+                "docs-dev",
+                new AdminSourceDto("docs-dev", "Document", ".", "docs", ["group:admin"], true, DateTimeOffset.UtcNow),
+                "admin-1"),
+            CancellationToken.None);
+        Assert.True(srcRes.IsSuccess);
+        Assert.False(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+
+        // (2) Reprocessing / deleting / revision flip via CacheInvalidatingRetrievalProjectionWriter -> 0 stale hits
+        var writer = new CacheInvalidatingRetrievalProjectionWriter(new NoOpWriter(), cache);
+        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        await writer.ReplaceDocumentChunksAsync(Guid.NewGuid(), [], ["group:eng"], "docs");
+        Assert.False(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+
+        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        await writer.UpdateRevisionStatusAsync([Guid.NewGuid()], false);
+        Assert.False(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+
+        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        await writer.DeleteDocumentChunksAsync(Guid.NewGuid());
+        Assert.False(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+    }
+
+    [Fact]
+    public async Task RetrievalCache_CommitInvalidateRace_PreCommitCachedEntryIsInvalidatedAfterCommit()
+    {
+        var cache = new AclAwareRetrievalCache(Options.Create(new CachingOptions
+        {
+            RetrievalCacheEnabled = true,
+            RetrievalCacheTtlSeconds = 60
+        }));
+
+        var preCommitResult = new HybridSearchResult([], false, false, false);
+        var writer = new CacheInvalidatingRetrievalProjectionWriter(new NoOpWriter(), cache);
+        var uow = new HookedCommitUow(
+            onBeforeCommit: () =>
+            {
+                // Simulate a concurrent query reading pre-commit DB state and caching it BEFORE CommitAsync completes
+                cache.Set("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", preCommitResult);
+                Assert.True(cache.TryGet("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+            },
+            onAfterCommit: () => cache.InvalidateAll());
+
+        await uow.BeginAsync();
+        await writer.UpdateDocumentAclAsync(Guid.NewGuid(), ["group:admin"]);
+        await uow.CommitAsync();
+
+        // Post-commit epoch bump invalidated the pre-commit cached entry -> 0 stale hits
+        Assert.False(cache.TryGet("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
     }
 
     private sealed class CountingEmbeddingService : IBatchEmbeddingService
@@ -249,5 +327,48 @@ public sealed class ResilienceAndCachingTests
         public Task DeleteDocumentChunksAsync(Guid documentId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task UpsertDocumentMetadataAsync(DocumentMetadataProjectionInput metadata, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task DeleteDocumentMetadataAsync(Guid documentId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeAdminRepo : IAdminConfigurationRepository
+    {
+        public Task<(AdminSourceDto Dto, bool Changed)> UpsertSourceAsync(string name, AdminSourceDto dto, CancellationToken ct = default) => Task.FromResult((dto with { Name = name }, true));
+        public Task<(AdminJobDto? Job, int StatusCode, string? Error)> RetryJobAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<(AdminFormatDto Dto, bool Changed)> UpsertFormatAsync(string name, AdminFormatDto dto, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<(AdminDocumentTypeDto Dto, bool Changed)> UpsertDocumentTypeAsync(string name, AdminDocumentTypeDto dto, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<(AdminTemplateDto Dto, bool Changed)> UpsertTemplateAsync(string id, AdminTemplateDto dto, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<(AdminIndexProfileDto Dto, bool Changed)> UpsertIndexProfileAsync(string name, AdminIndexProfileDto dto, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<(AdminAiProviderDto Dto, bool Changed)> UpsertAiProviderAsync(string id, AdminAiProviderUpsertRequest req, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<(AdminSettingsDto Dto, bool Changed)> UpdateSettingsAsync(AdminSettingsDto dto, CancellationToken ct = default) => throw new NotImplementedException();
+    }
+
+    private sealed class NoOpSnapshotProvider : IAdminConfigurationSnapshotProvider
+    {
+        public AdminConfigurationSnapshot Current { get; } = new(1, [], [], [], [], null);
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeUow(IRetrievalCache cache) : IUnitOfWork
+    {
+        public Task BeginAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(1);
+        public Task CommitAsync(CancellationToken cancellationToken = default) { cache.InvalidateAll(); return Task.CompletedTask; }
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public IReadOnlyCollection<IDomainEvent> CollectAndClearDomainEvents() => [];
+    }
+
+    private sealed class HookedCommitUow(Action onBeforeCommit, Action onAfterCommit) : IUnitOfWork
+    {
+        public Task BeginAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(1);
+        public Task CommitAsync(CancellationToken cancellationToken = default) { onBeforeCommit(); onAfterCommit(); return Task.CompletedTask; }
+        public Task RollbackAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public IReadOnlyCollection<IDomainEvent> CollectAndClearDomainEvents() => [];
+    }
+
+    private sealed class FakeOutbox : IIntegrationEventOutbox
+    {
+        public void Enqueue(IIntegrationEvent integrationEvent) { }
+        public IReadOnlyList<IIntegrationEvent> Drain() => [];
+        public Task PersistImmediateAsync(IIntegrationEvent integrationEvent, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

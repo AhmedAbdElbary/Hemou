@@ -13,8 +13,7 @@ public sealed class UpdateDocumentAclOverrideHandler(
     IDocumentRepository documentRepository,
     IRetrievalProjectionWriter projectionWriter,
     ILogger<UpdateDocumentAclOverrideHandler> logger,
-    IIntegrationEventOutbox? outbox = null,
-    IRetrievalCache? retrievalCache = null)
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<UpdateDocumentAclOverrideCommand, Result>
 {
     public async ValueTask<Result> Handle(
@@ -65,7 +64,6 @@ public sealed class UpdateDocumentAclOverrideHandler(
         {
             var principalStrings = newAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
             await projectionWriter.UpdateDocumentAclAsync(document.Id, principalStrings, cancellationToken);
-            retrievalCache?.InvalidateAll();
         }
 
         logger.LogInformation(

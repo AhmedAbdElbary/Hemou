@@ -8,6 +8,7 @@ public interface IRetrievalCache
         string filterKey,
         string profileName,
         string embeddingModel,
+        string indexVersion,
         out HybridSearchResult? result);
 
     void Set(
@@ -16,6 +17,7 @@ public interface IRetrievalCache
         string filterKey,
         string profileName,
         string embeddingModel,
+        string indexVersion,
         HybridSearchResult result);
 
     void InvalidateAll();
