@@ -2,7 +2,6 @@ using System.Text;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge.Parsing;
 using MimeKit;
-using MsgReader.Outlook;
 
 namespace Hemou.ParseWorker;
 
@@ -19,8 +18,8 @@ public sealed class EmailParser(HtmlParser htmlParser)
         ArgumentNullException.ThrowIfNull(limits);
 
         var ext = Path.GetExtension(fileName).ToLowerInvariant();
-        if (ext == ".msg")
-            return await ParseMsgAsync(content, fileName, limits, cancellationToken);
+        if (ext != ".eml")
+            return new ParseWorkerResponse(ParseOutcome.Failed($"Unsupported email extension '{ext}'; only .eml is parsed."), []);
 
         return await ParseEmlAsync(content, fileName, limits, cancellationToken);
     }
@@ -115,84 +114,6 @@ public sealed class EmailParser(HtmlParser htmlParser)
         catch (Exception ex) when (ex is FormatException or IOException or InvalidOperationException)
         {
             return new ParseWorkerResponse(ParseOutcome.Failed($"Malformed EML document: {ex.Message}"), []);
-        }
-    }
-
-    private async Task<ParseWorkerResponse> ParseMsgAsync(
-        Stream content,
-        string fileName,
-        WorkerLimits limits,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var msg = new Storage.Message(content);
-            var blocks = new List<ParsedBlock>();
-            var warnings = new List<string>();
-            var attributes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-            var subject = TextSanitizer.Sanitize(msg.Subject);
-            attributes["title"] = !string.IsNullOrWhiteSpace(subject)
-                ? subject
-                : Path.GetFileNameWithoutExtension(fileName);
-
-            var from = TextSanitizer.Sanitize(msg.Sender?.Email ?? msg.Sender?.DisplayName);
-            var to = TextSanitizer.Sanitize(string.Join(", ", msg.Recipients.Select(r => r.Email ?? r.DisplayName)));
-            var sentOn = msg.SentOn?.ToString("O") ?? string.Empty;
-
-            if (!string.IsNullOrWhiteSpace(from))
-                attributes["from"] = from;
-            if (!string.IsNullOrWhiteSpace(to))
-                attributes["to"] = to;
-
-            var headerBlock = $"Subject: {attributes["title"]}\nFrom: {from}\nTo: {to}\nDate: {sentOn}";
-            blocks.Add(new ParsedBlock(ParsedBlockKind.Header, headerBlock, new BlockLocator(SectionPath: "Headers")));
-
-            var bodyText = TextSanitizer.Sanitize(msg.BodyText);
-            if (!string.IsNullOrWhiteSpace(bodyText))
-            {
-                blocks.Add(new ParsedBlock(ParsedBlockKind.Paragraph, bodyText, new BlockLocator(SectionPath: "Body")));
-            }
-            else if (!string.IsNullOrWhiteSpace(msg.BodyHtml))
-            {
-                using var htmlStream = new MemoryStream(Encoding.UTF8.GetBytes(msg.BodyHtml));
-                var htmlOutcome = await htmlParser.ParseAsync(htmlStream, "body.html", limits, cancellationToken);
-                if (htmlOutcome.Status == ParseStatus.Parsed && htmlOutcome.Document is not null)
-                    blocks.AddRange(htmlOutcome.Document.Blocks);
-            }
-
-            var children = new List<ExtractedChildDocument>();
-            var attachmentIndex = 0;
-
-            foreach (var rawAttachment in msg.Attachments)
-            {
-                if (rawAttachment is not Storage.Attachment attachment)
-                    continue;
-
-                if (children.Count >= limits.MaxEmailAttachments)
-                {
-                    warnings.Add($"Email attachments truncated at MaxEmailAttachments ({limits.MaxEmailAttachments}).");
-                    break;
-                }
-
-                attachmentIndex++;
-                var attName = SanitizeAttachmentName(attachment.FileName, $"attachment-{attachmentIndex}");
-                var bytes = attachment.Data ?? [];
-                children.Add(new ExtractedChildDocument(
-                    attName,
-                    attName,
-                    attachment.MimeType ?? "application/octet-stream",
-                    Convert.ToBase64String(bytes),
-                    bytes.LongLength));
-            }
-
-            return new ParseWorkerResponse(
-                ParseOutcome.Parsed(new ParsedDocument(blocks, attributes, warnings, [], 1)),
-                children);
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or FormatException or NotSupportedException)
-        {
-            return new ParseWorkerResponse(ParseOutcome.Failed($"Malformed MSG document: {ex.Message}"), []);
         }
     }
 

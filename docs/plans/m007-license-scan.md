@@ -1,7 +1,7 @@
 # M7 Phase A NuGet License Scan
 
 > Scanned from `src/Hemou.ParseWorker/obj/project.assets.json` and `tests/Hemou.Infrastructure.Tests/obj/project.assets.json` after `dotnet restore`.
-> Policy: Permissive OSS licenses only (`MIT`, `Apache-2.0`, `MS-PL`, `MPL-1.1`, `MPL-2.0`). Zero AGPL/GPL/commercial dependencies.
+> Policy: Permissive OSS licenses only (`MIT`, `Apache-2.0`, `BSD`, `MS-PL`). Zero copyleft (including MPL), AGPL, GPL, or commercial dependencies.
 
 ## New Direct & Transitive Packages (`Hemou.ParseWorker`)
 
@@ -17,12 +17,6 @@
 | `MimeKit.Cryptography` | `5.0.0` | Transitive (`MimeKit`) | `MIT` | Approved |
 | `BouncyCastle.Cryptography` | `2.7.0` | Transitive (`MimeKit.Cryptography`) | `MIT` | Approved |
 | `System.Security.Cryptography.Pkcs` | `10.0.14` | Transitive (`MimeKit.Cryptography`) | `MIT` | Approved |
-| `MsgReader` | `6.2.1` | Direct | `MIT` | Approved |
-| `OpenMcdf` | `3.4.0` | Transitive (`MsgReader`) | `MPL-2.0` | Approved (weak-copyleft library) |
-| `UTF.Unknown` | `2.8.0` | Transitive (`MsgReader`) | `MPL-1.1` | Approved (weak-copyleft library) |
-| `RtfPipe` | `2.0.7677.4303` | Transitive (`MsgReader`) | `MIT` (upstream `erdomke/RtfPipe`; nuspec omits `<license>`) | Approved |
-| `Microsoft.IO.RecyclableMemoryStream` | `4.0.1` | Transitive (`MsgReader`) | `MIT` | Approved |
-| `Microsoft.Maui.Graphics` | `10.0.120` | Transitive (`MsgReader`) | `MIT` | Approved |
 | `YamlDotNet` | `18.1.0` | Direct | `MIT` | Approved |
 
 ## New Direct Packages (`Hemou.Infrastructure.Tests` — Test Fixtures Only)

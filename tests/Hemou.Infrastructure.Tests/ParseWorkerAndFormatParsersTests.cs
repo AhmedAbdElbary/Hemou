@@ -5,6 +5,7 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Presentation;
 using DocumentFormat.OpenXml.Spreadsheet;
 using DocumentFormat.OpenXml.Wordprocessing;
+using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge.Formats;
 using Hemou.Domain.Knowledge.Parsing;
@@ -174,7 +175,7 @@ public sealed class ParseWorkerAndFormatParsersTests
         emlStream.Position = 0;
 
         var client = CreateClient();
-        var format = CreateFormat("email", "Email", [".eml", ".msg"]);
+        var format = CreateFormat("email", "Email", [".eml"]);
         var res = await client.ExtractAsync(emlStream, new ParseRequest("mail.eml", format));
 
         Assert.Equal(ParseStatus.Parsed, res.Outcome.Status);
@@ -182,6 +183,36 @@ public sealed class ParseWorkerAndFormatParsersTests
         var child = Assert.Single(res.Children);
         Assert.Equal("notes.txt", child.FileName);
         Assert.Equal("Attachment body text", Encoding.UTF8.GetString(Convert.FromBase64String(child.ContentBase64)));
+    }
+
+    [Fact]
+    public void MsgFormat_IsUnsupportedInRegistry_SoStoredAtL0WithoutParsing()
+    {
+        var registry = new ConfiguredFormatRegistry(Options.Create(new FormatRegistryOptions
+        {
+            DefaultMaxBytes = 52_428_800,
+            ParseTimeoutSeconds = 30,
+            MaxPages = 500,
+            SniffHeadBytes = 512,
+            Rules =
+            [
+                new FormatRuleOptions
+                {
+                    Name = "email",
+                    Extensions = [".eml"],
+                    MimeTypes = ["message/rfc822", "text/plain"],
+                    Enabled = true,
+                    ParserName = "Email"
+                }
+            ]
+        }));
+
+        var msgDecision = registry.Resolve(".msg", "application/x-ole-storage", 1024);
+        Assert.False(msgDecision.IsSupported);
+        Assert.NotNull(msgDecision.Reason);
+
+        var emlDecision = registry.Resolve(".eml", "message/rfc822", 1024);
+        Assert.True(emlDecision.IsSupported);
     }
 
     [Fact]
