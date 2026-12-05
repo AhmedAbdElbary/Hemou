@@ -145,7 +145,7 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:3.79
     container_name: hemou-seaweedfs
-    profiles: ["s3"]
+    profiles: ["s3", "seaweedfs"]
     command: "server -s3 -s3.port=8333"
     ports:
       - "127.0.0.1:${HEMOU_S3_PORT:?HEMOU_S3_PORT is required}:8333"

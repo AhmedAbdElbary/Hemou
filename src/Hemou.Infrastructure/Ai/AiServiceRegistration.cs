@@ -15,10 +15,11 @@ public static class AiServiceRegistration
         services.AddOptions<AiProviderOptions>()
             .Bind(configuration.GetSection(AiProviderOptions.SectionName))
             .ValidateDataAnnotations()
-            .Validate(o => o.Provider == "Ollama", $"Unsupported {AiProviderOptions.SectionName}:Provider.")
-            .Validate(o => o.ChatProvider is "Ollama" or "GitHubCopilot", $"Unsupported {AiProviderOptions.SectionName}:ChatProvider.")
+            .Validate(o => o.Provider is "Ollama" or "AzureOpenAI" or "OpenAI", $"Unsupported {AiProviderOptions.SectionName}:Provider.")
+            .Validate(o => o.ChatProvider is "Ollama" or "AzureOpenAI" or "OpenAI" or "GitHubCopilot" or "CopilotSdk", $"Unsupported {AiProviderOptions.SectionName}:ChatProvider.")
             .ValidateOnStart();
 
+        services.AddHttpClient("HemouAi");
         services.AddSingleton<ICopilotSdkChatBridge, NotConfiguredCopilotChatBridge>();
         services.AddScoped<GitHubCopilotChatAdapter>();
 
@@ -27,32 +28,43 @@ public static class AiServiceRegistration
         services.AddChatClient(sp =>
         {
             var opts = sp.GetRequiredService<IOptions<AiProviderOptions>>().Value;
+            var httpFactory = sp.GetRequiredService<IHttpClientFactory>();
             return opts.ChatProvider switch
             {
-                "GitHubCopilot" => sp.GetRequiredService<GitHubCopilotChatAdapter>(),
-                _ => CreateChatClient(opts)
+                "GitHubCopilot" or "CopilotSdk" => sp.GetRequiredService<GitHubCopilotChatAdapter>(),
+                "OpenAI" => new OpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), opts),
+                "AzureOpenAI" => new AzureOpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), opts),
+                _ => CreateChatClient(opts, httpFactory)
             };
         })
         .UseLogging()
         .UseOpenTelemetry(configure: c => c.EnableSensitiveData = captureGenAiContent);
 
         services.AddEmbeddingGenerator(sp =>
-                CreateEmbeddingGenerator(sp.GetRequiredService<IOptions<AiProviderOptions>>().Value))
+                CreateEmbeddingGenerator(
+                    sp.GetRequiredService<IOptions<AiProviderOptions>>().Value,
+                    sp.GetRequiredService<IHttpClientFactory>()))
             .UseLogging()
             .UseOpenTelemetry(configure: c => c.EnableSensitiveData = captureGenAiContent);
 
         return services;
     }
 
-    private static IChatClient CreateChatClient(AiProviderOptions o) => o.Provider switch
+    private static IChatClient CreateChatClient(AiProviderOptions o, IHttpClientFactory httpFactory) => o.Provider switch
     {
         "Ollama" => new OllamaApiClient(new Uri(o.Endpoint), o.ChatModel),
+        "OpenAI" => new OpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), o),
+        "AzureOpenAI" => new AzureOpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), o),
         _ => throw new InvalidOperationException($"Unsupported AI provider: {o.Provider}")
     };
 
-    private static IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(AiProviderOptions o) => o.Provider switch
+    private static IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(
+        AiProviderOptions o,
+        IHttpClientFactory httpFactory) => o.Provider switch
     {
         "Ollama" => new OllamaApiClient(new Uri(o.Endpoint), o.EmbeddingModel),
+        "OpenAI" => new OpenAiEmbeddingAdapter(httpFactory.CreateClient("HemouAi"), o),
+        "AzureOpenAI" => new AzureOpenAiEmbeddingAdapter(httpFactory.CreateClient("HemouAi"), o),
         _ => throw new InvalidOperationException($"Unsupported AI provider: {o.Provider}")
     };
 }
