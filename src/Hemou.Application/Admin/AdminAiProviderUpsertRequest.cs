@@ -1,4 +1,4 @@
-namespace Hemou.Infrastructure.Admin;
+namespace Hemou.Application.Admin;
 
 public sealed record AdminAiProviderUpsertRequest(
     string Role,

@@ -155,4 +155,18 @@ public sealed class LayerDependencyTests
                 name.StartsWith(forbidden, StringComparison.OrdinalIgnoreCase));
         }
     }
+
+    [Fact]
+    public void ApiEndpoints_ShouldNotDependOnInfrastructureAdmin()
+    {
+        var apiAssembly = typeof(Hemou.Api.Endpoints.AdminEndpoints).Assembly;
+        var result = Types.InAssembly(apiAssembly)
+            .That()
+            .ResideInNamespace("Hemou.Api.Endpoints")
+            .ShouldNot()
+            .HaveDependencyOn("Hemou.Infrastructure.Admin")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, FormatFailures(result));
+    }
 }

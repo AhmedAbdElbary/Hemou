@@ -1,16 +1,11 @@
 using Dapper;
-using Hemou.Application.Knowledge;
-using Hemou.Application.Knowledge.Intelligence;
-using Hemou.Domain.Knowledge.Intelligence;
+using Hemou.Application.Admin;
+using Hemou.Application.Admin.Commands;
+using Hemou.Application.Common;
 using Hemou.Infrastructure.Admin;
-using Hemou.Infrastructure.Ai;
-using Hemou.Infrastructure.Caching;
-using Hemou.Infrastructure.Knowledge.Formats;
-using Hemou.Infrastructure.Knowledge.Ingestion;
-using Hemou.Infrastructure.Knowledge.Ocr;
-using Hemou.Infrastructure.Knowledge.Parsing;
+using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
-using Hemou.Infrastructure.Retrieval;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -22,86 +17,98 @@ namespace Hemou.Infrastructure.Tests;
 public sealed class AdminOutboxTransactionTests(PostgresContainerFixture postgres)
 {
     [Fact]
-    public async Task AdminMutation_RolledBack_HasNoOutboxRow_Committed_HasExactlyOne()
+    public async Task AdminHandler_WithOutboxUnitOfWork_RolledBackHasZeroOutboxRows_CommittedHasOneWithChangedAndPrincipalCount()
     {
         new DbMigrationRunner(
             Options.Create(new DatabaseOptions { Hemou = postgres.ConnectionString }),
             NullLogger<DbMigrationRunner>.Instance).RunMigrations();
 
         await using var dataSource = NpgsqlDataSource.Create(postgres.ConnectionString);
-        var store = CreateStore(dataSource);
-
         await using (var cleanConn = await dataSource.OpenConnectionAsync())
         {
             await cleanConn.ExecuteAsync("DELETE FROM hemou_meta.outbox_messages WHERE event_type = 'AdminChangeAudited';");
             await cleanConn.ExecuteAsync("DELETE FROM hemou_meta.admin_sources WHERE name IN ('tx-rollback-src', 'tx-commit-src');");
         }
 
-        // 1. Rolled-back transaction -> 0 source rows and 0 outbox rows
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            store.UpsertSourceAsync(
-                "tx-rollback-src",
-                new AdminSourceDto("tx-rollback-src", "Document", ".", "docs", ["group:eng"], true, DateTimeOffset.UtcNow),
-                "admin-1",
-                CancellationToken.None,
-                beforeCommitHook: (_, _) => throw new InvalidOperationException("Simulated failure before commit")));
+        var dbSession = new TestDbSession();
+        var connFactory = new FixedConnectionFactory(postgres.ConnectionString);
+        var dbOpts = new DbContextOptionsBuilder<HemouWriteDbContext>()
+            .UseNpgsql(postgres.ConnectionString)
+            .Options;
+        await using var writeDb = new HemouWriteDbContext(dbOpts);
+        var efUow = new EfCoreUnitOfWork(writeDb, dbSession);
+        var outbox = new ScopedIntegrationEventOutbox(connFactory);
+        using var uow = new OutboxUnitOfWorkDecorator(efUow, outbox, dbSession);
+
+        var repo = new AdminConfigurationRepository(dbSession, new ConfigurationBuilder().Build());
+
+        // 1. Rolled-back transaction via UoW + Outbox -> 0 source rows and 0 outbox rows
+        await uow.BeginAsync();
+        await repo.UpsertSourceAsync("tx-rollback-direct", new AdminSourceDto("tx-rollback-direct", "Document", ".", "docs", ["group:eng"], true, DateTimeOffset.UtcNow));
+        outbox.Enqueue(new Hemou.Application.Audit.Contracts.AdminChangeAuditedV1(Guid.NewGuid(), DateTimeOffset.UtcNow, "corr", "admin-1", "AdminSourceUpserted", "source:tx-rollback-direct", true, 1));
+        await uow.RollbackAsync();
 
         await using (var verifyConn = await dataSource.OpenConnectionAsync())
         {
-            var srcCount = await verifyConn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM hemou_meta.admin_sources WHERE name = 'tx-rollback-src';");
-            var outboxCount = await verifyConn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM hemou_meta.outbox_messages WHERE event_type = 'AdminChangeAudited' AND payload_json::text LIKE '%tx-rollback-src%';");
+            var srcCount = await verifyConn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM hemou_meta.admin_sources WHERE name = 'tx-rollback-direct';");
+            var outboxCount = await verifyConn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM hemou_meta.outbox_messages WHERE event_type = 'AdminChangeAudited' AND payload_json::text LIKE '%tx-rollback-direct%';");
             Assert.Equal(0, srcCount);
             Assert.Equal(0, outboxCount);
         }
 
-        // 2. Committed transaction -> 1 source row and exactly 1 AdminChangeAudited outbox row
-        await store.UpsertSourceAsync(
-            "tx-commit-src",
-            new AdminSourceDto("tx-commit-src", "Document", ".", "docs", ["group:eng"], true, DateTimeOffset.UtcNow),
-            "admin-1",
+        // 2. Committed handler -> 1 source row and exactly 1 AdminChangeAudited outbox row (Changed=true, PrincipalCount=2)
+        var okHandler = new UpsertAdminSourceHandler(repo, new NoOpSnapshotProvider(), uow, outbox);
+        var res = await okHandler.Handle(
+            new UpsertAdminSourceCommand(
+                "tx-commit-src",
+                new AdminSourceDto("tx-commit-src", "Document", ".", "docs", ["group:eng", "group:qa"], true, DateTimeOffset.UtcNow),
+                "admin-1"),
             CancellationToken.None);
+        Assert.True(res.IsSuccess);
+
+        // 3. No-op repeat PUT -> Changed=false in outbox payload
+        var repeatRes = await okHandler.Handle(
+            new UpsertAdminSourceCommand(
+                "tx-commit-src",
+                new AdminSourceDto("tx-commit-src", "Document", ".", "docs", ["group:eng", "group:qa"], true, DateTimeOffset.UtcNow),
+                "admin-1"),
+            CancellationToken.None);
+        Assert.True(repeatRes.IsSuccess);
 
         await using (var verifyConn = await dataSource.OpenConnectionAsync())
         {
             var srcCount = await verifyConn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM hemou_meta.admin_sources WHERE name = 'tx-commit-src';");
-            var outboxCount = await verifyConn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM hemou_meta.outbox_messages WHERE event_type = 'AdminChangeAudited' AND payload_json::text LIKE '%tx-commit-src%';");
+            var payloads = (await verifyConn.QueryAsync<string>(
+                "SELECT payload_json::text FROM hemou_meta.outbox_messages WHERE event_type = 'AdminChangeAudited' AND payload_json::text LIKE '%tx-commit-src%' ORDER BY occurred_at;")).ToArray();
             Assert.Equal(1, srcCount);
-            Assert.Equal(1, outboxCount);
+            Assert.Equal(2, payloads.Length);
+            Assert.Contains("\"Changed\": true", payloads[0]);
+            Assert.Contains("\"PrincipalCount\": 2", payloads[0]);
+            Assert.Contains("\"Changed\": false", payloads[1]);
         }
     }
 
-    private static AdminConfigurationStore CreateStore(NpgsqlDataSource dataSource) =>
-        new(
-            dataSource,
-            new ConfigurationBuilder().Build(),
-            new EmptySourceRegistry(),
-            Options.Create(new FormatRegistryOptions()),
-            new EmptyDocTypeRegistry(),
-            Options.Create(new IndexProfileOptions()),
-            Options.Create(new AiProviderOptions { Provider = "Ollama", ChatProvider = "Ollama", Endpoint = "http://127.0.0.1:11434", ChatModel = "llama3.2:3b", EmbeddingModel = "qwen3-embedding:0.6b", EmbeddingDimensions = 1024 }),
-            Options.Create(new OcrOptions()),
-            Options.Create(new ParsingOptions()),
-            Options.Create(new IngestionOptions()),
-            Options.Create(new CachingOptions()),
-            new NoOpWakeup());
-
-    private sealed class EmptySourceRegistry : IIngestionSourceRegistry
+    private sealed class FixedConnectionFactory(string connStr) : IDbConnectionFactory
     {
-        public IngestionSourceDescriptor? Get(string sourceName) => null;
-        public IReadOnlyList<IngestionSourceDescriptor> List() => [];
+        public async Task<System.Data.Common.DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
+        {
+            var conn = new NpgsqlConnection(connStr);
+            await conn.OpenAsync(cancellationToken);
+            return conn;
+        }
     }
 
-    private sealed class EmptyDocTypeRegistry : IDocumentTypeRegistry
+    private sealed class NoOpSnapshotProvider : IAdminConfigurationSnapshotProvider
     {
-        public double DefaultConfidenceThreshold => 0.7;
-        public IReadOnlyList<DocumentTypeDefinition> GetAllTypes() => [];
-        public DocumentTypeDefinition? FindType(string name) => null;
-        public IReadOnlyList<TitleBlockTemplate> GetTemplatesForType(string typeName) => [];
-        public TitleBlockTemplate? FindTemplate(string templateId) => null;
+        public AdminConfigurationSnapshot Current { get; } = new(0, [], [], [], [], null);
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
     }
 
-    private sealed class NoOpWakeup : IIngestionWakeupSignal
+    private sealed class TestDbSession : IDbSession
     {
-        public void Signal() { }
+        public NpgsqlConnection? Connection { get; private set; }
+        public NpgsqlTransaction? Transaction { get; private set; }
+        public void Attach(NpgsqlConnection connection, NpgsqlTransaction transaction) { Connection = connection; Transaction = transaction; }
+        public void Clear() { Connection = null; Transaction = null; }
     }
 }
