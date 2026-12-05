@@ -3,6 +3,7 @@ using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge.Formats;
 using Hemou.Domain.Knowledge.Parsing;
 using Hemou.Infrastructure.Knowledge.Formats;
+using Hemou.Infrastructure.Knowledge.Ocr;
 using Microsoft.Extensions.Options;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Exceptions;
@@ -11,7 +12,8 @@ namespace Hemou.Infrastructure.Knowledge.Parsing;
 
 public sealed partial class PdfPigDocumentParser(
     IOptions<ParsingOptions> parsingOptions,
-    IOptions<FormatRegistryOptions> formatOptions) : IDocumentParser
+    IOptions<FormatRegistryOptions> formatOptions,
+    PdfOcrFallback? ocrFallback = null) : IDocumentParser
 {
     public string Name => "PdfPig";
     public string Version => "1.0.0";
@@ -72,6 +74,9 @@ public sealed partial class PdfPigDocumentParser(
                 attributes["title"] = !string.IsNullOrEmpty(rawTitle)
                     ? rawTitle
                     : Path.GetFileNameWithoutExtension(request.FileName);
+
+                if (ocrFallback is { IsEnabled: true })
+                    return await ocrFallback.TryOcrPdfAsync(bytes, request, pageCount, attributes, pages, cancellationToken);
 
                 return ParseOutcome.NeedsOcr(new ParsedDocument(
                     [],
