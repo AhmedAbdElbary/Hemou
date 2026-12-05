@@ -268,6 +268,59 @@ public sealed class DatabasePreflightAndBackupGateTests(PostgresContainerFixture
         Assert.Equal(1L, recorded["hemou.ingestion.jobs_failed"]);
     }
 
+    [Fact]
+    public async Task Migrations_ConcurrentRunnersAgainstOneDatabase_BothCompleteAndApplyEachScriptOnce()
+    {
+        var dbName = $"hemou_concurrent_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = dbName }.ConnectionString;
+        var dbOpts = Options.Create(new DatabaseOptions { Hemou = connStr });
+        var safetyOpts = Options.Create(new DatabaseSafetyOptions { PreMigrationBackupRequired = false });
+        var deployLocal = Options.Create(new DeploymentOptions { Mode = DeploymentMode.Local });
+
+        var runner1 = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+        var runner2 = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+
+        using var startGate = new Barrier(2);
+        var t1 = Task.Run(() =>
+        {
+            startGate.SignalAndWait();
+            runner1.RunMigrations();
+        });
+        var t2 = Task.Run(() =>
+        {
+            startGate.SignalAndWait();
+            runner2.RunMigrations();
+        });
+
+        await Task.WhenAll(t1, t2);
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+        var scriptCounts = (await verifyConn.QueryAsync<(string ScriptName, long ApplyCount)>(
+            """
+            SELECT scriptname AS ScriptName, COUNT(*) AS ApplyCount
+            FROM hemou_meta.schemaversions
+            GROUP BY scriptname;
+            """)).ToList();
+
+        Assert.NotEmpty(scriptCounts);
+        Assert.All(scriptCounts, row => Assert.Equal(1L, row.ApplyCount));
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;

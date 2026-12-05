@@ -2,6 +2,7 @@ using Hemou.Application.Audit;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Domain.Audit;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -15,6 +16,8 @@ public static class AuditServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var runtime = RuntimeOptions.FromConfiguration(configuration);
+
         services.AddOptions<AuditOptions>()
             .Bind(configuration.GetSection(AuditOptions.SectionName))
             .ValidateDataAnnotations()
@@ -40,11 +43,14 @@ public static class AuditServiceRegistration
             sp.GetRequiredService<IIntegrationEventOutbox>(),
             sp.GetRequiredService<IDbSession>()));
 
-        services.AddSingleton<OutboxDispatcherService>();
-        services.AddHostedService(sp => sp.GetRequiredService<OutboxDispatcherService>());
+        if (runtime.RunsWorker)
+        {
+            services.AddSingleton<OutboxDispatcherService>();
+            services.AddHostedService(sp => sp.GetRequiredService<OutboxDispatcherService>());
 
-        services.AddSingleton<AuditRetentionWorker>();
-        services.AddHostedService(sp => sp.GetRequiredService<AuditRetentionWorker>());
+            services.AddSingleton<AuditRetentionWorker>();
+            services.AddHostedService(sp => sp.GetRequiredService<AuditRetentionWorker>());
+        }
 
         return services;
     }

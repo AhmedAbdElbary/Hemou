@@ -1,5 +1,6 @@
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common.Behaviors;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Observability;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -14,19 +15,34 @@ public static class ObservabilityServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var runtimeRole = RuntimeOptions.ResolveRole(configuration);
+        var roleTag = runtimeRole.ToString().ToLowerInvariant();
+        var configuredServiceName = configuration[$"{ObservabilityOptions.SectionName}:{nameof(ObservabilityOptions.ServiceName)}"];
+        var defaultServiceName = runtimeRole == RuntimeRole.Worker ? "hemou-worker" : "hemou-api";
+
         services.AddOptions<ObservabilityOptions>()
             .Bind(configuration.GetSection(ObservabilityOptions.SectionName))
+            .PostConfigure(o =>
+            {
+                if (string.IsNullOrWhiteSpace(configuredServiceName))
+                    o.ServiceName = defaultServiceName;
+            })
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
         var opts = configuration.GetSection(ObservabilityOptions.SectionName).Get<ObservabilityOptions>()
             ?? new ObservabilityOptions();
+        var serviceName = string.IsNullOrWhiteSpace(configuredServiceName)
+            ? defaultServiceName
+            : opts.ServiceName;
 
         services.AddSingleton<SensitiveDataScrubbingProcessor>();
         services.AddSingleton<SensitiveLogScrubbingProcessor>();
 
         services.AddOpenTelemetry()
-            .ConfigureResource(rb => rb.AddService(opts.ServiceName))
+            .ConfigureResource(rb => rb
+                .AddService(serviceName)
+                .AddAttributes([new KeyValuePair<string, object>("hemou.runtime.role", roleTag)]))
             .WithTracing(tracing =>
             {
                 tracing

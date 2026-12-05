@@ -2,6 +2,7 @@ using Dapper;
 using Hemou.Application.Knowledge;
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.Extensions.AI;
@@ -15,7 +16,8 @@ public sealed class SystemHealthService(
     IBlobStore blobStore,
     IngestionWorkerStatus workerStatus,
     IOptions<AiProviderOptions> aiOptions,
-    IOptions<HealthCheckOptions> healthOptions)
+    IOptions<HealthCheckOptions> healthOptions,
+    IOptions<RuntimeOptions> runtimeOptions)
 {
     private static readonly BlobHash ProbeHash = BlobHash.Parse(new string('0', 64));
 
@@ -57,7 +59,8 @@ public sealed class SystemHealthService(
 
         components["ai"] = await CheckAiAsync(cancellationToken);
         components["blobStore"] = await CheckBlobStoreAsync(cancellationToken);
-        components["workers"] = CheckWorkers();
+        if (runtimeOptions.Value.RunsWorker)
+            components["workers"] = CheckWorkers();
 
         var overall = !dbHealthy
             ? "Unhealthy"
