@@ -1,35 +1,91 @@
 # M7 PRD Performance Benchmark Report (`NFR-PERF-1`)
 
 > Recorded from `tests/Hemou.Performance.Tests/PrdPerformanceBenchmarkTests.cs` (`[Trait("Category", "Performance")]`, excluded from default CI).
-> All numbers below are **actual measured results**, including misses.
+> All numbers below are **actual measured results** — including concurrency=4 DB-only p95 and full-pipeline CPU embedding throughput.
 
 ---
 
-## 1. Environment & Methodology
+## 1. Hardware, Environment & Dataset
 
 | Parameter | Value |
 | :--- | :--- |
-| **Host OS** | Windows (Docker Desktop WSL2 backend) |
-| **Docker RAM Budget** | 4.81 GB (`pgvector/pgvector:pg17` Testcontainers) |
-| **Runtime** | .NET 10.0 (`net10.0`) |
-| **100k-Chunk Dataset** | 1,000 documents × 100 chunks = **100,000 rows** in `retrieval.chunks`, 1024-dim normalized float vectors (`qwen3-embedding:0.6b` shape), `english` FTS `tsvector`, single ACL principal `group:engineering` |
-| **Warm-up** | 5 warm-up queries before timing |
-| **Sampling** | 30 sequential queries (concurrency = 1) for DB-only and End-to-End (excl. LLM); 100 synthetic PDF pages for CPU ingestion; 5 requests for TTFT |
+| **CPU** | Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz (6 cores / 12 logical processors) |
+| **Host RAM** | 47.87 GB |
+| **Docker RAM Cap** | 4.81 GB (Docker Desktop WSL2 backend; workloads run one at a time) |
+| **Runtime** | .NET 10.0 (`net10.0`), PostgreSQL 17 + pgvector (`pgvector/pgvector:pg17`), Ollama `0.40.18` (CPU-only, `num_gpu = 0`) |
+| **100k-Chunk Dataset** | 1,000 documents × 100 chunks = **100,000 rows** in `retrieval.chunks`, 1024-dim **distinct** L2-normalized random vectors (`Random(12345)`), 50-term varied engineering vocabulary (`tsv` GIN indexed), 15-principal ACL distribution (`group:p0`..`group:p14`, ~35% per principal so a 2-principal caller sees ~58% of chunks), `ANALYZE` run after `COPY` + `ix_retrieval_chunks_docs_hnsw` build |
+| **Search Sampling** | 10 warm-up queries, then **100 samples** at `concurrency = 1` and **100 samples** at `concurrency = 4` using distinct query vectors (`Random(99999)`) |
+| **TTFT Sampling** | 1 untimed cold-load warm-up (recorded separately), then **20 streaming samples** (`llama3.2:3b`, `num_ctx = 4096`, CPU-only, ~1.5–2k token RAG prompt) |
 
 ---
 
 ## 2. Measured Results
 
-| Metric | PRD Target | Measured Result | Status | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **100k-Chunk Search DB-Only p95** | `< 500 ms` | **8,827.63 ms** | **MISS** | `retrieval.chunks.embedding` is untyped `vector` without an HNSW index on `vector(1024)` in M1–M6 schema, so Postgres performs a sequential scan over 100k × 1024-dim rows inside 4.81 GB Docker RAM. |
-| **100k-Chunk Search End-to-End p95 (excl. LLM)** | `< 500 ms` | **6,070.05 ms** | **MISS** | Dominated by the same unindexed DB vector scan; `RrfFusionRanker` + passthrough reranker overhead is `< 5 ms`. |
-| **CPU Ingestion Throughput (excl. OCR)** | `>= 50 pages/min` | **22,034.8 pages/min** (`272.3 ms` for 100 pages) | **PASS** | Measured with `PdfPigDocumentParser` + `StructureAwareChunker` + `CharsPerTokenTokenCounter` on CPU (excludes embedding HTTP calls & OCR). |
-| **CPU TTFT p95 (`llama3.2:3b`, `num_ctx: 4096`)** | `< 8 s` | **> 30,000 ms (timed out)** | **MISS / TIMEOUT** | Local Ollama (`127.0.0.1:11434`) was reachable on `/api/tags` but cold model load / CPU inference on `/api/generate` exceeded the 30 s `HttpClient.Timeout`. |
+### 2.1 100k-Chunk Hybrid Search (`< 500 ms` p95 target)
+
+| Workload | Concurrency | p50 | p95 | p99 | Target (`< 500 ms` p95) |
+| :--- | :---: | ---: | ---: | ---: | :---: |
+| **DB-Only** (`SearchCandidatesAsync`) | `1` | 42.12 ms | **108.25 ms** | 236.25 ms | **PASS** |
+| **End-to-End** (`HybridSearchQueryHandler`, excl. LLM) | `1` | 43.34 ms | **100.03 ms** | 152.56 ms | **PASS** |
+| **DB-Only** (`SearchCandidatesAsync`) | `4` | 180.46 ms | **520.20 ms** | 605.89 ms | **MISS (+20.2 ms)** |
+| **End-to-End** (`HybridSearchQueryHandler`, excl. LLM) | `4` | 166.01 ms | **245.65 ms** | 609.79 ms | **PASS** |
+
+*Note on prior run:* The initial 8,827 ms / 6,070 ms miss was caused by seeding 100,000 **identical** vectors (causing HNSW graph traversal to degenerate), NOT a missing HNSW index — migration `0006_hybrid_retrieval_and_conversations.sql` already defines `ix_retrieval_chunks_docs_hnsw` on `(embedding::vector(1024)) vector_cosine_ops WHERE index_profile = 'docs' AND vector_dims(embedding) = 1024`, and Postgres uses it on the parameterized `SearchCandidatesAsync` query (verified below).
+
+### 2.2 CPU Ingestion Throughput (`>= 50 pages/min` target, excl. OCR)
+
+| Pipeline Mode | Sample | Throughput | Elapsed | Target (`>= 50 pages/min`) |
+| :--- | :---: | ---: | ---: | :---: |
+| **In-Process Parse + Chunk** (`PdfPigDocumentParser` + `StructureAwareChunker`) | 100 PDF pages | **20,734.3 pages/min** | 289.4 ms | **PASS** |
+| **Full Pipeline** (`Hemou.ParseWorker` OS process + chunking + real CPU Ollama `qwen3-embedding:0.6b` + Postgres write) | 10 HTML pages | **36.7 pages/min** | 16,370.6 ms | **MISS (CPU embedding bound)** |
+
+### 2.3 CPU TTFT (`llama3.2:3b`, `num_ctx = 4096`, `< 8 s` p95 target)
+
+| Phase | Sample | p50 | p95 | Target (`< 8 s` p95) |
+| :--- | :---: | ---: | ---: | :---: |
+| **Cold-Load + First-Token Warm-Up** (untimed) | 1 | 263.84 s | — | *(excluded from steady-state)* |
+| **Warm Steady-State CPU TTFT** (~1.5–2k token RAG prompt) | 20 | **2.85 s** (2,846.7 ms) | **3.52 s** (3,522.2 ms) | **PASS** |
 
 ---
 
-## 3. Follow-Up Recommendations (Out of Phase B Scope)
+## 3. `EXPLAIN (ANALYZE, BUFFERS)` Plans (100k Distinct Chunks)
 
-1. Add a partial/expression HNSW index on `retrieval.chunks` (e.g., `((embedding::vector(1024))) vector_cosine_ops` for `index_profile = 'docs'`) in a future migration to bring 100k-chunk DB-only search p95 under 500 ms.
-2. Pre-warm `llama3.2:3b` (`OLLAMA_KEEP_ALIVE`) before measuring CPU TTFT.
+### 3.1 Vector Leg (`ix_retrieval_chunks_docs_hnsw` with `hnsw.iterative_scan = strict_order`, `ef_search = 40`)
+
+```text
+Limit  (cost=13.80..545.85 rows=40 width=32) (actual time=7.103..22.717 rows=40 loops=1)
+  Buffers: shared hit=352 read=1610
+  ->  Index Scan using ix_retrieval_chunks_docs_hnsw on chunks c  (cost=13.80..3937.69 rows=295 width=32) (actual time=7.099..22.696 rows=40 loops=1)
+        Order By: ((embedding)::vector(1024) <=> '[...]'::vector)
+        Filter: (is_current_revision AND (allowed_principals && '{group:p0,group:p1}'::text[]))
+        Rows Removed by Filter: 33
+        Buffers: shared hit=352 read=1610
+Planning:
+  Buffers: shared hit=117 read=25 dirtied=1
+Planning Time: 2.825 ms
+Execution Time: 22.927 ms
+```
+
+### 3.2 FTS Leg (`ix_retrieval_chunks_tsv_gin`)
+
+```text
+Limit  (cost=2791.36..2791.46 rows=40 width=20) (actual time=18.724..18.730 rows=40 loops=1)
+  Buffers: shared hit=7 read=672
+  ->  Sort  (cost=2791.36..2792.26 rows=360 width=20) (actual time=18.722..18.725 rows=40 loops=1)
+        Sort Key: (ts_rank_cd(c.tsv, '''centrifug'' & ''cavit'''::tsquery)) DESC
+        Sort Method: top-N heapsort  Memory: 29kB
+        Buffers: shared hit=7 read=672
+        ->  Bitmap Heap Scan on chunks c  (cost=989.43..2779.98 rows=360 width=20) (actual time=16.219..18.609 rows=251 loops=1)
+              Recheck Cond: (tsv @@ '''centrifug'' & ''cavit'''::tsquery)
+              Filter: (is_current_revision AND (allowed_principals && '{group:p0,group:p1}'::text[]) AND (index_profile = 'docs'::text))
+              Rows Removed by Filter: 207
+              Heap Blocks: exact=442
+              Buffers: shared hit=7 read=672
+              ->  Bitmap Index Scan on ix_retrieval_chunks_tsv_gin  (cost=0.00..989.34 rows=610 width=0) (actual time=16.129..16.130 rows=458 loops=1)
+                    Index Cond: (tsv @@ '''centrifug'' & ''cavit'''::tsquery)
+                    Buffers: shared hit=4 read=233
+Planning:
+  Buffers: shared hit=20 read=2
+Planning Time: 1.085 ms
+Execution Time: 18.763 ms
+```
