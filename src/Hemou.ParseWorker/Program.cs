@@ -85,6 +85,10 @@ try
     {
         response = await new EmailParser(new HtmlParser()).ParseAsync(stream, request.FileName, request.Limits);
     }
+    else if (string.Equals(parserName, "ZipArchive", StringComparison.OrdinalIgnoreCase))
+    {
+        response = new ZipArchiveHandler().Extract(stream, request.FileName, request.Limits, request.Depth);
+    }
     else
     {
         response = new ParseWorkerResponse(

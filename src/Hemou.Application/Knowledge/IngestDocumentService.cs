@@ -27,7 +27,8 @@ public sealed class IngestDocumentService(
     DocumentChunkIndexingService chunkIndexingService,
     IIndexProfileProvider indexProfileProvider,
     IRetrievalProjectionWriter projectionWriter,
-    IPublisher publisher)
+    IPublisher publisher,
+    IChildDocumentExtractor? childExtractor = null)
 {
     public async Task<FileIngestionResult> IngestFileAsync(
         IngestFileItem item,
@@ -276,12 +277,30 @@ public sealed class IngestDocumentService(
         }
 
         ParseOutcome parseOutcome;
+        IReadOnlyList<ExtractedChildDocument> extractedChildren = [];
+        var supportsChildren = childExtractor is not null &&
+            (string.Equals(decision.Definition.ParserName, "ZipArchive", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(decision.Definition.ParserName, "Email", StringComparison.OrdinalIgnoreCase));
+
         await using (var parseStream = await openStreamAsync())
         {
-            parseOutcome = await parser.ParseAsync(
-                parseStream,
-                new ParseRequest(fileName, decision.Definition),
-                cancellationToken);
+            if (supportsChildren)
+            {
+                var workerResp = await childExtractor!.ExtractAsync(
+                    parseStream,
+                    new ParseRequest(fileName, decision.Definition),
+                    depth: 0,
+                    cancellationToken);
+                parseOutcome = workerResp.Outcome;
+                extractedChildren = workerResp.Children;
+            }
+            else
+            {
+                parseOutcome = await parser.ParseAsync(
+                    parseStream,
+                    new ParseRequest(fileName, decision.Definition),
+                    cancellationToken);
+            }
         }
 
         if (parseOutcome.Status == ParseStatus.NeedsOcr)
@@ -435,9 +454,19 @@ public sealed class IngestDocumentService(
         else
             doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
 
+        var totalEmbeddingCalls = embeddingCallCount;
+        if (extractedChildren.Count > 0)
+        {
+            totalEmbeddingCalls += await IngestExtractedChildrenAsync(
+                doc,
+                extractedChildren,
+                profile,
+                cancellationToken);
+        }
+
         return new FileIngestionResult(
             FileIngestionOutcome.Processed,
-            embeddingCallCount,
+            totalEmbeddingCalls,
             doc.Id,
             projectionInputs.Count,
             profile.Name);
@@ -462,6 +491,101 @@ public sealed class IngestDocumentService(
     private bool IsClassifierCurrent(Document existing) =>
         existing.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr ||
         string.Equals(existing.ClassifierVersion, classifier.ClassifierVersion, StringComparison.Ordinal);
+
+    private async Task<int> IngestExtractedChildrenAsync(
+        Document parentDoc,
+        IReadOnlyList<ExtractedChildDocument> children,
+        IndexProfileDescriptor profile,
+        CancellationToken cancellationToken)
+    {
+        var totalEmbeddingCalls = 0;
+        var parentAcl = parentDoc.Acl;
+        var parentAclStrings = parentAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+
+        foreach (var child in children)
+        {
+            var bytes = Convert.FromBase64String(child.ContentBase64);
+            BlobDescriptor childBlob;
+            await using (var putStream = new MemoryStream(bytes, writable: false))
+            {
+                childBlob = await blobStore.PutAsync(putStream, cancellationToken);
+            }
+
+            Domain.Knowledge.Formats.SniffResult sniff;
+            await using (var sniffStream = new MemoryStream(bytes, writable: false))
+            {
+                sniff = await contentSniffer.SniffAsync(sniffStream, child.FileName, cancellationToken);
+            }
+
+            var childContentHash = ContentHash.Parse(childBlob.Hash.Value);
+            var detectedMime = MimeType.Parse(sniff.DetectedMimeType);
+            var childExternalId = $"{parentDoc.ExternalId}!/{child.RelativePath}";
+
+            var existingChild = await documentRepository.GetBySourceAndExternalIdAsync(
+                parentDoc.Source,
+                childExternalId,
+                cancellationToken);
+
+            await EnsureBlobReferenceAsync(childBlob, detectedMime, existingChild?.BlobHash, existingChild is null, cancellationToken);
+
+            var childTitle = Path.GetFileNameWithoutExtension(child.FileName);
+            if (string.IsNullOrWhiteSpace(childTitle))
+                childTitle = child.FileName;
+
+            var childWarnings = sniff.Warning is not null ? new[] { sniff.Warning } : Array.Empty<string>();
+            Document childDoc;
+            PendingDocumentUpdate? childPendingUpdate = null;
+            if (existingChild is null)
+            {
+                childDoc = Document.StoreChildAtL0(
+                    Guid.NewGuid(),
+                    parentDoc.Id,
+                    parentAcl,
+                    parentDoc.Source,
+                    childExternalId,
+                    childTitle,
+                    child.FileName,
+                    sniff.DeclaredExtension,
+                    sniff.DetectedMimeType,
+                    detectedMime,
+                    childBlob.Size,
+                    childBlob.Hash,
+                    childContentHash,
+                    warnings: childWarnings);
+                documentRepository.Add(childDoc);
+            }
+            else
+            {
+                childDoc = existingChild;
+                childPendingUpdate = new PendingDocumentUpdate(
+                    childBlob.Hash,
+                    childContentHash,
+                    childBlob.Size,
+                    detectedMime,
+                    child.FileName,
+                    sniff.DeclaredExtension,
+                    sniff.DetectedMimeType,
+                    childTitle,
+                    childWarnings);
+            }
+
+            var childDecision = formatRegistry.Resolve(sniff.DeclaredExtension, sniff.DetectedMimeType, childBlob.Size.Value);
+            var childResult = await ProcessContentAsync(
+                childDoc,
+                () => Task.FromResult<Stream>(new MemoryStream(bytes, writable: false)),
+                childDecision,
+                profile,
+                parentAcl,
+                parentAclStrings,
+                childWarnings,
+                cancellationToken,
+                pendingUpdate: childPendingUpdate);
+
+            totalEmbeddingCalls += childResult.EmbeddingCalls;
+        }
+
+        return totalEmbeddingCalls;
+    }
 
     private static Dictionary<string, string> BuildEffectiveMetadata(
         Document doc,

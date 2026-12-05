@@ -15,7 +15,8 @@ public sealed class WorkerBackedDocumentParser(
         "DelimitedText",
         "StructuredData",
         "Html",
-        "Email"
+        "Email",
+        "ZipArchive"
     };
 
     public string Name => "ParseWorker";
