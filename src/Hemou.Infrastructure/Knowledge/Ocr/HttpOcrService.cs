@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Hemou.Application.Admin;
 using Hemou.Application.Knowledge.Ocr;
 using Microsoft.Extensions.Options;
 
@@ -11,17 +12,22 @@ public sealed class HttpOcrService : IOcrService, IDisposable
 
     private readonly HttpClient _httpClient;
     private readonly IOptions<OcrOptions> _options;
+    private readonly IAdminConfigurationSnapshotProvider? _snapshotProvider;
     private readonly SemaphoreSlim _semaphore;
 
-    public HttpOcrService(HttpClient httpClient, IOptions<OcrOptions> options)
+    public HttpOcrService(
+        HttpClient httpClient,
+        IOptions<OcrOptions> options,
+        IAdminConfigurationSnapshotProvider? snapshotProvider = null)
     {
         _httpClient = httpClient;
         _options = options;
+        _snapshotProvider = snapshotProvider;
         var concurrency = Math.Max(1, options.Value.Concurrency);
         _semaphore = new SemaphoreSlim(concurrency, concurrency);
     }
 
-    public bool IsEnabled => _options.Value.Enabled;
+    public bool IsEnabled => _snapshotProvider?.Current.Settings?.OcrEnabled ?? _options.Value.Enabled;
 
     public async Task<OcrResult> RecognizeAsync(
         Stream content,

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Hemou.Application.Admin;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge.Parsing;
 using Hemou.Infrastructure.Knowledge.Formats;
@@ -13,7 +14,8 @@ public sealed class IsolatedParseWorkerClient(
     IOptions<ParsingOptions> parsingOptions,
     IOptions<ArchiveOptions> archiveOptions,
     IOptions<FormatRegistryOptions> formatOptions,
-    ILogger<IsolatedParseWorkerClient> logger) : IChildDocumentExtractor
+    ILogger<IsolatedParseWorkerClient> logger,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null) : IChildDocumentExtractor
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -43,6 +45,9 @@ public sealed class IsolatedParseWorkerClient(
         var pOpts = parsingOptions.Value;
         var aOpts = archiveOptions.Value;
         var fOpts = formatOptions.Value;
+        var liveSettings = snapshotProvider?.Current.Settings;
+        var workerMemoryMb = liveSettings?.WorkerMemoryMb ?? pOpts.WorkerMemoryMb;
+        var workerTimeoutSeconds = liveSettings?.WorkerTimeoutSeconds ?? pOpts.WorkerTimeoutSeconds;
 
         var jobTempDir = Path.Combine(Path.GetTempPath(), "hemou-parseworker", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(jobTempDir);
@@ -81,7 +86,7 @@ public sealed class IsolatedParseWorkerClient(
                     []);
             }
 
-            var memoryLimitBytes = pOpts.WorkerMemoryMb * 1024L * 1024L;
+            var memoryLimitBytes = workerMemoryMb * 1024L * 1024L;
             var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             var startInfo = new ProcessStartInfo
             {
@@ -143,7 +148,7 @@ public sealed class IsolatedParseWorkerClient(
             var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(pOpts.WorkerTimeoutSeconds));
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(workerTimeoutSeconds));
 
             try
             {

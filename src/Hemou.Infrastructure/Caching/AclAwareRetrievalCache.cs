@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using Hemou.Application.Admin;
 using Hemou.Application.Retrieval.Contracts;
 using Microsoft.Extensions.Options;
 
@@ -8,7 +9,8 @@ namespace Hemou.Infrastructure.Caching;
 
 public sealed class AclAwareRetrievalCache(
     IOptions<CachingOptions> options,
-    TimeProvider? timeProvider = null) : IRetrievalCache
+    TimeProvider? timeProvider = null,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null) : IRetrievalCache
 {
     private const int MaxEntries = 2_000;
     private readonly ConcurrentDictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
@@ -25,7 +27,8 @@ public sealed class AclAwareRetrievalCache(
         out HybridSearchResult? result)
     {
         result = null;
-        if (!options.Value.RetrievalCacheEnabled || callerPrincipals.Count == 0)
+        var enabled = snapshotProvider?.Current.Settings?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
+        if (!enabled || callerPrincipals.Count == 0)
             return false;
 
         var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, Interlocked.Read(ref _aclEpoch));
@@ -50,10 +53,13 @@ public sealed class AclAwareRetrievalCache(
         string embeddingModel,
         HybridSearchResult result)
     {
-        if (!options.Value.RetrievalCacheEnabled || callerPrincipals.Count == 0)
+        var live = snapshotProvider?.Current.Settings;
+        var enabled = live?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
+        if (!enabled || callerPrincipals.Count == 0)
             return;
 
-        var ttl = TimeSpan.FromSeconds(Math.Max(1, options.Value.RetrievalCacheTtlSeconds));
+        var ttlSeconds = live?.RetrievalCacheTtlSeconds ?? options.Value.RetrievalCacheTtlSeconds;
+        var ttl = TimeSpan.FromSeconds(Math.Max(1, ttlSeconds));
         var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, Interlocked.Read(ref _aclEpoch));
         var entry = new CacheEntry(result, _time.GetUtcNow().Add(ttl));
 

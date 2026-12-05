@@ -1,10 +1,13 @@
+using Hemou.Application.Admin;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Domain.Knowledge.Formats;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Formats;
 
-public sealed class ConfiguredFormatRegistry(IOptions<FormatRegistryOptions> options) : IFormatRegistry
+public sealed class ConfiguredFormatRegistry(
+    IOptions<FormatRegistryOptions> options,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null) : IFormatRegistry
 {
     public FormatDecision Resolve(string extension, string detectedMimeType, long byteSize)
     {
@@ -18,7 +21,8 @@ public sealed class ConfiguredFormatRegistry(IOptions<FormatRegistryOptions> opt
             return FormatDecision.Unsupported(UnsupportedReason.Denied);
         }
 
-        var rule = FindMatchingRule(opts.Rules, normalizedExt, normalizedMime);
+        var effectiveRules = GetEffectiveRules(opts.Rules);
+        var rule = FindMatchingRule(effectiveRules, normalizedExt, normalizedMime);
         if (rule is null)
             return FormatDecision.Unsupported(UnsupportedReason.Unknown);
 
@@ -38,6 +42,23 @@ public sealed class ConfiguredFormatRegistry(IOptions<FormatRegistryOptions> opt
             rule.ParserName);
 
         return FormatDecision.Supported(definition);
+    }
+
+    private FormatRuleOptions[] GetEffectiveRules(FormatRuleOptions[] baseline)
+    {
+        var snapshotFormats = snapshotProvider?.Current.Formats;
+        if (snapshotFormats is null || snapshotFormats.Count == 0)
+            return baseline;
+
+        return snapshotFormats.Select(f => new FormatRuleOptions
+        {
+            Name = f.Name,
+            Extensions = f.Extensions.ToArray(),
+            MimeTypes = f.MimeTypes.ToArray(),
+            Enabled = f.Enabled,
+            MaxBytes = f.MaxBytes,
+            ParserName = f.ParserName
+        }).ToArray();
     }
 
     private static FormatRuleOptions? FindMatchingRule(

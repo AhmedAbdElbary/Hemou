@@ -256,3 +256,14 @@
       "queuedJobIds": ["00000000-0000-0000-0000-000000000002"]
     }
     ```
+
+---
+
+## 3. Runtime Reload Semantics (Appendix — Routes & Payloads Unchanged)
+
+- **Live Reload (Versioned In-Memory Snapshot via `IAdminConfigurationSnapshotProvider`):**
+  - `sources`, `formats`, `document-types`, `templates`, and `settings` (`OcrEnabled`, `MaxUploadBytes`, `WorkerTimeoutSeconds`, `WorkerMemoryMb`, `RetrievalCacheEnabled`, `RetrievalCacheTtlSeconds`) merge the `appsettings` baseline with Postgres `hemou_meta.admin_*` overrides (DB wins; `enabled: false` removes/disables the entry).
+  - The snapshot refreshes immediately after any successful Admin commit and periodically (every 30s by default) for multi-instance safety.
+- **Restart-Required Changes:**
+  - `ai-providers` and `index-profiles` are persisted and audited immediately, and take effect on service restart (changing an `index-profile` embedding model/dimensions requires re-indexing so the vector space never drifts silently).
+

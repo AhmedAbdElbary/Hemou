@@ -1,3 +1,4 @@
+using Hemou.Application.Admin;
 using Hemou.Application.Knowledge.Intelligence;
 using Hemou.Domain.Knowledge.Intelligence;
 using Microsoft.Extensions.Options;
@@ -6,16 +7,26 @@ namespace Hemou.Infrastructure.Knowledge.Intelligence;
 
 public sealed class ConfiguredDocumentTypeRegistry : IDocumentTypeRegistry
 {
-    private readonly IReadOnlyList<DocumentTypeDefinition> _types;
-    private readonly IReadOnlyDictionary<string, DocumentTypeDefinition> _typesByName;
-    private readonly IReadOnlyDictionary<string, TitleBlockTemplate> _templatesById;
+    private readonly IReadOnlyList<DocumentTypeDefinition> _baselineTypes;
+    private readonly IReadOnlyDictionary<string, DocumentTypeDefinition> _baselineTypesByName;
+    private readonly IReadOnlyDictionary<string, TitleBlockTemplate> _baselineTemplatesById;
+    private readonly IAdminConfigurationSnapshotProvider? _snapshotProvider;
+    private readonly object _sync = new();
 
-    public ConfiguredDocumentTypeRegistry(IOptions<DocumentTypeRegistryOptions> options)
+    private long _cachedSnapshotVersion = -1;
+    private IReadOnlyList<DocumentTypeDefinition> _cachedTypes = [];
+    private IReadOnlyDictionary<string, DocumentTypeDefinition> _cachedTypesByName = new Dictionary<string, DocumentTypeDefinition>(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, TitleBlockTemplate> _cachedTemplatesById = new Dictionary<string, TitleBlockTemplate>(StringComparer.OrdinalIgnoreCase);
+
+    public ConfiguredDocumentTypeRegistry(
+        IOptions<DocumentTypeRegistryOptions> options,
+        IAdminConfigurationSnapshotProvider? snapshotProvider = null)
     {
+        _snapshotProvider = snapshotProvider;
         var opts = options.Value;
         DefaultConfidenceThreshold = opts.ConfidenceThreshold;
 
-        _templatesById = opts.TitleBlockTemplates
+        _baselineTemplatesById = opts.TitleBlockTemplates
             .Select(t => new TitleBlockTemplate(
                 t.Id.Trim(),
                 t.SignatureRules.ToArray(),
@@ -27,7 +38,7 @@ public sealed class ConfiguredDocumentTypeRegistry : IDocumentTypeRegistry
                     z.NormalizedTop)).ToArray()))
             .ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
 
-        _types = opts.Types
+        _baselineTypes = opts.Types
             .Select(t => new DocumentTypeDefinition(
                 t.Name.Trim(),
                 t.ClassifierRules.Select(r => new ClassifierRule(r.Kind.Trim(), r.Pattern, r.Weight)).ToArray(),
@@ -44,19 +55,27 @@ public sealed class ConfiguredDocumentTypeRegistry : IDocumentTypeRegistry
                 t.ConfidenceThreshold))
             .ToArray();
 
-        _typesByName = _types.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+        _baselineTypesByName = _baselineTypes.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+        _cachedTypes = _baselineTypes;
+        _cachedTypesByName = _baselineTypesByName;
+        _cachedTemplatesById = _baselineTemplatesById;
     }
 
     public double DefaultConfidenceThreshold { get; }
 
-    public IReadOnlyList<DocumentTypeDefinition> GetAllTypes() => _types;
+    public IReadOnlyList<DocumentTypeDefinition> GetAllTypes()
+    {
+        EnsureCurrentSnapshot();
+        return _cachedTypes;
+    }
 
     public DocumentTypeDefinition? FindType(string name)
     {
         if (string.IsNullOrWhiteSpace(name))
             return null;
 
-        return _typesByName.GetValueOrDefault(name.Trim());
+        EnsureCurrentSnapshot();
+        return _cachedTypesByName.GetValueOrDefault(name.Trim());
     }
 
     public IReadOnlyList<TitleBlockTemplate> GetTemplatesForType(string typeName)
@@ -65,8 +84,9 @@ public sealed class ConfiguredDocumentTypeRegistry : IDocumentTypeRegistry
         if (docType is null)
             return [];
 
+        EnsureCurrentSnapshot();
         return docType.TitleBlockTemplateRefs
-            .Select(id => _templatesById.GetValueOrDefault(id))
+            .Select(id => _cachedTemplatesById.GetValueOrDefault(id))
             .Where(t => t is not null)
             .Cast<TitleBlockTemplate>()
             .ToArray();
@@ -77,6 +97,66 @@ public sealed class ConfiguredDocumentTypeRegistry : IDocumentTypeRegistry
         if (string.IsNullOrWhiteSpace(templateId))
             return null;
 
-        return _templatesById.GetValueOrDefault(templateId.Trim());
+        EnsureCurrentSnapshot();
+        return _cachedTemplatesById.GetValueOrDefault(templateId.Trim());
+    }
+
+    private void EnsureCurrentSnapshot()
+    {
+        if (_snapshotProvider is null)
+            return;
+
+        var snap = _snapshotProvider.Current;
+        if (snap.Version == _cachedSnapshotVersion || (snap.DocumentTypes.Count == 0 && snap.Templates.Count == 0))
+            return;
+
+        lock (_sync)
+        {
+            if (snap.Version == _cachedSnapshotVersion)
+                return;
+
+            var templates = new Dictionary<string, TitleBlockTemplate>(_baselineTemplatesById, StringComparer.OrdinalIgnoreCase);
+            foreach (var t in snap.Templates)
+            {
+                templates[t.Id] = new TitleBlockTemplate(
+                    t.Id,
+                    t.SignatureRules.ToArray(),
+                    t.Zones.Select(z => new TitleBlockZone(z.FieldName, z.NormalizedLeft, z.NormalizedBottom, z.NormalizedRight, z.NormalizedTop)).ToArray());
+            }
+
+            var types = new Dictionary<string, DocumentTypeDefinition>(_baselineTypesByName, StringComparer.OrdinalIgnoreCase);
+            foreach (var d in snap.DocumentTypes)
+            {
+                _baselineTypesByName.TryGetValue(d.Name, out var baseline);
+                var rules = d.ClassifierRules.Select(r =>
+                {
+                    var kind = baseline?.ClassifierRules.FirstOrDefault(br => string.Equals(br.Pattern, r.Pattern, StringComparison.Ordinal))?.Kind
+                               ?? (r.Pattern.StartsWith('.') ? "Extension" : "TextContains");
+                    return new ClassifierRule(kind, r.Pattern, r.Weight);
+                }).ToArray();
+
+                var fields = d.Fields.Select(f => new FieldSchemaDefinition(
+                    f.Name,
+                    Enum.TryParse<FieldDataType>(f.DataType, true, out var dt) ? dt : FieldDataType.String,
+                    f.Required,
+                    f.ValidationRegex,
+                    null,
+                    f.IsPersonalData)).ToArray();
+
+                types[d.Name] = new DocumentTypeDefinition(
+                    d.Name,
+                    rules,
+                    fields,
+                    baseline?.TitleBlockTemplateRefs ?? [],
+                    baseline?.ChunkingStrategy ?? "Generic",
+                    string.IsNullOrWhiteSpace(d.Description) ? d.Name : d.Description,
+                    baseline?.ConfidenceThreshold);
+            }
+
+            _cachedTemplatesById = templates;
+            _cachedTypesByName = types;
+            _cachedTypes = types.Values.ToArray();
+            _cachedSnapshotVersion = snap.Version;
+        }
     }
 }
