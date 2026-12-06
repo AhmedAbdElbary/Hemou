@@ -115,7 +115,7 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Security:RateLimit:{ChatRequestsPerMinute,UploadRequestsPerMinute,ApiRequestsPerMinute}` | `RateLimitOptions` | `20`, `10`, `120` | `[Range(1, 10000)]` | Per-user / per-IP ASP.NET Core rate-limiting buckets (`429` + `Retry-After`) |
 | `Hemou:Guardrails:{Enabled,BlockDirectInjection,MaxIndirectRiskScore}` | `GuardrailsOptions` | `true`, `true`, `0.7` | `[Range(0.0, 1.0)]` | `IPromptGuardrail` direct & indirect prompt-injection protection |
 | `Hemou:Resilience:{RetryCount,BaseDelayMs,CircuitBreakerFailureRatio,BreakDurationSeconds,RequestTimeoutSeconds}` | `ResilienceOptions` | `2`, `200`, `0.5`, `30`, `30` | Positive bounds / `(0,1]` ratio | Polly v8 retry, circuit breaker, and timeout policies |
-| `Hemou:Caching:{EmbeddingCacheMaxEntries,RetrievalCacheEnabled,RetrievalCacheTtlSeconds}` | `CachingOptions` | `10000`, `true`, `60` | Non-negative bounds | Bounded embedding cache & ACL-aware retrieval cache |
+| `Hemou:Caching:{EmbeddingCacheMaxEntries,RetrievalCacheEnabled,RetrievalCacheTtlSeconds}` | `CachingOptions` | `10000`, `false`, `60` | Non-negative bounds | Bounded embedding cache & ACL-aware retrieval cache (per-instance invalidation epoch; keep disabled for multi-instance deployments) |
 | `Hemou:Ingestion:MaxJobRetries` | `IngestionOptions` | `3` | `[Range(1, 20)]` | Max retries before `IngestionJob` transitions to `DeadLettered` |
 
 ### SeaweedFS S3-Compatible `Hemou:BlobStore` Example

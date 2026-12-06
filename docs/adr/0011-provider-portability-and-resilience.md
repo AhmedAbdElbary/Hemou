@@ -27,6 +27,18 @@ M7 hardens Hemou for enterprise self-hosted and cloud-portable deployments (`NFR
 ### 4. ACL-Aware Bounded Caching
 - Embedding cache (`Hemou:Caching:EmbeddingCacheMaxEntries`) is bounded and keyed by `(embeddingModel, indexProfile, textHash)`.
 - Optional retrieval cache (`Hemou:Caching:RetrievalCacheEnabled`, `RetrievalCacheTtlSeconds`) includes the caller's **authorization scope (principals)** and **index/profile/model versions** in its cache key, and is **invalidated immediately upon ACL revocation** so revoked documents never leak from cache.
+- Invalidation is centralized: `CacheInvalidatingRetrievalProjectionWriter` bumps the cache epoch **before** every retrieval projection write (chunks, ACL, revision status, metadata, deletes), and the unit of work bumps it again **after commit**, so a concurrent query cannot re-cache pre-commit results. Admin source ACL changes follow the same path.
+- The epoch is **per-instance**. `RetrievalCacheEnabled` therefore defaults to `false` and must stay disabled for multi-instance deployments until a shared invalidation channel exists.
+
+### 4a. Admin Configuration Runtime Semantics (`FR-ADM-1`, US-6)
+- Admin mutations are Mediator commands in `Hemou.Application.Admin`. Each commits through the unit of work and enqueues `AdminChangeAuditedV1` on the M6 outbox in the **same transaction**.
+- Formats, document types/field schemas, templates, ingestion sources, and settings (OCR toggle, upload/worker limits, retrieval cache) apply **live**. The registries read a versioned `IAdminConfigurationSnapshotProvider` snapshot (appsettings baseline merged with DB overrides; DB wins, disabled entries removed), refreshed immediately after each admin commit and every 30 s for other instances.
+- AI provider and index profile changes apply **on restart**. Changing an index profile's embedding model or dimensions requires a **reindex**, so the embedding space never changes silently.
+
+### 4b. Measured Performance (100k chunks, 4.81 GB Docker cap; see `docs/plans/m007-benchmark-report.md`)
+- Hybrid search p95: 108 ms DB-only / 100 ms end-to-end at concurrency 1 (target < 500 ms, **pass**). At concurrency 4: 520 ms DB-only (**miss by 20 ms**), 246 ms end-to-end (**pass**).
+- Warm CPU TTFT p95 (`llama3.2:3b`, `num_ctx` 4096): 3.52 s (target < 8 s, **pass**). The cold model load of about 264 s is excluded and reported separately.
+- Ingestion: in-process parse and chunk exceeds 20,000 pages/min (**pass**). The full pipeline (ParseWorker + real CPU embeddings + Postgres write) reaches 36.7 pages/min (**miss**, CPU embedding-bound). Meeting ≥ 50 pages/min end-to-end requires a GPU or hosted embedding provider.
 
 ### 5. Isolated, Resource-Limited Parsing Worker (`Hemou.ParseWorker`)
 - Document parsing and ZIP archive extraction run out-of-process in `Hemou.ParseWorker` with hard CPU, memory (`WorkerMemoryMb`), timeout (`WorkerTimeoutSeconds`), and temp-storage quotas, **no network resolution** (no external DTD/entity/URL fetching), and **no active content execution**.
