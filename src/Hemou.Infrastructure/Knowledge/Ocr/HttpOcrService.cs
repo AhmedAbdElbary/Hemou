@@ -103,6 +103,4 @@ public sealed class HttpOcrService : IOcrService, IDisposable
     }
 
     public void Dispose() => _semaphore.Dispose();
-
-    private sealed record OcrHttpResponse(string? Text, IReadOnlyList<OcrPageText>? Pages);
 }

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using NetArchTest.Rules;
 
 namespace Hemou.Architecture.Tests;
@@ -168,5 +169,47 @@ public sealed class LayerDependencyTests
             .GetResult();
 
         Assert.True(result.IsSuccessful, FormatFailures(result));
+    }
+
+    [Fact]
+    public void SourceAssemblies_ShouldHaveNoNestedTypes()
+    {
+        var srcAssemblies = new[]
+        {
+            SharedKernelAssembly,
+            DomainAssembly,
+            ApplicationAssembly,
+            InfrastructureAssembly,
+            ParseWorkerAssembly,
+            typeof(Hemou.Api.Endpoints.AdminEndpoints).Assembly
+        };
+
+        var violations = new List<string>();
+        foreach (var assembly in srcAssemblies)
+        {
+            foreach (var type in assembly.GetTypes())
+            {
+                if (!type.IsNested || IsCompilerGenerated(type))
+                    continue;
+
+                violations.Add($"{assembly.GetName().Name}: {type.FullName}");
+            }
+        }
+
+        Assert.True(violations.Count == 0, $"Nested types found in src assemblies: {string.Join(", ", violations)}");
+    }
+
+    private static bool IsCompilerGenerated(Type type)
+    {
+        for (var current = type; current is not null; current = current.DeclaringType)
+        {
+            if (current.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false) ||
+                current.Name.StartsWith('<') ||
+                (current.Namespace?.StartsWith("System.Text.RegularExpressions.Generated", StringComparison.Ordinal) ?? false))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }
