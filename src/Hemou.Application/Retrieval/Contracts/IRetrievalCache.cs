@@ -2,6 +2,8 @@ namespace Hemou.Application.Retrieval.Contracts;
 
 public interface IRetrievalCache
 {
+    long CurrentEpoch { get; }
+
     bool TryGet(
         string query,
         IReadOnlyCollection<string> callerPrincipals,
@@ -11,13 +13,14 @@ public interface IRetrievalCache
         string indexVersion,
         out HybridSearchResult? result);
 
-    void Set(
+    bool TrySet(
         string query,
         IReadOnlyCollection<string> callerPrincipals,
         string filterKey,
         string profileName,
         string embeddingModel,
         string indexVersion,
+        long expectedEpoch,
         HybridSearchResult result);
 
     void InvalidateAll();

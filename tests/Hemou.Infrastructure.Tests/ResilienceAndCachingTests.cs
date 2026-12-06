@@ -136,7 +136,7 @@ public sealed class ResilienceAndCachingTests
             0.9,
             null);
 
-        retrievalCache.Set("secret", ["group:eng"], "||False|", "docs", "embed", "1024:1", new HybridSearchResult([hit], false, false, false));
+        Assert.True(retrievalCache.TrySet("secret", ["group:eng"], "||False|", "docs", "embed", "1024:1", retrievalCache.CurrentEpoch, new HybridSearchResult([hit], false, false, false)));
         Assert.True(retrievalCache.TryGet("secret", ["group:eng"], "||False|", "docs", "embed", "1024:1", out var cached));
         Assert.Single(cached!.Hits);
 
@@ -171,7 +171,7 @@ public sealed class ResilienceAndCachingTests
         var sampleResult = new HybridSearchResult([], false, false, false);
 
         // (1) Revoking a principal via UpsertAdminSourceHandler -> 0 stale hits
-        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        Assert.True(cache.TrySet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", cache.CurrentEpoch, sampleResult));
         Assert.True(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
 
         var sourceHandler = new UpsertAdminSourceHandler(
@@ -192,21 +192,21 @@ public sealed class ResilienceAndCachingTests
 
         // (2) Reprocessing / deleting / revision flip via CacheInvalidatingRetrievalProjectionWriter -> 0 stale hits
         var writer = new CacheInvalidatingRetrievalProjectionWriter(new NoOpWriter(), cache);
-        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        Assert.True(cache.TrySet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", cache.CurrentEpoch, sampleResult));
         await writer.ReplaceDocumentChunksAsync(Guid.NewGuid(), [], ["group:eng"], "docs");
         Assert.False(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
 
-        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        Assert.True(cache.TrySet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", cache.CurrentEpoch, sampleResult));
         await writer.UpdateRevisionStatusAsync([Guid.NewGuid()], false);
         Assert.False(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
 
-        cache.Set("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", sampleResult);
+        Assert.True(cache.TrySet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", cache.CurrentEpoch, sampleResult));
         await writer.DeleteDocumentChunksAsync(Guid.NewGuid());
         Assert.False(cache.TryGet("pump", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
     }
 
     [Fact]
-    public async Task RetrievalCache_CommitInvalidateRace_PreCommitCachedEntryIsInvalidatedAfterCommit()
+    public async Task RetrievalCache_CommitInvalidateRace_LatePublishWithStaleEpochIsRejected()
     {
         var cache = new AclAwareRetrievalCache(Options.Create(new CachingOptions
         {
@@ -214,22 +214,22 @@ public sealed class ResilienceAndCachingTests
             RetrievalCacheTtlSeconds = 60
         }));
 
-        var preCommitResult = new HybridSearchResult([], false, false, false);
+        var revokedResult = new HybridSearchResult([], false, false, false);
+        var startEpoch = cache.CurrentEpoch;
+
+        // Simulate concurrent ACL revocation committing and bumping epoch from N -> N+1 while query was in flight
         var writer = new CacheInvalidatingRetrievalProjectionWriter(new NoOpWriter(), cache);
         var uow = new HookedCommitUow(
-            onBeforeCommit: () =>
-            {
-                // Simulate a concurrent query reading pre-commit DB state and caching it BEFORE CommitAsync completes
-                cache.Set("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", preCommitResult);
-                Assert.True(cache.TryGet("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
-            },
+            onBeforeCommit: () => { },
             onAfterCommit: () => cache.InvalidateAll());
 
         await uow.BeginAsync();
         await writer.UpdateDocumentAclAsync(Guid.NewGuid(), ["group:admin"]);
         await uow.CommitAsync();
 
-        // Post-commit epoch bump invalidated the pre-commit cached entry -> 0 stale hits
+        // Delayed TrySet with stale startEpoch N must be rejected and NOT stored
+        var stored = cache.TrySet("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", startEpoch, revokedResult);
+        Assert.False(stored);
         Assert.False(cache.TryGet("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
     }
 

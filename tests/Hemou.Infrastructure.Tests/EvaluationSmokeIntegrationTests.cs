@@ -403,6 +403,9 @@ public sealed class EvaluationSmokeIntegrationTests(PostgresContainerFixture pos
         public Task<IReadOnlyList<Hemou.Domain.Knowledge.Document>> ListBySourceAsync(string source, CancellationToken cancellationToken = default) =>
             inner.ListBySourceAsync(source, cancellationToken);
 
+        public Task<IReadOnlyList<Hemou.Domain.Knowledge.Document>> ListChildrenAsync(Guid parentDocumentId, CancellationToken cancellationToken = default) =>
+            inner.ListChildrenAsync(parentDocumentId, cancellationToken);
+
         public Task<IReadOnlyList<Hemou.Domain.Knowledge.Document>> ListByRevisionGroupAsync(Guid revisionGroupId, CancellationToken cancellationToken = default) =>
             inner.ListByRevisionGroupAsync(revisionGroupId, cancellationToken);
 

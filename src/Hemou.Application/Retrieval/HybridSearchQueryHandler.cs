@@ -48,6 +48,8 @@ public sealed class HybridSearchQueryHandler(
             return cached;
         }
 
+        var startEpoch = retrievalCache?.CurrentEpoch ?? 0;
+
         float[] queryEmbedding = [];
         try
         {
@@ -100,7 +102,7 @@ public sealed class HybridSearchQueryHandler(
             rerankOutcome.TimedOut);
 
         if (queryEmbedding.Length > 0)
-            retrievalCache?.Set(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, indexVersion, result);
+            retrievalCache?.TrySet(query.Query, query.CallerPrincipals, filterKey, plan.TargetProfile, embeddingModel, indexVersion, startEpoch, result);
 
         return result;
     }
