@@ -244,6 +244,7 @@ public sealed class StreamChatReplyHandler(
         var persistedUserMessageId = Guid.Empty;
         return await StreamDirectAsync(
             chatMessages,
+            command.SystemPrompt,
             builtPrompt.Nonce,
             command.ModelId,
             command.Temperature,
@@ -564,6 +565,7 @@ public sealed class StreamChatReplyHandler(
 
     private async Task<StreamChatReplyResult> StreamDirectAsync(
         List<ChatMessage> messages,
+        string rawSystemPrompt,
         string promptNonce,
         string modelId,
         float temperature,
@@ -811,11 +813,25 @@ public sealed class StreamChatReplyHandler(
             }
         }
 
+        if (promptGuardrail is not null && !string.IsNullOrEmpty(firstToken))
+        {
+            var firstVerdict = promptGuardrail.EvaluateOutput(firstToken, rawSystemPrompt);
+            if (firstVerdict.Status == GuardrailStatus.Blocked)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Abstained("Response blocked by output safety guardrail.", modelId, conversationId);
+            }
+        }
+
+        var guardedUpdates = promptGuardrail is not null
+            ? new OutputGuardrailAsyncEnumerator(updates, promptGuardrail, rawSystemPrompt, firstToken)
+            : updates;
+
         // H3: Persist conversation + user message before streaming starts so Stop/mid-stream errors never leave an unsaved ID.
         if (persistUserTurnAsync is not null)
             await persistUserTurnAsync(cancellationToken);
 
-        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents, approvalRequests);
+        return StreamChatReplyResult.Started(guardedUpdates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents, approvalRequests);
     }
 
     private bool RebudgetPostToolMessages(

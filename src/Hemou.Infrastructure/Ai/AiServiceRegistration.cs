@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.AI;
+﻿using Hemou.Infrastructure.Resilience;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -29,13 +30,16 @@ public static class AiServiceRegistration
         {
             var opts = sp.GetRequiredService<IOptions<AiProviderOptions>>().Value;
             var httpFactory = sp.GetRequiredService<IHttpClientFactory>();
-            return opts.ChatProvider switch
+            var client = opts.ChatProvider switch
             {
                 "GitHubCopilot" or "CopilotSdk" => sp.GetRequiredService<GitHubCopilotChatAdapter>(),
                 "OpenAI" => new OpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), opts),
                 "AzureOpenAI" => new AzureOpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), opts),
                 _ => CreateChatClient(opts, httpFactory)
             };
+
+            var pipelines = sp.GetService<HemouResiliencePipelines>();
+            return pipelines is not null ? new ResilientChatClient(client, pipelines) : client;
         })
         .UseLogging()
         .UseOpenTelemetry(configure: c => c.EnableSensitiveData = captureGenAiContent);

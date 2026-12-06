@@ -1,17 +1,22 @@
 using Hemou.Application.Admin;
 using Hemou.Application.Admin.Commands;
 using Hemou.Application.Common;
+using Hemou.Application.Identity.Contracts;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
 using Hemou.Domain.Retrieval;
+using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Resilience;
 using Hemou.SharedKernel;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -231,6 +236,79 @@ public sealed class ResilienceAndCachingTests
         var stored = cache.TrySet("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", startEpoch, revokedResult);
         Assert.False(stored);
         Assert.False(cache.TryGet("race-q", ["group:eng"], "||False|", "docs", "embed", "1024:1", out _));
+    }
+
+    [Fact]
+    public async Task ChatPipeline_ProductionAiComposition_RetriesAndOpensCircuitBreaker()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:Ai:Provider"] = "Ollama",
+                ["Hemou:Ai:ChatProvider"] = "GitHubCopilot",
+                ["Hemou:Ai:Endpoint"] = "http://127.0.0.1:11434",
+                ["Hemou:Ai:ChatModel"] = "llama3.2:3b",
+                ["Hemou:Ai:EmbeddingModel"] = "qwen3-embedding:0.6b",
+                ["Hemou:Ai:EmbeddingDimensions"] = "1024",
+                ["Hemou:Ai:Temperature"] = "0.2",
+                ["Hemou:Resilience:RetryCount"] = "1",
+                ["Hemou:Resilience:BaseDelayMs"] = "10",
+                ["Hemou:Resilience:CircuitBreakerFailureRatio"] = "0.5",
+                ["Hemou:Resilience:BreakDurationSeconds"] = "30",
+                ["Hemou:Resilience:RequestTimeoutSeconds"] = "5"
+            })
+            .Build();
+
+        var flakyBridge = new FlakyCopilotBridge();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IUserTokenAccessor>(new DummyTokenAccessor());
+        services.AddHemouResilience(config);
+        services.AddHemouAi(config);
+        services.AddSingleton<ICopilotSdkChatBridge>(flakyBridge);
+
+        using var sp = services.BuildServiceProvider();
+        var chatClient = sp.GetRequiredService<IChatClient>();
+
+        // Succeeds on retry (attempt 1 fails with HttpRequestException, attempt 2 succeeds)
+        var okResp = await chatClient.GetResponseAsync([new ChatMessage(ChatRole.User, "Hello")]);
+        Assert.Equal("Recovered after retry", okResp.Text);
+        Assert.Equal(2, flakyBridge.Calls);
+
+        // Now force continuous failures -> circuit breaker opens and short-circuits
+        flakyBridge.AlwaysFail = true;
+        for (var i = 0; i < 3; i++)
+            await Assert.ThrowsAnyAsync<Exception>(() => chatClient.GetResponseAsync([new ChatMessage(ChatRole.User, "Fail")]));
+
+        var callsBeforeOpen = flakyBridge.Calls;
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => chatClient.GetResponseAsync([new ChatMessage(ChatRole.User, "Blocked")]));
+        Assert.Contains("BrokenCircuit", ex.GetType().Name);
+        Assert.Equal(callsBeforeOpen, flakyBridge.Calls);
+    }
+
+    private sealed class DummyTokenAccessor : IUserTokenAccessor
+    {
+        public string? GetAccessToken() => "test-token";
+    }
+
+    private sealed class FlakyCopilotBridge : ICopilotSdkChatBridge
+    {
+        public int Calls { get; private set; }
+        public bool AlwaysFail { get; set; }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> StreamChatAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options,
+            string? userBearerToken,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            await Task.Yield();
+            if (AlwaysFail || Calls == 1)
+                throw new HttpRequestException("Transient chat failure");
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "Recovered after retry");
+        }
     }
 
     private sealed class CountingEmbeddingService : IBatchEmbeddingService

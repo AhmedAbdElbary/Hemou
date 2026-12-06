@@ -1,5 +1,9 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
+using OllamaSharp;
 
 namespace Hemou.Infrastructure.Tests;
 
@@ -34,15 +38,57 @@ public sealed class DisconnectedLocalStackTests
 
     [Fact]
     [Trait("Category", "LocalStack")]
-    public async Task DisconnectedOllama_CpuOnly_NumCtx4096_CompletesEndToEndWithin16Gb()
+    public async Task DisconnectedOllama_CpuOnly_NumCtx4096_CompletesEndToEndWithZeroOutboundCalls()
     {
-        // Opt-in test requiring a running local Ollama instance with llama3.2:3b & qwen3-embedding:0.6b.
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-        var ping = await http.GetAsync("http://127.0.0.1:11434/api/tags");
-        ping.EnsureSuccessStatusCode();
+        // Guard against any non-loopback outbound HTTP call
+        using var guardHandler = new LoopbackOnlyHttpHandler();
+        using var http = new HttpClient(guardHandler)
+        {
+            BaseAddress = new Uri("http://127.0.0.1:11434"),
+            Timeout = TimeSpan.FromMinutes(3)
+        };
+
+        // 1. Offline embedding (qwen3-embedding:0.6b)
+        IEmbeddingGenerator<string, Embedding<float>> embedder = new OllamaApiClient(http, "qwen3-embedding:0.6b");
+        var vectors = await embedder.GenerateAsync(["Centrifugal pump P-101 rated flow 120 m3/h."]);
+        Assert.Single(vectors);
+        Assert.Equal(1024, vectors[0].Vector.Length);
+
+        // 2. Offline CPU-only chat completion (llama3.2:3b, num_ctx=4096)
+        var payload = JsonSerializer.Serialize(new
+        {
+            model = "llama3.2:3b",
+            prompt = "Context: Pump P-101 rated flow is 120 m3/h.\nQuestion: What is the rated flow of P-101?",
+            stream = false,
+            options = new { num_ctx = 4096, num_gpu = 0 }
+        });
+        using var resp = await http.PostAsync("/api/generate", new StringContent(payload, Encoding.UTF8, "application/json"));
+        resp.EnsureSuccessStatusCode();
+        var body = await resp.Content.ReadAsStringAsync();
+        Assert.Contains("120", body);
+        Assert.Empty(guardHandler.BlockedHosts);
 
         var proc = Process.GetCurrentProcess();
         proc.Refresh();
         Assert.True(proc.WorkingSet64 < 16L * 1024 * 1024 * 1024);
+    }
+
+    private sealed class LoopbackOnlyHttpHandler : DelegatingHandler
+    {
+        public LoopbackOnlyHttpHandler() : base(new HttpClientHandler()) { }
+        public List<string> BlockedHosts { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var host = request.RequestUri?.Host ?? string.Empty;
+            if (!string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                BlockedHosts.Add(host);
+                throw new InvalidOperationException($"Blocked outbound non-loopback HTTP call to '{request.RequestUri}'.");
+            }
+
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 }
