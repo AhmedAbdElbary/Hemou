@@ -54,9 +54,12 @@ public static class RetrievalServiceRegistration
         services.AddSingleton<IReranker, OnnxCrossEncoderReranker>();
         services.AddHostedService<RerankerStartupValidator>();
         services.AddScoped<PostgresRetrievalProjectionWriter>();
-        services.AddScoped<IRetrievalProjectionWriter>(sp => new CacheInvalidatingRetrievalProjectionWriter(
-            sp.GetRequiredService<PostgresRetrievalProjectionWriter>(),
-            sp.GetRequiredService<IRetrievalCache>()));
+        services.AddScoped<IRetrievalProjectionWriter>(sp =>
+        {
+            var writer = sp.GetRequiredService<PostgresRetrievalProjectionWriter>();
+            var cache = sp.GetService<IRetrievalCache>();
+            return cache is null ? writer : new CacheInvalidatingRetrievalProjectionWriter(writer, cache);
+        });
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
         services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();
         services.AddScoped<IMetadataQueryReadStore, PostgresMetadataQueryReadStore>();
