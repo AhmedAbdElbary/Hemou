@@ -260,6 +260,25 @@ public sealed class ParseWorkerAndFormatParsersTests
         Assert.True(validator.Validate(null, new ParsingOptions()).Succeeded);
     }
 
+    [Fact]
+    public async Task ParseWorker_JobObjectFailure_FailsClosedAndKillsWorker()
+    {
+        var client = new IsolatedParseWorkerClient(
+            Options.Create(new ParsingOptions()),
+            Options.Create(new ArchiveOptions()),
+            Options.Create(new FormatRegistryOptions { DefaultMaxBytes = 52_428_800, ParseTimeoutSeconds = 30, MaxPages = 500, SniffHeadBytes = 512 }),
+            NullLogger<IsolatedParseWorkerClient>.Instance,
+            snapshotProvider: null,
+            jobAssigner: (_, _, _) => null);
+
+        var format = CreateFormat("structured", "StructuredData", [".json"]);
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes("""{"ok":true}"""));
+        var res = await client.ExtractAsync(stream, new ParseRequest("fail-closed.json", format));
+
+        Assert.Equal(ParseStatus.Failed, res.Outcome.Status);
+        Assert.Contains("resource limits", res.Outcome.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static IsolatedParseWorkerClient CreateClient(ParsingOptions? parsingOptions = null) =>
         new(
             Options.Create(parsingOptions ?? new ParsingOptions()),

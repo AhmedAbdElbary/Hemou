@@ -246,7 +246,9 @@ public sealed class IngestDocumentService(
         IReadOnlyCollection<string> aclStrings,
         string[] initialWarnings,
         CancellationToken cancellationToken,
-        PendingDocumentUpdate? pendingUpdate = null)
+        PendingDocumentUpdate? pendingUpdate = null,
+        int depth = 0,
+        ArchiveLineageBudget? lineageBudget = null)
     {
         var fileName = pendingUpdate?.FileName ?? doc.FileName;
 
@@ -277,6 +279,7 @@ public sealed class IngestDocumentService(
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
 
+        lineageBudget ??= new ArchiveLineageBudget();
         ParseOutcome parseOutcome;
         IReadOnlyList<ExtractedChildDocument> extractedChildren = [];
         var supportsChildren = childExtractor is not null &&
@@ -290,8 +293,9 @@ public sealed class IngestDocumentService(
                 var workerResp = await childExtractor!.ExtractAsync(
                     parseStream,
                     new ParseRequest(fileName, decision.Definition),
-                    depth: 0,
-                    cancellationToken);
+                    depth: depth,
+                    cancellationToken,
+                    lineageBudget);
                 parseOutcome = workerResp.Outcome;
                 extractedChildren = workerResp.Children;
             }
@@ -462,6 +466,8 @@ public sealed class IngestDocumentService(
                 doc,
                 extractedChildren,
                 profile,
+                depth + 1,
+                lineageBudget,
                 cancellationToken);
         }
         else
@@ -501,6 +507,8 @@ public sealed class IngestDocumentService(
         Document parentDoc,
         IReadOnlyList<ExtractedChildDocument> children,
         IndexProfileDescriptor profile,
+        int childDepth,
+        ArchiveLineageBudget lineageBudget,
         CancellationToken cancellationToken)
     {
         var totalEmbeddingCalls = 0;
@@ -584,7 +592,9 @@ public sealed class IngestDocumentService(
                 parentAclStrings,
                 childWarnings,
                 cancellationToken,
-                pendingUpdate: childPendingUpdate);
+                pendingUpdate: childPendingUpdate,
+                depth: childDepth,
+                lineageBudget: lineageBudget);
 
             totalEmbeddingCalls += childResult.EmbeddingCalls;
         }

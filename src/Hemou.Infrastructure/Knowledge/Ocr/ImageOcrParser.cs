@@ -38,7 +38,13 @@ public sealed class ImageOcrParser(
         };
 
         var pixels = TryReadImagePixelCount(bytes);
-        if (pixels.HasValue && pixels.Value > ocrOptions.Value.MaxPixels)
+        if (!pixels.HasValue)
+        {
+            return ParseOutcome.Failed(
+                "Unable to determine image dimensions for MaxPixels enforcement.");
+        }
+
+        if (pixels.Value > ocrOptions.Value.MaxPixels)
         {
             return ParseOutcome.Failed(
                 $"Image pixel count ({pixels.Value}) exceeds OCR MaxPixels ({ocrOptions.Value.MaxPixels}).");
@@ -124,6 +130,57 @@ public sealed class ImageOcrParser(
             }
         }
 
+        // TIFF: II (little-endian) or MM (big-endian) with magic 42, IFD0 offset at 4..8
+        if (data.Length >= 8 &&
+            ((data[0] == 0x49 && data[1] == 0x49 && data[2] == 0x2A && data[3] == 0x00) ||
+             (data[0] == 0x4D && data[1] == 0x4D && data[2] == 0x00 && data[3] == 0x2A)))
+        {
+            var littleEndian = data[0] == 0x49;
+            var ifdOffset = ReadUInt32(data.Slice(4, 4), littleEndian);
+            if (ifdOffset <= (uint)data.Length - 2 && ifdOffset <= int.MaxValue)
+            {
+                var offset = (int)ifdOffset;
+                var entryCount = ReadUInt16(data.Slice(offset, 2), littleEndian);
+                uint? width = null;
+                uint? height = null;
+
+                for (var e = 0; e < entryCount; e++)
+                {
+                    var entryPos = offset + 2 + (e * 12);
+                    if (entryPos + 12 > data.Length)
+                        break;
+
+                    var tag = ReadUInt16(data.Slice(entryPos, 2), littleEndian);
+                    var fieldType = ReadUInt16(data.Slice(entryPos + 2, 2), littleEndian);
+                    var count = ReadUInt32(data.Slice(entryPos + 4, 4), littleEndian);
+                    if (count != 1)
+                        continue;
+
+                    if (tag == 0x0100) // ImageWidth
+                        width = ReadTiffScalar(data.Slice(entryPos + 8, 4), fieldType, littleEndian);
+                    else if (tag == 0x0101) // ImageLength
+                        height = ReadTiffScalar(data.Slice(entryPos + 8, 4), fieldType, littleEndian);
+
+                    if (width.HasValue && height.HasValue)
+                        return (long)width.Value * height.Value;
+                }
+            }
+        }
+
         return null;
     }
+
+    private static ushort ReadUInt16(ReadOnlySpan<byte> span, bool littleEndian) =>
+        littleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(span) : BinaryPrimitives.ReadUInt16BigEndian(span);
+
+    private static uint ReadUInt32(ReadOnlySpan<byte> span, bool littleEndian) =>
+        littleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(span) : BinaryPrimitives.ReadUInt32BigEndian(span);
+
+    private static uint? ReadTiffScalar(ReadOnlySpan<byte> valueBytes, ushort fieldType, bool littleEndian) =>
+        fieldType switch
+        {
+            3 => ReadUInt16(valueBytes[..2], littleEndian), // SHORT
+            4 => ReadUInt32(valueBytes, littleEndian),      // LONG
+            _ => null
+        };
 }

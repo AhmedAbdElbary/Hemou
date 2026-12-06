@@ -38,7 +38,7 @@ public sealed class HttpOcrService : IOcrService, IDisposable
         ArgumentNullException.ThrowIfNull(request);
 
         var opts = _options.Value;
-        if (!opts.Enabled)
+        if (!IsEnabled)
             return OcrResult.Disabled();
 
         if (request.PageCount > opts.MaxPages)
@@ -60,9 +60,11 @@ public sealed class HttpOcrService : IOcrService, IDisposable
                 string.IsNullOrWhiteSpace(request.MimeType) ? "application/octet-stream" : request.MimeType);
             form.Add(fileContent, "file", request.FileName);
 
+            var liveLanguages = _snapshotProvider?.Current.Settings?.OcrLanguages;
+            var configuredLanguages = liveLanguages is { Count: > 0 } ? liveLanguages : opts.Languages;
             var langs = request.Languages is { Count: > 0 }
                 ? string.Join("+", request.Languages)
-                : string.Join("+", opts.Languages);
+                : string.Join("+", configuredLanguages);
             form.Add(new StringContent(langs), "languages");
 
             var endpoint = opts.Endpoint.TrimEnd('/') + "/ocr";

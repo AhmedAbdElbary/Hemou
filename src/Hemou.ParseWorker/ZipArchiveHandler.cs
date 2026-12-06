@@ -10,7 +10,9 @@ public sealed class ZipArchiveHandler
         Stream content,
         string fileName,
         WorkerLimits limits,
-        int currentDepth = 0)
+        int currentDepth = 0,
+        int initialEntryCount = 0,
+        long initialUncompressedBytes = 0)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -23,8 +25,8 @@ public sealed class ZipArchiveHandler
                 []);
         }
 
-        long cumulativeBytes = 0;
-        var entryCount = 0;
+        long cumulativeBytes = initialUncompressedBytes;
+        var entryCount = initialEntryCount;
         var children = new List<ExtractedChildDocument>();
 
         var result = ExtractRecursive(content, string.Empty, currentDepth, limits, ref cumulativeBytes, ref entryCount, children);
@@ -48,7 +50,9 @@ public sealed class ZipArchiveHandler
 
         return new ParseWorkerResponse(
             ParseOutcome.Parsed(new ParsedDocument(blocks, attributes, [], [], 1)),
-            children);
+            children,
+            entryCount,
+            cumulativeBytes);
     }
 
     private static string? ExtractRecursive(

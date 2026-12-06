@@ -9,5 +9,6 @@ public interface IChildDocumentExtractor
         Stream content,
         ParseRequest request,
         int depth = 0,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        ArchiveLineageBudget? lineageBudget = null);
 }

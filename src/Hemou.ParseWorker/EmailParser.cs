@@ -11,23 +11,35 @@ public sealed class EmailParser(HtmlParser htmlParser)
         Stream content,
         string fileName,
         WorkerLimits limits,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int currentDepth = 0,
+        int initialEntryCount = 0,
+        long initialUncompressedBytes = 0)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
         ArgumentNullException.ThrowIfNull(limits);
 
+        if (currentDepth >= limits.ArchiveMaxDepth)
+        {
+            return new ParseWorkerResponse(
+                ParseOutcome.Failed($"Email archive exceeds maximum nesting depth ({limits.ArchiveMaxDepth})."),
+                []);
+        }
+
         var ext = Path.GetExtension(fileName).ToLowerInvariant();
         if (ext != ".eml")
             return new ParseWorkerResponse(ParseOutcome.Failed($"Unsupported email extension '{ext}'; only .eml is parsed."), []);
 
-        return await ParseEmlAsync(content, fileName, limits, cancellationToken);
+        return await ParseEmlAsync(content, fileName, limits, initialEntryCount, initialUncompressedBytes, cancellationToken);
     }
 
     private async Task<ParseWorkerResponse> ParseEmlAsync(
         Stream content,
         string fileName,
         WorkerLimits limits,
+        int initialEntryCount,
+        long initialUncompressedBytes,
         CancellationToken cancellationToken)
     {
         try
@@ -69,6 +81,8 @@ public sealed class EmailParser(HtmlParser htmlParser)
 
             var children = new List<ExtractedChildDocument>();
             var attachmentIndex = 0;
+            var entryCount = initialEntryCount;
+            var cumulativeBytes = initialUncompressedBytes;
 
             foreach (var attachment in message.Attachments)
             {
@@ -78,6 +92,14 @@ public sealed class EmailParser(HtmlParser htmlParser)
                     break;
                 }
 
+                entryCount++;
+                if (entryCount > limits.ArchiveMaxEntryCount)
+                {
+                    return new ParseWorkerResponse(
+                        ParseOutcome.Failed($"Archive lineage exceeds maximum entry count ({limits.ArchiveMaxEntryCount})."),
+                        []);
+                }
+
                 attachmentIndex++;
                 if (attachment is MimePart part && part.Content is not null)
                 {
@@ -85,6 +107,13 @@ public sealed class EmailParser(HtmlParser htmlParser)
                     using var ms = new MemoryStream();
                     await part.Content.DecodeToAsync(ms, cancellationToken);
                     var bytes = ms.ToArray();
+                    cumulativeBytes += bytes.LongLength;
+                    if (cumulativeBytes > limits.ArchiveMaxUncompressedBytes)
+                    {
+                        return new ParseWorkerResponse(
+                            ParseOutcome.Failed($"Archive lineage exceeds cumulative uncompressed byte limit ({limits.ArchiveMaxUncompressedBytes} bytes)."),
+                            []);
+                    }
                     children.Add(new ExtractedChildDocument(
                         attName,
                         attName,
@@ -98,6 +127,13 @@ public sealed class EmailParser(HtmlParser htmlParser)
                     using var ms = new MemoryStream();
                     await rfc822.Message.WriteToAsync(ms, cancellationToken);
                     var bytes = ms.ToArray();
+                    cumulativeBytes += bytes.LongLength;
+                    if (cumulativeBytes > limits.ArchiveMaxUncompressedBytes)
+                    {
+                        return new ParseWorkerResponse(
+                            ParseOutcome.Failed($"Archive lineage exceeds cumulative uncompressed byte limit ({limits.ArchiveMaxUncompressedBytes} bytes)."),
+                            []);
+                    }
                     children.Add(new ExtractedChildDocument(
                         attName,
                         attName,
@@ -109,7 +145,9 @@ public sealed class EmailParser(HtmlParser htmlParser)
 
             return new ParseWorkerResponse(
                 ParseOutcome.Parsed(new ParsedDocument(blocks, attributes, warnings, [], 1)),
-                children);
+                children,
+                entryCount,
+                cumulativeBytes);
         }
         catch (Exception ex) when (ex is FormatException or IOException or InvalidOperationException)
         {

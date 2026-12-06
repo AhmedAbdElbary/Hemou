@@ -216,6 +216,95 @@ public sealed class OcrPipelineTests
         Assert.True(validator.Validate(null, new OcrOptions { Enabled = true, Endpoint = "http://localhost:8884", Languages = ["eng"] }).Succeeded);
     }
 
+    [Fact]
+    public async Task ImageOcrParser_OversizedTiff_AndUnknownDimensions_FailClosed()
+    {
+        var tiffBytes = BuildTinyTiffLittleEndian(5000, 5000); // 25,000,000 pixels
+        var fakeOcr = new FakeOcrService { IsEnabled = true };
+        var parser = new ImageOcrParser(fakeOcr, Options.Create(new OcrOptions { Enabled = true, MaxPixels = 1_000_000 }));
+
+        await using (var s1 = new MemoryStream(tiffBytes))
+        {
+            var res = await parser.ParseAsync(s1, new ParseRequest("big.tiff", ImageFormat));
+            Assert.Equal(ParseStatus.Failed, res.Status);
+            Assert.Contains("MaxPixels", res.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        }
+
+        await using (var s2 = new MemoryStream([0x01, 0x02, 0x03, 0x04]))
+        {
+            var res = await parser.ParseAsync(s2, new ParseRequest("corrupt.png", ImageFormat));
+            Assert.Equal(ParseStatus.Failed, res.Status);
+            Assert.Contains("dimensions", res.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task HttpOcrService_StartupDisabled_LiveSnapshotEnabled_ExecutesRecognition()
+    {
+        var handler = new FakeOcrHttpHandler();
+        using var httpClient = new HttpClient(handler);
+        var snapshot = new StaticSnapshotProvider(new Hemou.Application.Admin.AdminSettingsDto(
+            OcrEnabled: true,
+            OcrLanguages: ["eng", "deu"],
+            MaxUploadBytes: 50_000_000,
+            WorkerTimeoutSeconds: 60,
+            WorkerMemoryMb: 512,
+            RetrievalCacheEnabled: false,
+            RetrievalCacheTtlSeconds: 60));
+
+        using var service = new HttpOcrService(
+            httpClient,
+            Options.Create(new OcrOptions { Enabled = false, Endpoint = "http://127.0.0.1:8884", Languages = ["eng"] }),
+            snapshot);
+
+        Assert.True(service.IsEnabled);
+        await using var stream = new MemoryStream(BuildTinyPng(10, 10));
+        var res = await service.RecognizeAsync(stream, new OcrRequest("scan.png", "image/png"));
+        Assert.True(res.Succeeded);
+        Assert.Equal("Live OCR text", res.Pages[0].Text);
+        Assert.True(handler.Called);
+    }
+
+    private static byte[] BuildTinyTiffLittleEndian(ushort width, ushort height)
+    {
+        var buf = new byte[40];
+        buf[0] = 0x49; buf[1] = 0x49; // II
+        buf[2] = 0x2A; buf[3] = 0x00; // 42
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(4, 4), 8); // IFD offset = 8
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(8, 2), 2); // 2 entries
+        // Entry 0: ImageWidth (0x0100), SHORT (3), count 1, value width
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(10, 2), 0x0100);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(12, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(14, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(18, 2), width);
+        // Entry 1: ImageLength (0x0101), SHORT (3), count 1, value height
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(22, 2), 0x0101);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(24, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(26, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(30, 2), height);
+        return buf;
+    }
+
+    private sealed class StaticSnapshotProvider(Hemou.Application.Admin.AdminSettingsDto settings)
+        : Hemou.Application.Admin.IAdminConfigurationSnapshotProvider
+    {
+        public Hemou.Application.Admin.AdminConfigurationSnapshot Current { get; } = new(1, [], [], [], [], settings);
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeOcrHttpHandler : HttpMessageHandler
+    {
+        public bool Called { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Called = true;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"text":"Live OCR text"}""", System.Text.Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private static byte[] BuildTinyPng(uint width, uint height)
     {
         var bytes = new byte[32];

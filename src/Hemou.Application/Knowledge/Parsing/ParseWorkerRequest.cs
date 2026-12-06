@@ -7,4 +7,6 @@ public sealed record ParseWorkerRequest(
     FormatDefinition Format,
     string InputFilePath,
     WorkerLimits Limits,
-    int Depth = 0);
+    int Depth = 0,
+    int CumulativeEntryCount = 0,
+    long CumulativeUncompressedBytes = 0);

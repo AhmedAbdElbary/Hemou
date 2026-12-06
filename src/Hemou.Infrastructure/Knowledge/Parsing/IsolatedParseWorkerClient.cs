@@ -15,7 +15,8 @@ public sealed class IsolatedParseWorkerClient(
     IOptions<ArchiveOptions> archiveOptions,
     IOptions<FormatRegistryOptions> formatOptions,
     ILogger<IsolatedParseWorkerClient> logger,
-    IAdminConfigurationSnapshotProvider? snapshotProvider = null) : IChildDocumentExtractor
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null,
+    Func<Process, long, double, IDisposable?>? jobAssigner = null) : IChildDocumentExtractor
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -23,12 +24,13 @@ public sealed class IsolatedParseWorkerClient(
         Stream content,
         ParseRequest request,
         int depth = 0,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ArchiveLineageBudget? lineageBudget = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(request);
 
-        return await RunWorkerAsync(content, request, depth, environmentOverrides: null, onStarted: null, cancellationToken);
+        return await RunWorkerAsync(content, request, depth, environmentOverrides: null, onStarted: null, cancellationToken, lineageBudget);
     }
 
     public async Task<ParseWorkerResponse> RunWorkerAsync(
@@ -37,7 +39,8 @@ public sealed class IsolatedParseWorkerClient(
         int depth = 0,
         IReadOnlyDictionary<string, string>? environmentOverrides = null,
         Action<Process>? onStarted = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ArchiveLineageBudget? lineageBudget = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(request);
@@ -90,8 +93,10 @@ public sealed class IsolatedParseWorkerClient(
             var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             var startInfo = new ProcessStartInfo
             {
-                FileName = "dotnet",
-                Arguments = $"\"{workerDllPath}\"",
+                FileName = OperatingSystem.IsWindows() ? "dotnet" : "/bin/sh",
+                Arguments = OperatingSystem.IsWindows()
+                    ? $"\"{workerDllPath}\""
+                    : BuildUnixUlimitArgs(workerDllPath, memoryLimitBytes, workerTimeoutSeconds, pOpts.TempStorageQuotaMb),
                 UseShellExecute = false,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
@@ -117,7 +122,22 @@ public sealed class IsolatedParseWorkerClient(
                     []);
             }
 
-            using var jobObject = WindowsJobObject.TryCreateAndAssign(process, memoryLimitBytes, pOpts.WorkerCpuLimit);
+            IDisposable? jobObject = null;
+            if (OperatingSystem.IsWindows() || jobAssigner is not null)
+            {
+                var assigner = jobAssigner ?? WindowsJobObject.TryCreateAndAssign;
+                jobObject = assigner(process, memoryLimitBytes, pOpts.WorkerCpuLimit);
+                if (jobObject is null)
+                {
+                    logger.LogError("Failed to apply OS job object resource limits to isolated parse worker; failing closed.");
+                    TryKillProcessTree(process);
+                    return new ParseWorkerResponse(
+                        ParseOutcome.Failed("Failed to apply OS resource limits to isolated parse worker."),
+                        []);
+                }
+            }
+
+            using var _jobGuard = jobObject;
             onStarted?.Invoke(process);
 
             var workerRequest = new ParseWorkerRequest(
@@ -138,7 +158,9 @@ public sealed class IsolatedParseWorkerClient(
                     aOpts.MaxCompressionRatio,
                     jobTempDir,
                     pOpts.TempStorageQuotaMb),
-                depth);
+                depth,
+                lineageBudget?.CumulativeEntryCount ?? 0,
+                lineageBudget?.CumulativeUncompressedBytes ?? 0);
 
             var requestJson = JsonSerializer.Serialize(workerRequest, JsonOptions);
             await process.StandardInput.WriteAsync(requestJson);
@@ -193,9 +215,20 @@ public sealed class IsolatedParseWorkerClient(
             }
 
             var response = JsonSerializer.Deserialize<ParseWorkerResponse>(stdout, JsonOptions);
-            return response ?? new ParseWorkerResponse(
-                ParseOutcome.Failed("Isolated parse worker returned invalid response."),
-                []);
+            if (response is null)
+            {
+                return new ParseWorkerResponse(
+                    ParseOutcome.Failed("Isolated parse worker returned invalid response."),
+                    []);
+            }
+
+            if (lineageBudget is not null && response.Outcome.Status == ParseStatus.Parsed)
+            {
+                lineageBudget.CumulativeEntryCount = Math.Max(lineageBudget.CumulativeEntryCount, response.TotalEntryCount);
+                lineageBudget.CumulativeUncompressedBytes = Math.Max(lineageBudget.CumulativeUncompressedBytes, response.TotalUncompressedBytes);
+            }
+
+            return response;
         }
         finally
         {
@@ -285,5 +318,17 @@ public sealed class IsolatedParseWorkerClient(
         }
 
         return null;
+    }
+
+    private static string BuildUnixUlimitArgs(
+        string workerDllPath,
+        long memoryLimitBytes,
+        int timeoutSeconds,
+        int tempQuotaMb)
+    {
+        var memKb = Math.Max(65_536, memoryLimitBytes / 1024);
+        var fileBlocks = Math.Max(1024, tempQuotaMb * 2048); // 512-byte blocks
+        var escaped = workerDllPath.Replace("'", "'\\''");
+        return $"-c \"ulimit -v {memKb} -t {Math.Max(1, timeoutSeconds)} -f {fileBlocks} && exec dotnet '{escaped}'\"";
     }
 }

@@ -83,11 +83,15 @@ try
     }
     else if (string.Equals(parserName, "Email", StringComparison.OrdinalIgnoreCase))
     {
-        response = await new EmailParser(new HtmlParser()).ParseAsync(stream, request.FileName, request.Limits);
+        response = await new EmailParser(new HtmlParser()).ParseAsync(
+            stream, request.FileName, request.Limits, CancellationToken.None,
+            request.Depth, request.CumulativeEntryCount, request.CumulativeUncompressedBytes);
     }
     else if (string.Equals(parserName, "ZipArchive", StringComparison.OrdinalIgnoreCase))
     {
-        response = new ZipArchiveHandler().Extract(stream, request.FileName, request.Limits, request.Depth);
+        response = new ZipArchiveHandler().Extract(
+            stream, request.FileName, request.Limits,
+            request.Depth, request.CumulativeEntryCount, request.CumulativeUncompressedBytes);
     }
     else
     {

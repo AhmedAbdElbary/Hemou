@@ -63,14 +63,21 @@ internal sealed class WindowsJobObject : IDisposable
 
             var infoSize = Marshal.SizeOf<JobObjectExtendedLimitInfo>();
             var infoPtr = Marshal.AllocHGlobal(infoSize);
+            bool memoryOk;
             try
             {
                 Marshal.StructureToPtr(info, infoPtr, false);
-                SetInformationJobObject(job, JobObjectExtendedLimitInformation, infoPtr, (uint)infoSize);
+                memoryOk = SetInformationJobObject(job, JobObjectExtendedLimitInformation, infoPtr, (uint)infoSize);
             }
             finally
             {
                 Marshal.FreeHGlobal(infoPtr);
+            }
+
+            if (!memoryOk)
+            {
+                CloseHandle(job);
+                return null;
             }
 
             if (cpuLimitCores > 0 && Environment.ProcessorCount > 0)
@@ -83,14 +90,21 @@ internal sealed class WindowsJobObject : IDisposable
                 };
                 var cpuSize = Marshal.SizeOf<JobObjectCpuRateControlInfo>();
                 var cpuPtr = Marshal.AllocHGlobal(cpuSize);
+                bool cpuOk;
                 try
                 {
                     Marshal.StructureToPtr(cpuInfo, cpuPtr, false);
-                    SetInformationJobObject(job, JobObjectCpuRateControlInformation, cpuPtr, (uint)cpuSize);
+                    cpuOk = SetInformationJobObject(job, JobObjectCpuRateControlInformation, cpuPtr, (uint)cpuSize);
                 }
                 finally
                 {
                     Marshal.FreeHGlobal(cpuPtr);
+                }
+
+                if (!cpuOk)
+                {
+                    CloseHandle(job);
+                    return null;
                 }
             }
 
