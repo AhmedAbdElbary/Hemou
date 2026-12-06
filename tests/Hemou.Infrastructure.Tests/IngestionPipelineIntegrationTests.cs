@@ -426,8 +426,9 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         Assert.Equal(IngestionJobStatus.Completed, job.Status);
         Assert.Equal(1, job.Discovered);
         Assert.Equal(1, job.Processed);
-        Assert.Equal(1, job.EmbeddingCalls);
-        Assert.Equal(1, generator.CallCount);
+        // Unchanged text is served by the M7 bounded embedding cache, so no provider call is made or counted.
+        Assert.Equal(0, job.EmbeddingCalls);
+        Assert.Equal(0, generator.CallCount);
     }
 
     [Fact]
