@@ -13,7 +13,7 @@ public sealed class AclAwareRetrievalCache(
     IAdminConfigurationSnapshotProvider? snapshotProvider = null) : IRetrievalCache
 {
     private const int MaxEntries = 2_000;
-    private readonly ConcurrentDictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RetrievalCacheEntry> _entries = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _fifo = new();
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private long _aclEpoch;
@@ -63,7 +63,7 @@ public sealed class AclAwareRetrievalCache(
         var ttlSeconds = live?.RetrievalCacheTtlSeconds ?? options.Value.RetrievalCacheTtlSeconds;
         var ttl = TimeSpan.FromSeconds(Math.Max(1, ttlSeconds));
         var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, indexVersion, Interlocked.Read(ref _aclEpoch));
-        var entry = new CacheEntry(result, _time.GetUtcNow().Add(ttl));
+        var entry = new RetrievalCacheEntry(result, _time.GetUtcNow().Add(ttl));
 
         if (_entries.TryAdd(key, entry))
         {
@@ -96,6 +96,4 @@ public sealed class AclAwareRetrievalCache(
         var raw = $"{epoch}|{indexVersion}|{profileName}|{embeddingModel}|{sortedPrincipals}|{filterKey}|{query.Trim()}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
-
-    private sealed record CacheEntry(HybridSearchResult Result, DateTimeOffset ExpiresAtUtc);
 }

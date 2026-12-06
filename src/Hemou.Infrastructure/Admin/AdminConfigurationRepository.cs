@@ -22,7 +22,7 @@ public sealed class AdminConfigurationRepository(
         var now = DateTimeOffset.UtcNow;
         var principals = dto.AllowedPrincipals.ToArray();
 
-        var existing = await conn.QuerySingleOrDefaultAsync<SourceRow>(new CommandDefinition(
+        var existing = await conn.QuerySingleOrDefaultAsync<AdminSourceRepoRow>(new CommandDefinition(
             "SELECT kind, root_path AS RootPath, index_profile AS IndexProfile, allowed_principals AS AllowedPrincipals, enabled FROM hemou_meta.admin_sources WHERE name = @Name;",
             new { Name = name },
             tx,
@@ -106,7 +106,7 @@ public sealed class AdminConfigurationRepository(
         var exts = dto.Extensions.ToArray();
         var mimes = dto.MimeTypes.ToArray();
 
-        var existing = await conn.QuerySingleOrDefaultAsync<FormatRow>(new CommandDefinition(
+        var existing = await conn.QuerySingleOrDefaultAsync<AdminFormatRepoRow>(new CommandDefinition(
             "SELECT extensions, mime_types AS MimeTypes, enabled, max_bytes AS MaxBytes, parser_name AS ParserName FROM hemou_meta.admin_formats WHERE name = @Name;",
             new { Name = name },
             tx,
@@ -148,7 +148,7 @@ public sealed class AdminConfigurationRepository(
         var rulesJson = JsonSerializer.Serialize(dto.ClassifierRules, JsonOptions);
         var fieldsJson = JsonSerializer.Serialize(dto.Fields, JsonOptions);
 
-        var existing = await conn.QuerySingleOrDefaultAsync<DocTypeRow>(new CommandDefinition(
+        var existing = await conn.QuerySingleOrDefaultAsync<AdminDocTypeRepoRow>(new CommandDefinition(
             "SELECT description, classifier_rules::text AS RulesJson, fields::text AS FieldsJson FROM hemou_meta.admin_document_types WHERE name = @Name;",
             new { Name = name },
             tx,
@@ -186,7 +186,7 @@ public sealed class AdminConfigurationRepository(
         var sigJson = JsonSerializer.Serialize(dto.SignatureRules, JsonOptions);
         var zonesJson = JsonSerializer.Serialize(dto.Zones, JsonOptions);
 
-        var existing = await conn.QuerySingleOrDefaultAsync<TemplateRow>(new CommandDefinition(
+        var existing = await conn.QuerySingleOrDefaultAsync<AdminTemplateRepoRow>(new CommandDefinition(
             "SELECT document_type AS DocumentType, signature_rules::text AS SigJson, zones::text AS ZonesJson FROM hemou_meta.admin_templates WHERE id = @Id;",
             new { Id = id },
             tx,
@@ -263,7 +263,7 @@ public sealed class AdminConfigurationRepository(
         var (conn, tx) = RequireSession();
         var now = DateTimeOffset.UtcNow;
 
-        var existing = await conn.QuerySingleOrDefaultAsync<AiProviderRow>(new CommandDefinition(
+        var existing = await conn.QuerySingleOrDefaultAsync<AdminAiProviderRepoRow>(new CommandDefinition(
             "SELECT role, provider, endpoint, model, deployment_name AS DeploymentName, secret_ref AS SecretRef, is_active AS IsActive FROM hemou_meta.admin_ai_providers WHERE id = @Id;",
             new { Id = id },
             tx,
@@ -309,7 +309,7 @@ public sealed class AdminConfigurationRepository(
         var now = DateTimeOffset.UtcNow;
         var langs = dto.OcrLanguages.ToArray();
 
-        var existing = await conn.QuerySingleOrDefaultAsync<SettingsRow>(new CommandDefinition(
+        var existing = await conn.QuerySingleOrDefaultAsync<AdminSettingsRepoRow>(new CommandDefinition(
             """
             SELECT ocr_enabled AS OcrEnabled, ocr_languages AS OcrLanguages, max_upload_bytes AS MaxUploadBytes,
                    worker_timeout_seconds AS WorkerTimeoutSeconds, worker_memory_mb AS WorkerMemoryMb,
@@ -366,59 +366,5 @@ public sealed class AdminConfigurationRepository(
         var tx = dbSession.Transaction
             ?? throw new InvalidOperationException("Admin repository requires an active unit of work transaction.");
         return (conn, tx);
-    }
-
-    private sealed class SourceRow
-    {
-        public string Kind { get; set; } = string.Empty;
-        public string RootPath { get; set; } = string.Empty;
-        public string IndexProfile { get; set; } = string.Empty;
-        public string[] AllowedPrincipals { get; set; } = [];
-        public bool Enabled { get; set; }
-    }
-
-    private sealed class FormatRow
-    {
-        public string[] Extensions { get; set; } = [];
-        public string[] MimeTypes { get; set; } = [];
-        public bool Enabled { get; set; }
-        public long? MaxBytes { get; set; }
-        public string? ParserName { get; set; }
-    }
-
-    private sealed class DocTypeRow
-    {
-        public string Description { get; set; } = string.Empty;
-        public string RulesJson { get; set; } = "[]";
-        public string FieldsJson { get; set; } = "[]";
-    }
-
-    private sealed class TemplateRow
-    {
-        public string DocumentType { get; set; } = string.Empty;
-        public string SigJson { get; set; } = "[]";
-        public string ZonesJson { get; set; } = "[]";
-    }
-
-    private sealed class AiProviderRow
-    {
-        public string Role { get; set; } = string.Empty;
-        public string Provider { get; set; } = string.Empty;
-        public string Endpoint { get; set; } = string.Empty;
-        public string Model { get; set; } = string.Empty;
-        public string? DeploymentName { get; set; }
-        public string? SecretRef { get; set; }
-        public bool IsActive { get; set; }
-    }
-
-    private sealed class SettingsRow
-    {
-        public bool OcrEnabled { get; set; }
-        public string[] OcrLanguages { get; set; } = [];
-        public long MaxUploadBytes { get; set; }
-        public int WorkerTimeoutSeconds { get; set; }
-        public int WorkerMemoryMb { get; set; }
-        public bool RetrievalCacheEnabled { get; set; }
-        public int RetrievalCacheTtlSeconds { get; set; }
     }
 }

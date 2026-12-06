@@ -266,28 +266,4 @@ internal static class OpenAiWireProtocol
         "content_filter" => ChatFinishReason.ContentFilter,
         _ => null
     };
-
-    private sealed record ChatCompletionDto(string? Model, List<ChatChoiceDto>? Choices, UsageDto? Usage);
-    private sealed record ChatChoiceDto(
-        ChatMessageDto? Message,
-        [property: JsonPropertyName("finish_reason")] string? FinishReason);
-    private sealed record ChatMessageDto(
-        string? Role,
-        string? Content,
-        [property: JsonPropertyName("tool_calls")] List<ToolCallDto>? ToolCalls);
-    private sealed record ToolCallDto(string? Id, string? Type, FunctionCallDto? Function);
-    private sealed record FunctionCallDto(string? Name, string? Arguments);
-    private sealed record UsageDto(
-        [property: JsonPropertyName("prompt_tokens")] int PromptTokens,
-        [property: JsonPropertyName("completion_tokens")] int CompletionTokens,
-        [property: JsonPropertyName("total_tokens")] int TotalTokens);
-    private sealed record ChatStreamChunkDto(string? Model, List<ChatStreamChoiceDto>? Choices, UsageDto? Usage);
-    private sealed record ChatStreamChoiceDto(
-        ChatDeltaDto? Delta,
-        [property: JsonPropertyName("finish_reason")] string? FinishReason);
-    private sealed record ChatDeltaDto(
-        string? Content,
-        [property: JsonPropertyName("tool_calls")] List<ToolCallDto>? ToolCalls);
-    private sealed record EmbeddingResponseDto(string? Model, List<EmbeddingItemDto>? Data);
-    private sealed record EmbeddingItemDto(int Index, float[]? Embedding);
 }
