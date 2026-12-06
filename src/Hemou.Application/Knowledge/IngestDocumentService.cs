@@ -74,6 +74,7 @@ public sealed class IngestDocumentService(
                     await revisionGroupingService.AcquireRevisionLocksAsync(existing, null, cancellationToken);
 
                 await projectionWriter.UpdateDocumentAclAsync(existing.Id, aclStrings, cancellationToken);
+                await PropagateAclToDescendantsAsync(existing.Id, acl, cancellationToken);
                 return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
             }
 
@@ -463,6 +464,10 @@ public sealed class IngestDocumentService(
                 profile,
                 cancellationToken);
         }
+        else
+        {
+            await PropagateAclToDescendantsAsync(doc.Id, doc.Acl, cancellationToken);
+        }
 
         return new FileIngestionResult(
             FileIngestionOutcome.Processed,
@@ -585,6 +590,31 @@ public sealed class IngestDocumentService(
         }
 
         return totalEmbeddingCalls;
+    }
+
+    private async Task PropagateAclToDescendantsAsync(
+        Guid rootDocumentId,
+        AccessControlList parentAcl,
+        CancellationToken cancellationToken)
+    {
+        var queue = new Queue<(Guid ParentId, AccessControlList EffectiveParentAcl)>();
+        queue.Enqueue((rootDocumentId, parentAcl));
+
+        while (queue.Count > 0)
+        {
+            var (parentId, effectiveParentAcl) = queue.Dequeue();
+            var children = await documentRepository.ListChildrenAsync(parentId, cancellationToken);
+            foreach (var child in children)
+            {
+                if (child.UpdateAcl(effectiveParentAcl))
+                {
+                    var childStrings = child.Acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+                    await projectionWriter.UpdateDocumentAclAsync(child.Id, childStrings, cancellationToken);
+                }
+
+                queue.Enqueue((child.Id, child.Acl));
+            }
+        }
     }
 
     private static Dictionary<string, string> BuildEffectiveMetadata(

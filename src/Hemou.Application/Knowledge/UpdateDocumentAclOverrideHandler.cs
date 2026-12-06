@@ -64,6 +64,7 @@ public sealed class UpdateDocumentAclOverrideHandler(
         {
             var principalStrings = newAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
             await projectionWriter.UpdateDocumentAclAsync(document.Id, principalStrings, cancellationToken);
+            await PropagateAclToDescendantsAsync(document.Id, newAcl, now, cancellationToken);
         }
 
         logger.LogInformation(
@@ -84,5 +85,31 @@ public sealed class UpdateDocumentAclOverrideHandler(
             newAcl.AllowedPrincipals.Count));
 
         return Result.Success();
+    }
+
+    private async Task PropagateAclToDescendantsAsync(
+        Guid rootDocumentId,
+        AccessControlList parentAcl,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var queue = new Queue<(Guid ParentId, AccessControlList EffectiveParentAcl)>();
+        queue.Enqueue((rootDocumentId, parentAcl));
+
+        while (queue.Count > 0)
+        {
+            var (parentId, effectiveParentAcl) = queue.Dequeue();
+            var children = await documentRepository.ListChildrenAsync(parentId, cancellationToken);
+            foreach (var child in children)
+            {
+                if (child.UpdateAcl(effectiveParentAcl, now))
+                {
+                    var childStrings = child.Acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+                    await projectionWriter.UpdateDocumentAclAsync(child.Id, childStrings, cancellationToken);
+                }
+
+                queue.Enqueue((child.Id, child.Acl));
+            }
+        }
     }
 }

@@ -313,6 +313,7 @@ public sealed class ResilienceAndCachingTests
         public Task<Document?> GetBySourceAndExternalIdAsync(string source, string externalId, CancellationToken cancellationToken = default) => Task.FromResult<Document?>(null);
         public Task<IReadOnlyList<Document>> ListBySourceAsync(string source, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<Document>>([]);
         public Task<IReadOnlyList<Document>> ListByRevisionGroupAsync(Guid revisionGroupId, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<Document>>([]);
+        public Task<IReadOnlyList<Document>> ListChildrenAsync(Guid parentDocumentId, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<Document>>([]);
         public Task<IReadOnlyList<Document>> ListForReprocessAsync(string? source, bool onlyOutdated, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<Document>>([]);
         public Task<Document> ReloadFreshAsync(Document document, CancellationToken cancellationToken = default) => Task.FromResult(document);
         public void Add(Document document) { }

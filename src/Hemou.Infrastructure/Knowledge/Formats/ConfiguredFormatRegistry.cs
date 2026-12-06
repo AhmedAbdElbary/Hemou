@@ -66,11 +66,17 @@ public sealed class ConfiguredFormatRegistry(
         string normalizedExt,
         string normalizedMime)
     {
-        if (string.Equals(normalizedMime, "text/plain", StringComparison.Ordinal))
+        var exactMatch = rules.FirstOrDefault(r =>
+            r.Extensions.Any(e => string.Equals(NormalizeExtension(e), normalizedExt, StringComparison.Ordinal)) &&
+            r.MimeTypes.Any(m => string.Equals(m.Trim(), normalizedMime, StringComparison.OrdinalIgnoreCase)));
+
+        if (exactMatch is not null)
+            return exactMatch;
+
+        if (string.Equals(normalizedMime, "text/plain", StringComparison.Ordinal) ||
+            string.Equals(normalizedMime, "application/zip", StringComparison.Ordinal))
         {
-            return rules.FirstOrDefault(r =>
-                r.Extensions.Any(e => string.Equals(NormalizeExtension(e), normalizedExt, StringComparison.Ordinal)) &&
-                r.MimeTypes.Any(m => string.Equals(m.Trim(), normalizedMime, StringComparison.OrdinalIgnoreCase)));
+            return null;
         }
 
         return rules.FirstOrDefault(r =>

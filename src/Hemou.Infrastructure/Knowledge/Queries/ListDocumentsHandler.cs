@@ -77,6 +77,22 @@ public sealed class ListDocumentsHandler(
             WHERE status <> 'Deleted'
               AND (@isCurrent IS NULL OR is_current_revision = @isCurrent)
               AND allowed_principals && @principals
+              AND NOT EXISTS (
+                  WITH RECURSIVE ancestors AS (
+                      SELECT parent_document_id
+                      FROM knowledge.documents
+                      WHERE id = knowledge.documents.id
+                      UNION ALL
+                      SELECT p.parent_document_id
+                      FROM knowledge.documents p
+                      JOIN ancestors a ON a.parent_document_id = p.id
+                      WHERE a.parent_document_id IS NOT NULL
+                  )
+                  SELECT 1
+                  FROM ancestors a
+                  JOIN knowledge.documents anc ON anc.id = a.parent_document_id
+                  WHERE anc.status = 'Deleted' OR NOT (anc.allowed_principals && @principals)
+              )
               AND (@source IS NULL OR source = @source)
               AND (@status IS NULL OR status = @status)
               AND (@level IS NULL OR level = @level)

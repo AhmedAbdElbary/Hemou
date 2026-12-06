@@ -288,6 +288,8 @@ public sealed class OcrPipelineTests
             Task.FromResult<IReadOnlyList<Document>>(Docs.Where(d => d.Source == source).ToList());
         public Task<IReadOnlyList<Document>> ListByRevisionGroupAsync(Guid revisionGroupId, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Document>>(Docs.Where(d => d.RevisionGroupId == revisionGroupId).ToList());
+        public Task<IReadOnlyList<Document>> ListChildrenAsync(Guid parentDocumentId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<Document>>(Docs.Where(d => d.ParentDocumentId == parentDocumentId && d.Status != DocumentStatus.Deleted).ToList());
         public Task<IReadOnlyList<Document>> ListForReprocessAsync(string? source, bool onlyOutdated, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<Document>>(Docs.Where(d => source is null || d.Source == source).ToList());
         public Task<Document> ReloadFreshAsync(Document document, CancellationToken cancellationToken = default) => Task.FromResult(document);
