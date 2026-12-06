@@ -329,6 +329,8 @@ public sealed class IsolatedParseWorkerClient(
         var memKb = Math.Max(65_536, memoryLimitBytes / 1024);
         var fileBlocks = Math.Max(1024, tempQuotaMb * 2048); // 512-byte blocks
         var escaped = workerDllPath.Replace("'", "'\\''");
-        return $"-c \"ulimit -v {memKb} -t {Math.Max(1, timeoutSeconds)} -f {fileBlocks} && exec dotnet '{escaped}'\"";
+        // RLIMIT_DATA (-d) caps committed writable memory; RLIMIT_AS (-v) breaks CoreCLR's up-front GC region reservation.
+        // POSIX sh (dash) accepts only one resource flag per ulimit invocation.
+        return $"-c \"ulimit -d {memKb} && ulimit -t {Math.Max(1, timeoutSeconds)} && ulimit -f {fileBlocks} && exec dotnet '{escaped}'\"";
     }
 }
