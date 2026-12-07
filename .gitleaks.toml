@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic secret-scrubbing, PII-redaction, SSL-mode, and JWT test fixtures"
+paths = [
+  '''^tests/Hemou\.Security\.Tests/ExternalAiSecurityTests\.cs$''',
+  '''^tests/Hemou\.Api\.Tests/AdminExternalAiEndpointsTests\.cs$''',
+  '''^tests/Hemou\.Api\.Tests/ProductionConfigStartupValidatorTests\.cs$''',
+  '''^tests/Hemou\.Domain\.Tests/WorkflowRunTests\.cs$''',
+]
+
+[[allowlists]]
+description = "Placeholder empty credential keys in .env.example"
+paths = [
+  '''^\.env\.example$''',
+]
