@@ -26,9 +26,11 @@
 | Workload | Concurrency | p50 | p95 | p99 | Target (`< 500 ms` p95) |
 | :--- | :---: | ---: | ---: | ---: | :---: |
 | **DB-Only** (`SearchCandidatesAsync`) | `1` | 42.12 ms | **108.25 ms** | 236.25 ms | **PASS** |
-| **End-to-End** (`HybridSearchQueryHandler`, excl. LLM) | `1` | 43.34 ms | **100.03 ms** | 152.56 ms | **PASS** |
+| **DB + App Pipeline** (`HybridSearchQueryHandler`, synthetic query embedding, excl. Ollama embedding & generation) | `1` | 43.34 ms | **100.03 ms** | 152.56 ms | **PASS** |
 | **DB-Only** (`SearchCandidatesAsync`) | `4` | 180.46 ms | **520.20 ms** | 605.89 ms | **MISS (+20.2 ms)** |
-| **End-to-End** (`HybridSearchQueryHandler`, excl. LLM) | `4` | 166.01 ms | **245.65 ms** | 609.79 ms | **PASS** |
+| **DB + App Pipeline** (`HybridSearchQueryHandler`, synthetic query embedding, excl. Ollama embedding & generation) | `4` | 166.01 ms | **245.65 ms** | 609.79 ms | **PASS** |
+
+*Scope of the "DB + App Pipeline" rows:* the handler runs with `PerfDistinctEmbeddingService`, which returns a synthetic random query vector without calling Ollama. These rows therefore measure the database legs, RRF fusion, ACL filtering, and handler overhead only. They exclude real query embedding (CPU `qwen3-embedding:0.6b`) and answer generation, and are **not** a full end-to-end search latency.
 
 *Note on prior run:* The initial 8,827 ms / 6,070 ms miss was caused by seeding 100,000 **identical** vectors (causing HNSW graph traversal to degenerate), NOT a missing HNSW index — migration `0006_hybrid_retrieval_and_conversations.sql` already defines `ix_retrieval_chunks_docs_hnsw` on `(embedding::vector(1024)) vector_cosine_ops WHERE index_profile = 'docs' AND vector_dims(embedding) = 1024`, and Postgres uses it on the parameterized `SearchCandidatesAsync` query (verified below).
 
@@ -37,7 +39,7 @@
 | Pipeline Mode | Sample | Throughput | Elapsed | Target (`>= 50 pages/min`) |
 | :--- | :---: | ---: | ---: | :---: |
 | **In-Process Parse + Chunk** (`PdfPigDocumentParser` + `StructureAwareChunker`) | 100 PDF pages | **20,734.3 pages/min** | 289.4 ms | **PASS** |
-| **Full Pipeline** (`Hemou.ParseWorker` OS process + chunking + real CPU Ollama `qwen3-embedding:0.6b` + Postgres write) | 10 HTML pages | **36.7 pages/min** | 16,370.6 ms | **MISS (CPU embedding bound)** |
+| **Full Pipeline** (`Hemou.ParseWorker` OS process + chunking + real CPU Ollama `qwen3-embedding:0.6b` + Postgres write) | 10 short HTML paragraphs (1 paragraph = 1 "page"; not a standardized page workload) | **36.7 pages/min** | 16,370.6 ms | **MISS (CPU embedding bound)** |
 
 ### 2.3 CPU TTFT (`llama3.2:3b`, `num_ctx = 4096`, `< 8 s` p95 target)
 
@@ -45,6 +47,13 @@
 | :--- | :---: | ---: | ---: | :---: |
 | **Cold-Load + First-Token Warm-Up** (untimed) | 1 | 263.84 s | — | *(excluded from steady-state)* |
 | **Warm Steady-State CPU TTFT** (~1.5–2k token RAG prompt) | 20 | **2.85 s** (2,846.7 ms) | **3.52 s** (3,522.2 ms) | **PASS** |
+
+### 2.4 Accepted Misses (Coordinator acceptance)
+
+The M7 Coordinator accepted the following measured misses as honest bounds of the 4.8 GB Docker, CPU-only reference host. They are not claimed as passes:
+
+- **Concurrency-4 DB-only search p95 = 520.20 ms** (target < 500 ms; miss by 20.2 ms).
+- **Full-pipeline CPU ingestion = 36.7 pages/min** (target ≥ 50 pages/min; bound by CPU embedding). Meeting the target requires a GPU or hosted embedding provider.
 
 ---
 

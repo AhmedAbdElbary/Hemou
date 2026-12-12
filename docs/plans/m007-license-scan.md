@@ -16,7 +16,7 @@
 | `MimeKit.Core` | `5.0.0` | Transitive (`MimeKit`) | `MIT` | Approved |
 | `MimeKit.Cryptography` | `5.0.0` | Transitive (`MimeKit`) | `MIT` | Approved |
 | `BouncyCastle.Cryptography` | `2.7.0` | Transitive (`MimeKit.Cryptography`) | `MIT` | Approved |
-| `System.Security.Cryptography.Pkcs` | `10.0.14` | Transitive (`MimeKit.Cryptography`) | `MIT` | Approved |
+| `System.Security.Cryptography.Pkcs` | `10.0.13` | Transitive (`MimeKit.Cryptography`) | `MIT` | Approved |
 | `YamlDotNet` | `18.1.0` | Direct | `MIT` | Approved |
 
 ## New Direct Packages (`Hemou.Infrastructure.Tests` — Test Fixtures Only)
