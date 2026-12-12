@@ -133,6 +133,37 @@ public sealed class PromptInjectionRedTeamTests
         Assert.Contains("safety guardrail", result.AbstentionMessage, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task StreamChatReplyHandler_WithToolCallsEnabled_EvaluateOutput_BlocksSystemPromptLeakOnNonToolReply()
+    {
+        const string secretSystemPrompt = "CONFIDENTIAL_SYSTEM_PROMPT_TOOL_PATH_8822";
+        var docId = Guid.NewGuid();
+        var chunkId = Guid.NewGuid();
+
+        var handler = new StreamChatReplyHandler(
+            new LeakingChatClient(secretSystemPrompt),
+            new FakeSender(chunkId, docId),
+            new NullStructuredDetector(),
+            new NoOpConversationRepo(),
+            new AllowAllAclVerifier(),
+            new ToolEnabledRagSettingsProvider(),
+            new CharsPerTokenEstimator(),
+            new PromptTokenBudgetAllocator(new CharsPerTokenEstimator()),
+            new RagPromptBuilder(),
+            new AbstentionPolicy(),
+            new NoOpUow(),
+            NullLogger<StreamChatReplyHandler>.Instance,
+            readToolCatalog: new SingleReadToolCatalog(),
+            promptGuardrail: _guardrail);
+
+        var result = await handler.Handle(
+            new StreamChatReplyCommand(string.Empty, "What is the pump spec?", secretSystemPrompt, 8000, "llama3.2:3b", 0.2f, ["group:eng"]),
+            CancellationToken.None);
+
+        Assert.True(result.IsAbstained);
+        Assert.Contains("safety guardrail", result.AbstentionMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class LeakingChatClient(string leak) : IChatClient
     {
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
@@ -204,6 +235,17 @@ public sealed class PromptInjectionRedTeamTests
     private sealed class FixedRagSettingsProvider : IConversationRagSettingsProvider
     {
         public ConversationRagSettings GetSettings() => new(4096, 512, 1024, 0.0, 0.0, false, 0, 512);
+    }
+
+    private sealed class ToolEnabledRagSettingsProvider : IConversationRagSettingsProvider
+    {
+        public ConversationRagSettings GetSettings() => new(4096, 512, 1024, 0.0, 0.0, false, 3, 512);
+    }
+
+    private sealed class SingleReadToolCatalog : Hemou.Application.Workflow.Contracts.IReadToolCatalog
+    {
+        public IReadOnlyList<Hemou.Application.Workflow.Contracts.ToolDescriptorDto> ListEnabledReadTools() =>
+            [new("lookup_asset", "Look up asset", """{"type":"object","properties":{}}""", false)];
     }
 
     private sealed class NoOpUow : IUnitOfWork

@@ -236,6 +236,15 @@ public sealed class OcrPipelineTests
             Assert.Equal(ParseStatus.Failed, res.Status);
             Assert.Contains("dimensions", res.ErrorMessage, StringComparison.OrdinalIgnoreCase);
         }
+
+        // Multi-IFD TIFF: IFD0 is 10x10 (allowed), IFD1 is 5000x5000 (exceeds MaxPixels) -> rejected
+        var multiIfdTiff = BuildTwoIfdTiffLittleEndian(10, 10, 5000, 5000);
+        await using (var s3 = new MemoryStream(multiIfdTiff))
+        {
+            var res = await parser.ParseAsync(s3, new ParseRequest("multi-page.tiff", ImageFormat));
+            Assert.Equal(ParseStatus.Failed, res.Status);
+            Assert.Contains("MaxPixels", res.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]
@@ -282,6 +291,40 @@ public sealed class OcrPipelineTests
         BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(24, 2), 3);
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(26, 4), 1);
         BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(30, 2), height);
+        return buf;
+    }
+
+    private static byte[] BuildTwoIfdTiffLittleEndian(ushort w0, ushort h0, ushort w1, ushort h1)
+    {
+        // Header (8) + IFD0 (2 + 24 + 4 = 30 -> offset 38) + IFD1 (2 + 24 + 4 = 30 -> offset 68)
+        var buf = new byte[72];
+        buf[0] = 0x49; buf[1] = 0x49;
+        buf[2] = 0x2A; buf[3] = 0x00;
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(4, 4), 8);
+
+        // IFD0 at 8
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(8, 2), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(10, 2), 0x0100);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(12, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(14, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(18, 2), w0);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(22, 2), 0x0101);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(24, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(26, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(30, 2), h0);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(34, 4), 38); // next IFD offset = 38
+
+        // IFD1 at 38
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(38, 2), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(40, 2), 0x0100);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(42, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(44, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(48, 2), w1);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(52, 2), 0x0101);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(54, 2), 3);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(56, 4), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(60, 2), h1);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(64, 4), 0); // end of IFDs
         return buf;
     }
 

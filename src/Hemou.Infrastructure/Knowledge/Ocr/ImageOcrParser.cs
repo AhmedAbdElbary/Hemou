@@ -37,7 +37,7 @@ public sealed class ImageOcrParser(
             ["title"] = Path.GetFileNameWithoutExtension(request.FileName)
         };
 
-        var pixels = TryReadImagePixelCount(bytes);
+        var pixels = TryReadMaxImagePixelCount(bytes, ocrOptions.Value.MaxPages);
         if (!pixels.HasValue)
         {
             return ParseOutcome.Failed(
@@ -64,7 +64,7 @@ public sealed class ImageOcrParser(
         var mime = request.Format.MimeTypes.FirstOrDefault() ?? "image/png";
         var ocrResult = await ocrService.RecognizeAsync(
             ocrStream,
-            new OcrRequest(request.FileName, mime, 1, ocrOptions.Value.Languages),
+            new OcrRequest(request.FileName, mime, 1, null),
             cancellationToken);
 
         if (ocrResult.IsDisabled)
@@ -91,7 +91,7 @@ public sealed class ImageOcrParser(
         return ParseOutcome.Parsed(new ParsedDocument(blocks, attributes, [], [], 1));
     }
 
-    private static long? TryReadImagePixelCount(ReadOnlySpan<byte> data)
+    private static long? TryReadMaxImagePixelCount(ReadOnlySpan<byte> data, int maxIfds)
     {
         // PNG: 8-byte signature + IHDR chunk (width at 16..20, height at 20..24 big-endian)
         if (data.Length >= 24 &&
@@ -130,26 +130,34 @@ public sealed class ImageOcrParser(
             }
         }
 
-        // TIFF: II (little-endian) or MM (big-endian) with magic 42, IFD0 offset at 4..8
+        // TIFF: II (little-endian) or MM (big-endian) with magic 42, walk all IFDs up to maxIfds
         if (data.Length >= 8 &&
             ((data[0] == 0x49 && data[1] == 0x49 && data[2] == 0x2A && data[3] == 0x00) ||
              (data[0] == 0x4D && data[1] == 0x4D && data[2] == 0x00 && data[3] == 0x2A)))
         {
             var littleEndian = data[0] == 0x49;
             var ifdOffset = ReadUInt32(data.Slice(4, 4), littleEndian);
-            if (ifdOffset <= (uint)data.Length - 2 && ifdOffset <= int.MaxValue)
+            var visited = new HashSet<uint>();
+            long? maxPixels = null;
+            var budget = Math.Max(1, maxIfds);
+
+            while (ifdOffset != 0 && budget-- > 0)
             {
+                if (!visited.Add(ifdOffset) || ifdOffset > (uint)data.Length - 2 || ifdOffset > int.MaxValue)
+                    return null;
+
                 var offset = (int)ifdOffset;
                 var entryCount = ReadUInt16(data.Slice(offset, 2), littleEndian);
+                var entriesEnd = offset + 2 + (entryCount * 12);
+                if (entriesEnd + 4 > data.Length)
+                    return null;
+
                 uint? width = null;
                 uint? height = null;
 
                 for (var e = 0; e < entryCount; e++)
                 {
                     var entryPos = offset + 2 + (e * 12);
-                    if (entryPos + 12 > data.Length)
-                        break;
-
                     var tag = ReadUInt16(data.Slice(entryPos, 2), littleEndian);
                     var fieldType = ReadUInt16(data.Slice(entryPos + 2, 2), littleEndian);
                     var count = ReadUInt32(data.Slice(entryPos + 4, 4), littleEndian);
@@ -160,11 +168,19 @@ public sealed class ImageOcrParser(
                         width = ReadTiffScalar(data.Slice(entryPos + 8, 4), fieldType, littleEndian);
                     else if (tag == 0x0101) // ImageLength
                         height = ReadTiffScalar(data.Slice(entryPos + 8, 4), fieldType, littleEndian);
-
-                    if (width.HasValue && height.HasValue)
-                        return (long)width.Value * height.Value;
                 }
+
+                if (!width.HasValue || !height.HasValue)
+                    return null;
+
+                var pixels = (long)width.Value * height.Value;
+                if (!maxPixels.HasValue || pixels > maxPixels.Value)
+                    maxPixels = pixels;
+
+                ifdOffset = ReadUInt32(data.Slice(entriesEnd, 4), littleEndian);
             }
+
+            return maxPixels;
         }
 
         return null;

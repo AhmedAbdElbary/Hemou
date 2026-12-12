@@ -41,7 +41,7 @@ public sealed class PdfOcrFallback(
         await using var stream = new MemoryStream(pdfBytes, writable: false);
         var ocrResult = await ocrService.RecognizeAsync(
             stream,
-            new OcrRequest(request.FileName, "application/pdf", pageCount, ocrOptions.Value.Languages),
+            new OcrRequest(request.FileName, "application/pdf", pageCount, null),
             cancellationToken);
 
         if (ocrResult.IsDisabled)

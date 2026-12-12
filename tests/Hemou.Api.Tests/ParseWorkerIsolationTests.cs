@@ -38,27 +38,41 @@ public sealed class ParseWorkerIsolationTests(ApiPostgresFixture postgres)
 
         var format = new FormatDefinition("structured", [".json"], ["application/json"], true, null, "StructuredData");
         await using var hangStream = new MemoryStream(Encoding.UTF8.GetBytes("""{"ok":true}"""));
+        var readyFile = Path.Combine(Path.GetTempPath(), $"hemou-pw-ready-{Guid.NewGuid():N}.txt");
 
-        var workerTask = workerClient.RunWorkerAsync(
-            hangStream,
-            new ParseRequest("hang.json", format),
-            environmentOverrides: new Dictionary<string, string> { ["HEMOU_PARSEWORKER_TEST_HANG_MS"] = "30000" },
-            onStarted: proc => _ = Task.Run(async () =>
-            {
-                await Task.Delay(250);
-                try { proc.Kill(entireProcessTree: true); } catch { }
-            }));
-
-        // Concurrently hit live API while worker is running and being killed
-        while (!workerTask.IsCompleted)
+        try
         {
-            var liveResp = await apiClient.GetAsync("/api/health");
-            Assert.Equal(HttpStatusCode.OK, liveResp.StatusCode);
-            await Task.Delay(50);
-        }
+            var workerTask = workerClient.RunWorkerAsync(
+                hangStream,
+                new ParseRequest("hang.json", format),
+                environmentOverrides: new Dictionary<string, string>
+                {
+                    ["HEMOU_PARSEWORKER_TEST_READY_FILE"] = readyFile,
+                    ["HEMOU_PARSEWORKER_TEST_HANG_MS"] = "30000"
+                },
+                onStarted: proc => _ = Task.Run(async () =>
+                {
+                    for (var i = 0; i < 100 && !File.Exists(readyFile); i++)
+                        await Task.Delay(25);
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                }));
 
-        var killedOutcome = await workerTask;
-        Assert.Equal(ParseStatus.Failed, killedOutcome.Outcome.Status);
+            // Concurrently hit live API while worker is running and being killed mid-parse
+            while (!workerTask.IsCompleted)
+            {
+                var liveResp = await apiClient.GetAsync("/api/health");
+                Assert.Equal(HttpStatusCode.OK, liveResp.StatusCode);
+                await Task.Delay(50);
+            }
+
+            var killedOutcome = await workerTask;
+            Assert.Equal(ParseStatus.Failed, killedOutcome.Outcome.Status);
+        }
+        finally
+        {
+            if (File.Exists(readyFile))
+                File.Delete(readyFile);
+        }
 
         // API remains 200 after worker kill, and subsequent parse succeeds
         var postHealth = await apiClient.GetAsync("/api/health");

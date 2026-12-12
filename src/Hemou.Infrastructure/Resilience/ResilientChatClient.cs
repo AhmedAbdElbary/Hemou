@@ -1,11 +1,13 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Resilience;
 
 public sealed class ResilientChatClient(
     IChatClient inner,
-    HemouResiliencePipelines pipelines) : IChatClient
+    HemouResiliencePipelines pipelines,
+    IOptions<ResilienceOptions>? resilienceOptions = null) : IChatClient
 {
     public async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
@@ -20,6 +22,11 @@ public sealed class ResilientChatClient(
         ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var timeoutSeconds = Math.Max(1, resilienceOptions?.Value.RequestTimeoutSeconds ?? 15);
+        using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        streamCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        var streamToken = streamCts.Token;
+
         var (enumerator, hasFirst) = await pipelines.ChatPipeline.ExecuteAsync(
             async ct =>
             {
@@ -35,7 +42,7 @@ public sealed class ResilientChatClient(
                     throw;
                 }
             },
-            cancellationToken);
+            streamToken);
 
         await using (enumerator)
         {

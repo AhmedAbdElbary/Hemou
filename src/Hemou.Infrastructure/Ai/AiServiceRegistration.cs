@@ -39,7 +39,8 @@ public static class AiServiceRegistration
             };
 
             var pipelines = sp.GetService<HemouResiliencePipelines>();
-            return pipelines is not null ? new ResilientChatClient(client, pipelines) : client;
+            var resilienceOpts = sp.GetService<IOptions<ResilienceOptions>>();
+            return pipelines is not null ? new ResilientChatClient(client, pipelines, resilienceOpts) : client;
         })
         .UseLogging()
         .UseOpenTelemetry(configure: c => c.EnableSensitiveData = captureGenAiContent);

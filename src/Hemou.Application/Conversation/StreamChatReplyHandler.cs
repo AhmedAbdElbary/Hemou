@@ -639,11 +639,22 @@ public sealed class StreamChatReplyHandler(
                             remainingOnErr.Add(u);
                     }
 
+                    if (promptGuardrail is not null && !string.IsNullOrEmpty(firstToken))
+                    {
+                        var firstVerdict = promptGuardrail.EvaluateOutput(firstToken, rawSystemPrompt);
+                        if (firstVerdict.Status == GuardrailStatus.Blocked)
+                            return StreamChatReplyResult.Abstained("Response blocked by output safety guardrail.", modelId, conversationId);
+                    }
+
                     if (persistUserTurnAsync is not null)
                         await persistUserTurnAsync(cancellationToken);
 
+                    IAsyncEnumerator<ChatResponseUpdate> errUpdates = new BufferedAsyncEnumerator(remainingOnErr, ex);
+                    if (promptGuardrail is not null)
+                        errUpdates = new OutputGuardrailAsyncEnumerator(errUpdates, promptGuardrail, rawSystemPrompt, firstToken);
+
                     return StreamChatReplyResult.Started(
-                        new BufferedAsyncEnumerator(remainingOnErr, ex),
+                        errUpdates,
                         firstToken,
                         modelId,
                         conversationId,
@@ -669,11 +680,22 @@ public sealed class StreamChatReplyHandler(
                         remaining.Add(u);
                 }
 
+                if (promptGuardrail is not null && !string.IsNullOrEmpty(firstToken))
+                {
+                    var firstVerdict = promptGuardrail.EvaluateOutput(firstToken, rawSystemPrompt);
+                    if (firstVerdict.Status == GuardrailStatus.Blocked)
+                        return StreamChatReplyResult.Abstained("Response blocked by output safety guardrail.", modelId, conversationId);
+                }
+
                 if (persistUserTurnAsync is not null)
                     await persistUserTurnAsync(cancellationToken);
 
+                IAsyncEnumerator<ChatResponseUpdate> noToolUpdates = new BufferedAsyncEnumerator(remaining);
+                if (promptGuardrail is not null)
+                    noToolUpdates = new OutputGuardrailAsyncEnumerator(noToolUpdates, promptGuardrail, rawSystemPrompt, firstToken);
+
                 return StreamChatReplyResult.Started(
-                    new BufferedAsyncEnumerator(remaining),
+                    noToolUpdates,
                     firstToken,
                     modelId,
                     conversationId,
