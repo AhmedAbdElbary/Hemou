@@ -149,6 +149,24 @@ public sealed class ZipArchiveSecurityTests
             (d.ErrorMessage?.Contains("cumulative", StringComparison.OrdinalIgnoreCase) ?? false));
     }
 
+    [Fact]
+    public async Task MixedFormatLineage_ZipToZipToEmlToZip_PreservesExactDepthAndRejectsAtMaxDepth3()
+    {
+        // Depth 0: outer.zip -> Depth 1: mid.zip -> Depth 2: msg.eml -> Depth 3: inner.zip (rejected when MaxDepth = 3)
+        var deepestZip = BuildZip(("leaf.txt", Encoding.UTF8.GetBytes("deep leaf")));
+        var emlBytes = BuildEmlWithZipAttachment("inner.zip", deepestZip);
+        var midZip = BuildZip(("msg.eml", emlBytes));
+        var outerZip = BuildZip(("mid.zip", midZip));
+
+        var client = CreateClient(new ArchiveOptions { MaxDepth = 3, MaxUncompressedBytes = 1_000_000 });
+        var docs = await RunMixedLineageIngestAsync(outerZip, client);
+
+        var rejectedInner = docs.First(d => d.ExternalId == "outer.zip!/mid.zip!/msg.eml!/inner.zip");
+        Assert.Equal(DocumentStatus.Failed, rejectedInner.Status);
+        Assert.Contains("depth", rejectedInner.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(docs, d => d.ExternalId.EndsWith("leaf.txt", StringComparison.Ordinal));
+    }
+
     private static async Task<IReadOnlyList<Document>> RunMixedLineageIngestAsync(byte[] outerZip, IsolatedParseWorkerClient client)
     {
         var formatOpts = Options.Create(new FormatRegistryOptions

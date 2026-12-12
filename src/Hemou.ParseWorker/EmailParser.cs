@@ -31,13 +31,14 @@ public sealed class EmailParser(HtmlParser htmlParser)
         if (ext != ".eml")
             return new ParseWorkerResponse(ParseOutcome.Failed($"Unsupported email extension '{ext}'; only .eml is parsed."), []);
 
-        return await ParseEmlAsync(content, fileName, limits, initialEntryCount, initialUncompressedBytes, cancellationToken);
+        return await ParseEmlAsync(content, fileName, limits, currentDepth, initialEntryCount, initialUncompressedBytes, cancellationToken);
     }
 
     private async Task<ParseWorkerResponse> ParseEmlAsync(
         Stream content,
         string fileName,
         WorkerLimits limits,
+        int currentDepth,
         int initialEntryCount,
         long initialUncompressedBytes,
         CancellationToken cancellationToken)
@@ -119,7 +120,8 @@ public sealed class EmailParser(HtmlParser htmlParser)
                         attName,
                         part.ContentType?.MimeType ?? "application/octet-stream",
                         Convert.ToBase64String(bytes),
-                        bytes.LongLength));
+                        bytes.LongLength,
+                        currentDepth + 1));
                 }
                 else if (attachment is MessagePart rfc822 && rfc822.Message is not null)
                 {
@@ -139,7 +141,8 @@ public sealed class EmailParser(HtmlParser htmlParser)
                         attName,
                         "message/rfc822",
                         Convert.ToBase64String(bytes),
-                        bytes.LongLength));
+                        bytes.LongLength,
+                        currentDepth + 1));
                 }
             }
 

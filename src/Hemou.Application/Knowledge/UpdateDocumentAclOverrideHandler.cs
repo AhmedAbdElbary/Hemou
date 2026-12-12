@@ -64,7 +64,7 @@ public sealed class UpdateDocumentAclOverrideHandler(
         {
             var principalStrings = newAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
             await projectionWriter.UpdateDocumentAclAsync(document.Id, principalStrings, cancellationToken);
-            await PropagateAclToDescendantsAsync(document.Id, newAcl, now, cancellationToken);
+            await PropagateAclToDescendantsAsync(document.Id, newAcl, command.UpdatedBySubject, now, cancellationToken);
         }
 
         logger.LogInformation(
@@ -90,6 +90,7 @@ public sealed class UpdateDocumentAclOverrideHandler(
     private async Task PropagateAclToDescendantsAsync(
         Guid rootDocumentId,
         AccessControlList parentAcl,
+        string updatedBySubject,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -102,7 +103,14 @@ public sealed class UpdateDocumentAclOverrideHandler(
             var children = await documentRepository.ListChildrenAsync(parentId, cancellationToken);
             foreach (var child in children)
             {
-                if (child.UpdateAcl(effectiveParentAcl, now))
+                var intersected = child.IsAclOverridden
+                    ? child.Acl.AllowedPrincipals.Where(p => effectiveParentAcl.AllowedPrincipals.Contains(p)).ToArray()
+                    : effectiveParentAcl.AllowedPrincipals.ToArray();
+                var targetAcl = intersected.Length > 0
+                    ? AccessControlList.Create(intersected)
+                    : AccessControlList.Create(effectiveParentAcl.AllowedPrincipals);
+
+                if (child.ApplyAclOverride(targetAcl, updatedBySubject, now))
                 {
                     var childStrings = child.Acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
                     await projectionWriter.UpdateDocumentAclAsync(child.Id, childStrings, cancellationToken);

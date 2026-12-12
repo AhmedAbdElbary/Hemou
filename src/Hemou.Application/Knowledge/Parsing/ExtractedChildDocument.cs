@@ -5,4 +5,5 @@ public sealed record ExtractedChildDocument(
     string FileName,
     string ContentType,
     string ContentBase64,
-    long SizeBytes);
+    long SizeBytes,
+    int Depth = 1);

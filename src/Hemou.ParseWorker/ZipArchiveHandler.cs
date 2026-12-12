@@ -143,7 +143,8 @@ public sealed class ZipArchiveHandler
                     entryFileName,
                     "application/octet-stream",
                     Convert.ToBase64String(entryBytes),
-                    entryBytes.LongLength));
+                    entryBytes.LongLength,
+                    depth + 1));
             }
 
             return null;

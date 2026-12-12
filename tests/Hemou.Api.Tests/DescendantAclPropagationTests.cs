@@ -131,6 +131,94 @@ public sealed class DescendantAclPropagationTests(ApiPostgresFixture postgres) :
             var searchEml = await mediator.Send(new HybridSearchQuery("EML attachment pump P-666", ["group:engineering"], TopK: 5));
             Assert.DoesNotContain(searchEml.Hits, h => h.DocumentId == emlChildId);
         }
+
+        // Reprocess child after parent revocation -> must NOT widen ACL back to source.AllowedPrincipals
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            var docRepo = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+            await uow.BeginAsync();
+            var childDoc = await docRepo.GetAsync(zipChildId);
+            Assert.NotNull(childDoc);
+            await svc.ReprocessFromBlobAsync(childDoc, srcDesc);
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await engClient.GetAsync($"/api/knowledge/documents/{zipChildId}/download")).StatusCode);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var searchAfterReprocess = await mediator.Send(new HybridSearchQuery("Outer ZIP pump P-777", ["group:engineering"], TopK: 5));
+            Assert.DoesNotContain(searchAfterReprocess.Hits, h => h.DocumentId == zipChildId);
+        }
+    }
+
+    [Fact]
+    public async Task ListDocuments_CorrelatedAncestorCte_ReturnsAccessibleDocEvenWhenInaccessibleArchiveExists()
+    {
+        Directory.CreateDirectory(_tempRoot);
+        var secretZip = BuildZip(("secret.txt", Encoding.UTF8.GetBytes("Top secret")));
+
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Hemou", postgres.ConnectionString);
+            builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
+            builder.UseSetting("Hemou:BlobStore:Provider", "LocalFileSystem");
+            builder.UseSetting("Hemou:BlobStore:LocalRootPath", Path.Combine(_tempRoot, "blobs-cte"));
+            builder.ConfigureServices(services =>
+            {
+                var fakeEmbedder = new FakeEmbeddingGenerator
+                {
+                    GenerateHandler = (values, _, _) =>
+                    {
+                        var results = new GeneratedEmbeddings<Embedding<float>>();
+                        foreach (var _ in values)
+                        {
+                            var vec = new float[1024];
+                            vec[0] = 1.0f;
+                            results.Add(new Embedding<float>(vec));
+                        }
+                        return Task.FromResult(results);
+                    }
+                };
+                services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fakeEmbedder);
+            });
+        });
+
+        var adminSrc = new IngestionSourceDescriptor("admin-only-src", KnowledgeSourceKind.Document, _tempRoot, "docs", ["group:admin"]);
+        var engSrc = new IngestionSourceDescriptor("eng-open-src", KnowledgeSourceKind.Document, _tempRoot, "docs", ["group:engineering"]);
+
+        Guid accessibleDocId;
+        Guid inaccessibleChildId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            var docRepo = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+
+            await uow.BeginAsync();
+            await svc.IngestFileAsync(new IngestFileItem("secret.zip", "secret.zip", () => new MemoryStream(secretZip)), adminSrc);
+            await svc.IngestFileAsync(new IngestFileItem("open-guide.txt", "open-guide.txt", () => new MemoryStream(Encoding.UTF8.GetBytes("Open engineering guide"))), engSrc);
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            inaccessibleChildId = (await docRepo.GetBySourceAndExternalIdAsync("admin-only-src", "secret.zip!/secret.txt"))!.Id;
+            accessibleDocId = (await docRepo.GetBySourceAndExternalIdAsync("eng-open-src", "open-guide.txt"))!.Id;
+        }
+
+        using var engClient = factory.CreateClient();
+        engClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("eng-cte", ["Engineer"], ["engineering"]));
+
+        var listResp = await engClient.GetAsync("/api/knowledge/documents?source=eng-open-src");
+        Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
+        var listBody = await listResp.Content.ReadAsStringAsync();
+        Assert.Contains(accessibleDocId.ToString(), listBody);
+        Assert.DoesNotContain(inaccessibleChildId.ToString(), listBody);
     }
 
     private static byte[] BuildZip(params (string Name, byte[] Content)[] entries)

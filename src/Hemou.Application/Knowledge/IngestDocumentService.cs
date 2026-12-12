@@ -68,13 +68,15 @@ public sealed class IngestDocumentService(
             IsClassifierCurrent(existing) &&
             IsExtractorCurrent(existing))
         {
-            if (!existing.IsAclOverridden && existing.UpdateAcl(acl))
+            var effectiveExistingAcl = await ComputeEffectiveAclAsync(existing, acl, cancellationToken);
+            var effectiveExistingStrings = effectiveExistingAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+            if (!existing.IsAclOverridden && existing.UpdateAcl(effectiveExistingAcl))
             {
                 if (existing.RevisionGroupId.HasValue)
                     await revisionGroupingService.AcquireRevisionLocksAsync(existing, null, cancellationToken);
 
-                await projectionWriter.UpdateDocumentAclAsync(existing.Id, aclStrings, cancellationToken);
-                await PropagateAclToDescendantsAsync(existing.Id, acl, cancellationToken);
+                await projectionWriter.UpdateDocumentAclAsync(existing.Id, effectiveExistingStrings, cancellationToken);
+                await PropagateAclToDescendantsAsync(existing.Id, effectiveExistingAcl, cancellationToken);
                 return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
             }
 
@@ -148,9 +150,10 @@ public sealed class IngestDocumentService(
         IngestionSourceDescriptor source,
         CancellationToken cancellationToken = default)
     {
-        var acl = doc.IsAclOverridden
+        var candidateAcl = doc.IsAclOverridden
             ? doc.Acl
             : AccessControlList.Create(source.AllowedPrincipals.Select(Principal.Parse).ToArray());
+        var acl = await ComputeEffectiveAclAsync(doc, candidateAcl, cancellationToken);
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
 
         var profile = indexProfileProvider.Get(source.IndexProfile);
@@ -466,7 +469,6 @@ public sealed class IngestDocumentService(
                 doc,
                 extractedChildren,
                 profile,
-                depth + 1,
                 lineageBudget,
                 cancellationToken);
         }
@@ -507,7 +509,6 @@ public sealed class IngestDocumentService(
         Document parentDoc,
         IReadOnlyList<ExtractedChildDocument> children,
         IndexProfileDescriptor profile,
-        int childDepth,
         ArchiveLineageBudget lineageBudget,
         CancellationToken cancellationToken)
     {
@@ -593,13 +594,43 @@ public sealed class IngestDocumentService(
                 childWarnings,
                 cancellationToken,
                 pendingUpdate: childPendingUpdate,
-                depth: childDepth,
+                depth: child.Depth,
                 lineageBudget: lineageBudget);
 
             totalEmbeddingCalls += childResult.EmbeddingCalls;
         }
 
         return totalEmbeddingCalls;
+    }
+
+    private async Task<AccessControlList> ComputeEffectiveAclAsync(
+        Document doc,
+        AccessControlList candidateAcl,
+        CancellationToken cancellationToken)
+    {
+        if (!doc.ParentDocumentId.HasValue)
+            return candidateAcl;
+
+        var current = candidateAcl;
+        var visited = new HashSet<Guid> { doc.Id };
+        var parentId = doc.ParentDocumentId;
+
+        while (parentId.HasValue && visited.Add(parentId.Value))
+        {
+            var parent = await documentRepository.GetAsync(parentId.Value, cancellationToken);
+            if (parent is null)
+                break;
+
+            var parentSet = parent.Acl.AllowedPrincipals.ToHashSet();
+            var intersected = current.AllowedPrincipals.Where(parentSet.Contains).ToArray();
+            current = intersected.Length > 0
+                ? AccessControlList.Create(intersected)
+                : AccessControlList.Create(parent.Acl.AllowedPrincipals);
+
+            parentId = parent.ParentDocumentId;
+        }
+
+        return current;
     }
 
     private async Task PropagateAclToDescendantsAsync(
