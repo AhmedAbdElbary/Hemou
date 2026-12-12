@@ -1,7 +1,10 @@
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Outbox;
+using Hemou.Infrastructure.Resilience;
 using Hemou.Infrastructure.Retrieval.Reranking;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -42,11 +45,22 @@ public static class RetrievalServiceRegistration
 
         services.AddSingleton<IIndexProfileProvider, ConfiguredIndexProfileProvider>();
         services.AddSingleton<IRetrievalSettingsProvider, ConfiguredRetrievalSettingsProvider>();
-        services.AddSingleton<IBatchEmbeddingService, BatchEmbeddingService>();
+        services.AddSingleton<BatchEmbeddingService>();
+        services.AddSingleton<IBatchEmbeddingService>(sp => new BoundedEmbeddingCache(
+            sp.GetRequiredService<BatchEmbeddingService>(),
+            sp.GetRequiredService<IIndexProfileProvider>(),
+            sp.GetRequiredService<IOptions<CachingOptions>>(),
+            sp.GetService<HemouResiliencePipelines>()));
         services.AddSingleton<ICrossEncoderScorer, OnnxCrossEncoderScorer>();
         services.AddSingleton<IReranker, OnnxCrossEncoderReranker>();
         services.AddHostedService<RerankerStartupValidator>();
-        services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
+        services.AddScoped<PostgresRetrievalProjectionWriter>();
+        services.AddScoped<IRetrievalProjectionWriter>(sp =>
+        {
+            var writer = sp.GetRequiredService<PostgresRetrievalProjectionWriter>();
+            var cache = sp.GetService<IRetrievalCache>();
+            return cache is null ? writer : new CacheInvalidatingRetrievalProjectionWriter(writer, cache);
+        });
         services.AddScoped<ICodeProjectionWriter, PostgresCodeProjectionWriter>();
         services.AddScoped<IOutboxConsumer, CodeKnowledgeOutboxConsumer>();
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();

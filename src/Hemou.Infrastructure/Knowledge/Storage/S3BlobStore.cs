@@ -59,7 +59,8 @@ public sealed class S3BlobStore : IBlobStore
                 BucketName = _bucketName,
                 Key = hash.Value,
                 InputStream = uploadStream,
-                AutoCloseStream = false
+                AutoCloseStream = false,
+                UseChunkEncoding = false
             }, cancellationToken);
 
             return new BlobDescriptor(hash, size, AlreadyExisted: false);

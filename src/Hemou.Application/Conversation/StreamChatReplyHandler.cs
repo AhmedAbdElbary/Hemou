@@ -29,7 +29,8 @@ public sealed class StreamChatReplyHandler(
     IReadToolCatalog? readToolCatalog = null,
     IWorkflowToolCatalog? workflowToolCatalog = null,
     IIntegrationEventOutbox? outbox = null,
-    IPiiRedactor? piiRedactor = null)
+    IPiiRedactor? piiRedactor = null,
+    IPromptGuardrail? promptGuardrail = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
     private const string RedactedNotice = "[Content redacted: source access revoked]";
@@ -44,6 +45,16 @@ public sealed class StreamChatReplyHandler(
         // Deny-by-default when principals are empty
         if (principals.Length == 0)
             return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId);
+
+        if (promptGuardrail is not null)
+        {
+            var inputVerdict = promptGuardrail.EvaluateInput(command.Message);
+            if (inputVerdict.Status == GuardrailStatus.Blocked)
+            {
+                logger.LogWarning("Direct prompt injection blocked by guardrail: {Reason}", inputVerdict.Reason);
+                return StreamChatReplyResult.Abstained("Request blocked by prompt safety guardrail.", command.ModelId);
+            }
+        }
 
         var ownerPrincipal = principals[0];
         var ragSettings = ragSettingsProvider.GetSettings();
@@ -170,6 +181,21 @@ public sealed class StreamChatReplyHandler(
             }
         }
 
+        if (promptGuardrail is not null && packedChunks.Count > 0)
+        {
+            var filtered = new List<PackedEvidenceChunk>(packedChunks.Count);
+            foreach (var chunk in packedChunks)
+            {
+                var verdict = promptGuardrail.EvaluateIndirectContent(chunk.Content);
+                if (verdict.Status == GuardrailStatus.Blocked)
+                    continue;
+                filtered.Add(verdict.Status == GuardrailStatus.Sanitized
+                    ? chunk with { Content = verdict.Text }
+                    : chunk);
+            }
+            packedChunks = filtered;
+        }
+
         var budget = budgetAllocator.Allocate(
             command.SystemPrompt,
             historyTurns,
@@ -250,6 +276,7 @@ public sealed class StreamChatReplyHandler(
         var persistedUserMessageId = Guid.Empty;
         return await StreamDirectAsync(
             chatMessages,
+            command.SystemPrompt,
             builtPrompt.Nonce,
             command.ModelId,
             command.Temperature,
@@ -590,6 +617,7 @@ public sealed class StreamChatReplyHandler(
 
     private async Task<StreamChatReplyResult> StreamDirectAsync(
         List<ChatMessage> messages,
+        string rawSystemPrompt,
         string promptNonce,
         string modelId,
         float temperature,
@@ -663,11 +691,22 @@ public sealed class StreamChatReplyHandler(
                             remainingOnErr.Add(u);
                     }
 
+                    if (promptGuardrail is not null && !string.IsNullOrEmpty(firstToken))
+                    {
+                        var firstVerdict = promptGuardrail.EvaluateOutput(firstToken, rawSystemPrompt);
+                        if (firstVerdict.Status == GuardrailStatus.Blocked)
+                            return StreamChatReplyResult.Abstained("Response blocked by output safety guardrail.", modelId, conversationId);
+                    }
+
                     if (persistUserTurnAsync is not null)
                         await persistUserTurnAsync(cancellationToken);
 
+                    IAsyncEnumerator<ChatResponseUpdate> errUpdates = new BufferedAsyncEnumerator(remainingOnErr, ex);
+                    if (promptGuardrail is not null)
+                        errUpdates = new OutputGuardrailAsyncEnumerator(errUpdates, promptGuardrail, rawSystemPrompt, firstToken);
+
                     return StreamChatReplyResult.Started(
-                        new BufferedAsyncEnumerator(remainingOnErr, ex),
+                        errUpdates,
                         firstToken,
                         modelId,
                         conversationId,
@@ -693,11 +732,22 @@ public sealed class StreamChatReplyHandler(
                         remaining.Add(u);
                 }
 
+                if (promptGuardrail is not null && !string.IsNullOrEmpty(firstToken))
+                {
+                    var firstVerdict = promptGuardrail.EvaluateOutput(firstToken, rawSystemPrompt);
+                    if (firstVerdict.Status == GuardrailStatus.Blocked)
+                        return StreamChatReplyResult.Abstained("Response blocked by output safety guardrail.", modelId, conversationId);
+                }
+
                 if (persistUserTurnAsync is not null)
                     await persistUserTurnAsync(cancellationToken);
 
+                IAsyncEnumerator<ChatResponseUpdate> noToolUpdates = new BufferedAsyncEnumerator(remaining);
+                if (promptGuardrail is not null)
+                    noToolUpdates = new OutputGuardrailAsyncEnumerator(noToolUpdates, promptGuardrail, rawSystemPrompt, firstToken);
+
                 return StreamChatReplyResult.Started(
-                    new BufferedAsyncEnumerator(remaining),
+                    noToolUpdates,
                     firstToken,
                     modelId,
                     conversationId,
@@ -837,11 +887,25 @@ public sealed class StreamChatReplyHandler(
             }
         }
 
+        if (promptGuardrail is not null && !string.IsNullOrEmpty(firstToken))
+        {
+            var firstVerdict = promptGuardrail.EvaluateOutput(firstToken, rawSystemPrompt);
+            if (firstVerdict.Status == GuardrailStatus.Blocked)
+            {
+                await updates.DisposeAsync();
+                return StreamChatReplyResult.Abstained("Response blocked by output safety guardrail.", modelId, conversationId);
+            }
+        }
+
+        var guardedUpdates = promptGuardrail is not null
+            ? new OutputGuardrailAsyncEnumerator(updates, promptGuardrail, rawSystemPrompt, firstToken)
+            : updates;
+
         // H3: Persist conversation + user message before streaming starts so Stop/mid-stream errors never leave an unsaved ID.
         if (persistUserTurnAsync is not null)
             await persistUserTurnAsync(cancellationToken);
 
-        return StreamChatReplyResult.Started(updates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents, approvalRequests);
+        return StreamChatReplyResult.Started(guardedUpdates, firstToken, modelId, conversationId, citations, persistAssistantTurnAsync, toolCallEvents, approvalRequests);
     }
 
     private bool RebudgetPostToolMessages(

@@ -115,6 +115,7 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
         builder.Property(x => x.RevisionGroupId).HasColumnName("revision_group_id");
         builder.Property(x => x.RevisionLabel).HasColumnName("revision_label");
         builder.Property(x => x.IsCurrentRevision).HasColumnName("is_current_revision").IsRequired();
+        builder.Property(x => x.ParentDocumentId).HasColumnName("parent_document_id");
         builder.Property(x => x.EmbeddingModel).HasColumnName("embedding_model");
         builder.Property(x => x.IndexProfile).HasColumnName("index_profile");
         builder.Property(x => x.IsOutdated).HasColumnName("is_outdated").IsRequired();
@@ -132,6 +133,11 @@ public sealed class DocumentEntityConfiguration : IEntityTypeConfiguration<Docum
         builder.HasOne<RevisionGroup>()
             .WithMany()
             .HasForeignKey(x => x.RevisionGroupId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        builder.HasOne<Document>()
+            .WithMany()
+            .HasForeignKey(x => x.ParentDocumentId)
             .OnDelete(DeleteBehavior.SetNull);
 
         builder.Ignore(x => x.DomainEvents);

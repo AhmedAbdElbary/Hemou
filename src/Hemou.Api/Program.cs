@@ -1,14 +1,18 @@
 using Hemou.Api.Configuration;
 using Hemou.Api.Endpoints;
+using Hemou.Api.Middleware;
 using Hemou.Application;
 using Hemou.Application.Conversation;
 using Hemou.Api;
+using Hemou.Infrastructure.Admin;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Evaluation;
 using Hemou.Infrastructure.Conversation;
 using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Identity;
+using Hemou.Infrastructure.Resilience;
 using Hemou.Infrastructure.Workflow;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Classification;
@@ -16,12 +20,14 @@ using Hemou.Infrastructure.Knowledge.Extraction;
 using Hemou.Infrastructure.Knowledge.Formats;
 using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Knowledge.Intelligence;
+using Hemou.Infrastructure.Knowledge.Ocr;
 using Hemou.Infrastructure.Knowledge.Parsing;
 using Hemou.Infrastructure.Knowledge.Queries;
 using Hemou.Infrastructure.Knowledge.Revisions;
 using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
+using Hemou.Infrastructure.Security;
 using Hemou.Infrastructure.SoftwareKnowledge;
 using Mediator;
 using Microsoft.AspNetCore.Cors.Infrastructure;
@@ -39,9 +45,15 @@ builder.Services.AddHemouAi(builder.Configuration);
 builder.Services.AddHemouPersistence(builder.Configuration);
 builder.Services.AddHemouAuditAndOutbox(builder.Configuration);
 builder.Services.AddHemouObservability(builder.Configuration);
+builder.Services.AddHemouResilience(builder.Configuration);
+builder.Services.AddHemouCaching(builder.Configuration);
+builder.Services.AddHemouGuardrails(builder.Configuration);
+builder.Services.AddHemouSecurityHardening(builder.Configuration);
+builder.Services.AddHemouAdmin();
 builder.Services.AddHemouEvaluation(builder.Configuration);
 builder.Services.AddHemouKnowledgeStorage(builder.Configuration);
 builder.Services.AddHemouKnowledgeFormats(builder.Configuration);
+builder.Services.AddHemouKnowledgeOcr(builder.Configuration);
 builder.Services.AddHemouKnowledgeParsing(builder.Configuration);
 builder.Services.AddHemouKnowledgeIntelligence(builder.Configuration);
 builder.Services.AddHemouKnowledgeClassification(builder.Configuration);
@@ -99,10 +111,12 @@ app.Use(async (context, next) =>
     }
 });
 
+app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseStatusCodePages();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapIdentityEndpoints();
 app.MapIngestionEndpoints();
@@ -113,6 +127,7 @@ app.MapConversationEndpoints();
 app.MapApprovalEndpoints();
 app.MapAuditEndpoints();
 app.MapEvaluationEndpoints();
+app.MapAdminEndpoints();
 app.MapHealthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)

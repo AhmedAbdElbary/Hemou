@@ -2,6 +2,7 @@ using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Hemou.Api.Configuration;
+using Hemou.Api.Middleware;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Application.Conversation;
@@ -83,7 +84,8 @@ public static class ConversationEndpoints
                     logger,
                     piiRedactor,
                     ct));
-        }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader);
+        }).RequireAuthorization(HemouAuthorizationPolicies.RequireReader)
+        .RequireRateLimiting(SecurityRateLimitingServiceRegistration.ChatPolicyName);
 
         var convGroup = app.MapGroup("/api/chat/conversations")
             .RequireAuthorization(HemouAuthorizationPolicies.RequireReader);

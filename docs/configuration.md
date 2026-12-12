@@ -17,9 +17,11 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Auth:RoleClaimType` | `AuthOptions` | `ClaimTypes.Role` | `string` | Claim type used for mapped roles |
 | `Hemou:Auth:GroupClaimType` | `AuthOptions` | `"groups"` | `string` | Claim type used for group memberships |
 | `Hemou:Auth:ClockSkewSeconds` | `AuthOptions` | `30` | `[Range(0, 300)]` | JWT expiration clock skew in seconds |
-| `Hemou:Ai:Provider` | `AiProviderOptions` | `"Ollama"` | `[Required]`, must be `"Ollama"` | Active embedding/base AI provider |
-| `Hemou:Ai:ChatProvider` | `AiProviderOptions` | `"Ollama"` | `"Ollama"` \| `"GitHubCopilot"` | Active chat completion provider seam |
-| `Hemou:Ai:Endpoint` | `AiProviderOptions` | `"http://127.0.0.1:11434"` | `[Required, Url]` | Internal AI provider base URL |
+| `Hemou:Ai:Provider` | `AiProviderOptions` | `"Ollama"` | `[Required]`, `"Ollama"` \| `"AzureOpenAI"` \| `"OpenAI"` \| `"CopilotSdk"` | Active AI provider |
+| `Hemou:Ai:ChatProvider` | `AiProviderOptions` | `"Ollama"` | `"Ollama"` \| `"AzureOpenAI"` \| `"OpenAI"` \| `"CopilotSdk"` | Active chat completion provider seam (never alters embedding space) |
+| `Hemou:Ai:Endpoint` | `AiProviderOptions` | `"http://127.0.0.1:11434"` | `[Required, Url]` | AI provider base URL |
+| `Hemou:Ai:ApiKey` | `AiProviderOptions` | `""` | Secret/env ref only for hosted providers | API key for `AzureOpenAI` / `OpenAI` (via env/secret store) |
+| `Hemou:Ai:DeploymentName` | `AiProviderOptions` | `""` | Required when `AzureOpenAI` | Azure OpenAI deployment name |
 | `Hemou:Ai:ChatModel` | `AiProviderOptions` | `"llama3.2:3b"` | `[Required]` | Chat completion model |
 | `Hemou:Ai:EmbeddingModel` | `AiProviderOptions` | `"qwen3-embedding:0.6b"` | `[Required]` | Embedding model |
 | `Hemou:Ai:EmbeddingDimensions` | `AiProviderOptions` | `1024` | `[Range(1, 8192)]` | Expected embedding vector length |
@@ -119,6 +121,32 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Workflows:MaxStepsPerRun` | `WorkflowsOptions` | `10` | `[Range(1, 100)]` | Maximum steps permitted per `WorkflowRun` |
 | `Hemou:Workflows:MinRemainingTokenLifetimeSeconds` | `WorkflowsOptions` | `60` | `[Range(0, 3600)]` | Minimum remaining JWT lifetime required to dispatch an approval |
 | `Hemou:Workflows:ExpirySweepIntervalSeconds` | `WorkflowsOptions` | `60` | `[Range(5, 3600)]` | Background interval for expiring `Pending` and `ReconfirmationRequired` approvals |
+| `Hemou:Parsing:{MaxTableRows,MaxSpreadsheetCells,MaxEmailAttachments,MaxExpandedOfficeBytes,WorkerCpuLimit,WorkerMemoryMb,WorkerTimeoutSeconds,TempStorageQuotaMb}` | `ParsingOptions` | `10000`, `100000`, `25`, `52428800`, `1.0`, `512`, `60`, `256` | Positive bounds (`ParsingOptionsValidator`) | Isolated `Hemou.ParseWorker` resource quotas and Office XML expansion budgets |
+| `Hemou:Archives:{MaxDepth,MaxEntryCount,MaxUncompressedBytes,MaxCompressionRatio}` | `ArchivesOptions` | `3`, `500`, `52428800`, `20` | Positive bounds | Safe ZIP extraction limits (bomb & path-traversal protection) |
+| `Hemou:Ocr:{Enabled,Provider,Endpoint,Concurrency,PerPageTimeoutSeconds,PerDocumentTimeoutSeconds,MaxPixels,MaxPages,Languages}` | `OcrOptions` | `false`, `"Tesseract"`, `http://ocr:8884`, `1`, `15`, `120`, `25000000`, `100`, `["eng"]` | `OcrOptionsValidator` (`Concurrency=1` default) | Optional isolated OCR worker settings (disabled by default) |
+| `Hemou:Security:{EnableHsts,CspPolicy}` | `SecurityHeadersOptions` | `false` (`true` in Prod), strict CSP | Non-empty `CspPolicy` | HTTP security headers middleware |
+| `Hemou:Security:RateLimit:{ChatRequestsPerMinute,UploadRequestsPerMinute,ApiRequestsPerMinute}` | `RateLimitOptions` | `20`, `10`, `120` | `[Range(1, 10000)]` | Per-user / per-IP ASP.NET Core rate-limiting buckets (`429` + `Retry-After`) |
+| `Hemou:Guardrails:{Enabled,BlockDirectInjection,MaxIndirectRiskScore}` | `GuardrailsOptions` | `true`, `true`, `0.7` | `[Range(0.0, 1.0)]` | `IPromptGuardrail` direct & indirect prompt-injection protection |
+| `Hemou:Resilience:{RetryCount,BaseDelayMs,CircuitBreakerFailureRatio,BreakDurationSeconds,RequestTimeoutSeconds}` | `ResilienceOptions` | `2`, `200`, `0.5`, `30`, `30` | Positive bounds / `(0,1]` ratio | Polly v8 retry, circuit breaker, and timeout policies |
+| `Hemou:Caching:{EmbeddingCacheMaxEntries,RetrievalCacheEnabled,RetrievalCacheTtlSeconds}` | `CachingOptions` | `10000`, `false`, `60` | Non-negative bounds | Bounded embedding cache & ACL-aware retrieval cache (per-instance invalidation epoch; keep disabled for multi-instance deployments) |
+| `Hemou:Ingestion:MaxJobRetries` | `IngestionOptions` | `3` | `[Range(1, 20)]` | Max retries before `IngestionJob` transitions to `DeadLettered` |
+
+### SeaweedFS S3-Compatible `Hemou:BlobStore` Example
+
+```json
+"Hemou": {
+  "BlobStore": {
+    "Provider": "S3",
+    "S3": {
+      "ServiceUrl": "http://seaweedfs:8333",
+      "BucketName": "hemou-blobs",
+      "AccessKey": "hemou",
+      "SecretKey": "change_me",
+      "ForcePathStyle": true
+    }
+  }
+}
+```
 
 ## Docker Compose Environment Variables (`.env`)
 
@@ -139,6 +167,7 @@ Every variable in `docker-compose.yml` uses `:?` fail-fast interpolation.
 | `HEMOU_AI_EMBEDDING_DIMENSIONS` | `1024` | Embedding dimensions passed to `Hemou.Api` |
 | `HEMOU_CORS_ORIGIN` | `http://localhost:4200` | Allowed CORS origin for `Hemou.Api` |
 | `HEMOU_S3_PORT` | `8333` | Host port for optional `seaweedfs` (`--profile s3`) |
+| `HEMOU_OCR_PORT` | `8884` | Host port for optional isolated `ocr` worker (`--profile ocr`) |
 | `OLLAMA_MAX_LOADED_MODELS` | `2` | Max models kept loaded in Ollama RAM |
 | `OLLAMA_NUM_PARALLEL` | `1` | Parallel requests per Ollama model |
 | `OLLAMA_KEEP_ALIVE` | `5m` | Idle model unload timeout |

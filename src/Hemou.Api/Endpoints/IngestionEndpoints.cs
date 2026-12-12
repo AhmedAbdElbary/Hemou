@@ -1,4 +1,5 @@
 using Hemou.Application.Identity.Contracts;
+using Hemou.Api.Middleware;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Knowledge.Queries;
 using Hemou.Domain.Identity;
@@ -56,6 +57,7 @@ public static class IngestionEndpoints
             return Results.Accepted($"/api/ingestion/jobs/{result.Value.JobId}", result.Value);
         })
         .RequireAuthorization(HemouAuthorizationPolicies.RequireDocumentController)
+        .RequireRateLimiting(SecurityRateLimitingServiceRegistration.UploadPolicyName)
         .DisableAntiforgery()
         .WithMetadata(new RequestSizeLimitAttribute(requestBodyLimit))
         .WithMetadata(new RequestFormLimitsAttribute { MultipartBodyLengthLimit = requestBodyLimit });

@@ -43,6 +43,7 @@ public sealed class KeycloakRealmJsonTests
         Assert.True(webClient.GetProperty("publicClient").GetBoolean());
         Assert.False(webClient.GetProperty("fullScopeAllowed").GetBoolean());
         Assert.True(webClient.GetProperty("standardFlowEnabled").GetBoolean());
+        Assert.False(webClient.GetProperty("directAccessGrantsEnabled").GetBoolean());
         Assert.Equal("S256", webClient.GetProperty("attributes").GetProperty("pkce.code.challenge.method").GetString());
 
         var webDefaultScopes = webClient.GetProperty("defaultClientScopes")

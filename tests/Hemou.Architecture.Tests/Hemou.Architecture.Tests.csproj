@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\Hemou.Domain\Hemou.Domain.csproj" />
     <ProjectReference Include="..\..\src\Hemou.Application\Hemou.Application.csproj" />
     <ProjectReference Include="..\..\src\Hemou.Infrastructure\Hemou.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Hemou.ParseWorker\Hemou.ParseWorker.csproj" />
     <ProjectReference Include="..\..\src\Hemou.Api\Hemou.Api.csproj" />
   </ItemGroup>
 

@@ -74,42 +74,58 @@ public sealed class ListDocumentsHandler(
         };
 
         const string whereClause = """
-            WHERE status <> 'Deleted'
-              AND (@isCurrent IS NULL OR is_current_revision = @isCurrent)
-              AND allowed_principals && @principals
-              AND (@source IS NULL OR source = @source)
-              AND (@status IS NULL OR status = @status)
-              AND (@level IS NULL OR level = @level)
-              AND (@documentType IS NULL OR document_type = @documentType)
-              AND (@metadataKey IS NULL OR metadata ->> @metadataKey = @metadataValue)
-              AND (@search IS NULL OR file_name ILIKE @search ESCAPE '\' OR title ILIKE @search ESCAPE '\' OR metadata::text ILIKE @search ESCAPE '\')
+            WHERE d.status <> 'Deleted'
+              AND (@isCurrent IS NULL OR d.is_current_revision = @isCurrent)
+              AND d.allowed_principals && @principals
+              AND NOT EXISTS (
+                  WITH RECURSIVE ancestors AS (
+                      SELECT cur.parent_document_id
+                      FROM knowledge.documents cur
+                      WHERE cur.id = d.id
+                      UNION ALL
+                      SELECT p.parent_document_id
+                      FROM knowledge.documents p
+                      JOIN ancestors a ON a.parent_document_id = p.id
+                      WHERE a.parent_document_id IS NOT NULL
+                  )
+                  SELECT 1
+                  FROM ancestors a
+                  JOIN knowledge.documents anc ON anc.id = a.parent_document_id
+                  WHERE anc.status = 'Deleted' OR NOT (anc.allowed_principals && @principals)
+              )
+              AND (@source IS NULL OR d.source = @source)
+              AND (@status IS NULL OR d.status = @status)
+              AND (@level IS NULL OR d.level = @level)
+              AND (@documentType IS NULL OR d.document_type = @documentType)
+              AND (@metadataKey IS NULL OR d.metadata ->> @metadataKey = @metadataValue)
+              AND (@search IS NULL OR d.file_name ILIKE @search ESCAPE '\' OR d.title ILIKE @search ESCAPE '\' OR d.metadata::text ILIKE @search ESCAPE '\')
             """;
 
         await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
 
         var totalCount = await conn.ExecuteScalarAsync<int>(
-            $"SELECT COUNT(*) FROM knowledge.documents {whereClause};",
+            $"SELECT COUNT(*) FROM knowledge.documents d {whereClause};",
             parameters);
 
         var rows = await conn.QueryAsync<DocumentSummaryRow>(
             $"""
-            SELECT id AS Id,
-                   source AS Source,
-                   external_id AS ExternalId,
-                   title AS Title,
-                   file_name AS FileName,
-                   extension AS Extension,
-                   detected_mime_type AS DetectedMimeType,
-                   size_bytes AS SizeBytes,
-                   level AS Level,
-                   status AS Status,
-                   document_type AS DocumentType,
-                   is_outdated AS IsOutdated,
-                   created_at AS CreatedAtUtc,
-                   updated_at AS UpdatedAtUtc
-            FROM knowledge.documents
+            SELECT d.id AS Id,
+                   d.source AS Source,
+                   d.external_id AS ExternalId,
+                   d.title AS Title,
+                   d.file_name AS FileName,
+                   d.extension AS Extension,
+                   d.detected_mime_type AS DetectedMimeType,
+                   d.size_bytes AS SizeBytes,
+                   d.level AS Level,
+                   d.status AS Status,
+                   d.document_type AS DocumentType,
+                   d.is_outdated AS IsOutdated,
+                   d.created_at AS CreatedAtUtc,
+                   d.updated_at AS UpdatedAtUtc
+            FROM knowledge.documents d
             {whereClause}
-            ORDER BY {sortColumn} {sortDir}, id ASC
+            ORDER BY d.{sortColumn} {sortDir}, d.id ASC
             LIMIT @limit OFFSET @offset;
             """,
             parameters);

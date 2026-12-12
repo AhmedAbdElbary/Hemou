@@ -44,6 +44,7 @@ public sealed class IngestionJob : AggregateRoot<Guid>
     public string? ErrorMessage { get; private set; }
     public string? CreatedBy { get; private set; }
     public Guid? TargetDocumentId { get; private set; }
+    public int RetryCount { get; private set; }
     public int Version { get; private set; }
 
     public static IngestionJob Create(
@@ -190,6 +191,40 @@ public sealed class IngestionJob : AggregateRoot<Guid>
 
         var now = nowUtc ?? DateTimeOffset.UtcNow;
         Status = IngestionJobStatus.Failed;
+        ErrorMessage = safeMessage.Trim();
+        CompletedAtUtc = now;
+        HeartbeatAtUtc = now;
+        Version++;
+        RaiseDomainEvent(new IngestionJobCompleted(Id, Source, Kind, Status, now));
+    }
+
+    public void FailOrDeadLetter(string safeMessage, int maxJobRetries, DateTimeOffset? nowUtc = null)
+    {
+        EnsureRunning();
+        ArgumentException.ThrowIfNullOrWhiteSpace(safeMessage);
+        if (maxJobRetries < 0)
+            throw new ArgumentOutOfRangeException(nameof(maxJobRetries), "MaxJobRetries cannot be negative.");
+
+        RetryCount++;
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        Status = RetryCount >= maxJobRetries
+            ? IngestionJobStatus.DeadLettered
+            : IngestionJobStatus.Failed;
+        ErrorMessage = safeMessage.Trim();
+        CompletedAtUtc = now;
+        HeartbeatAtUtc = now;
+        Version++;
+        RaiseDomainEvent(new IngestionJobCompleted(Id, Source, Kind, Status, now));
+    }
+
+    public void DeadLetter(string safeMessage, DateTimeOffset? nowUtc = null)
+    {
+        if (Status is not (IngestionJobStatus.Running or IngestionJobStatus.Failed))
+            throw new InvalidOperationException($"Cannot dead-letter job in status {Status}.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(safeMessage);
+
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        Status = IngestionJobStatus.DeadLettered;
         ErrorMessage = safeMessage.Trim();
         CompletedAtUtc = now;
         HeartbeatAtUtc = now;

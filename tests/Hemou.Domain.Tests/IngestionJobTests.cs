@@ -46,4 +46,25 @@ public sealed class IngestionJobTests
         Assert.Throws<ArgumentOutOfRangeException>(() => job.RecordProcessed(-1));
         Assert.Throws<ArgumentOutOfRangeException>(() => job.RecordEmbeddingCalls(-1));
     }
+
+    [Fact]
+    public void FailOrDeadLetter_TransitionsToDeadLettered_WhenRetryCountReachesMax()
+    {
+        var job = IngestionJob.Create(Guid.NewGuid(), "docs-dev", IngestionJobKind.FullSync);
+        job.Claim("worker-1");
+
+        job.FailOrDeadLetter("Transient failure 1", maxJobRetries: 2);
+        Assert.Equal(IngestionJobStatus.Failed, job.Status);
+        Assert.Equal(1, job.RetryCount);
+
+        job.DeadLetter("Manual dead-letter");
+        Assert.Equal(IngestionJobStatus.DeadLettered, job.Status);
+
+        var job2 = IngestionJob.Create(Guid.NewGuid(), "docs-dev", IngestionJobKind.FullSync);
+        job2.Claim("worker-1");
+        job2.FailOrDeadLetter("Fatal failure", maxJobRetries: 1);
+        Assert.Equal(IngestionJobStatus.DeadLettered, job2.Status);
+        Assert.Equal(1, job2.RetryCount);
+        Assert.NotNull(job2.CompletedAtUtc);
+    }
 }

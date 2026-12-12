@@ -1,10 +1,13 @@
+using Hemou.Application.Admin;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Domain.Knowledge.Formats;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Formats;
 
-public sealed class ConfiguredFormatRegistry(IOptions<FormatRegistryOptions> options) : IFormatRegistry
+public sealed class ConfiguredFormatRegistry(
+    IOptions<FormatRegistryOptions> options,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null) : IFormatRegistry
 {
     public FormatDecision Resolve(string extension, string detectedMimeType, long byteSize)
     {
@@ -18,7 +21,8 @@ public sealed class ConfiguredFormatRegistry(IOptions<FormatRegistryOptions> opt
             return FormatDecision.Unsupported(UnsupportedReason.Denied);
         }
 
-        var rule = FindMatchingRule(opts.Rules, normalizedExt, normalizedMime);
+        var effectiveRules = GetEffectiveRules(opts.Rules);
+        var rule = FindMatchingRule(effectiveRules, normalizedExt, normalizedMime);
         if (rule is null)
             return FormatDecision.Unsupported(UnsupportedReason.Unknown);
 
@@ -40,16 +44,39 @@ public sealed class ConfiguredFormatRegistry(IOptions<FormatRegistryOptions> opt
         return FormatDecision.Supported(definition);
     }
 
+    private FormatRuleOptions[] GetEffectiveRules(FormatRuleOptions[] baseline)
+    {
+        var snapshotFormats = snapshotProvider?.Current.Formats;
+        if (snapshotFormats is null || snapshotFormats.Count == 0)
+            return baseline;
+
+        return snapshotFormats.Select(f => new FormatRuleOptions
+        {
+            Name = f.Name,
+            Extensions = f.Extensions.ToArray(),
+            MimeTypes = f.MimeTypes.ToArray(),
+            Enabled = f.Enabled,
+            MaxBytes = f.MaxBytes,
+            ParserName = f.ParserName
+        }).ToArray();
+    }
+
     private static FormatRuleOptions? FindMatchingRule(
         FormatRuleOptions[] rules,
         string normalizedExt,
         string normalizedMime)
     {
-        if (string.Equals(normalizedMime, "text/plain", StringComparison.Ordinal))
+        var exactMatch = rules.FirstOrDefault(r =>
+            r.Extensions.Any(e => string.Equals(NormalizeExtension(e), normalizedExt, StringComparison.Ordinal)) &&
+            r.MimeTypes.Any(m => string.Equals(m.Trim(), normalizedMime, StringComparison.OrdinalIgnoreCase)));
+
+        if (exactMatch is not null)
+            return exactMatch;
+
+        if (string.Equals(normalizedMime, "text/plain", StringComparison.Ordinal) ||
+            string.Equals(normalizedMime, "application/zip", StringComparison.Ordinal))
         {
-            return rules.FirstOrDefault(r =>
-                r.Extensions.Any(e => string.Equals(NormalizeExtension(e), normalizedExt, StringComparison.Ordinal)) &&
-                r.MimeTypes.Any(m => string.Equals(m.Trim(), normalizedMime, StringComparison.OrdinalIgnoreCase)));
+            return null;
         }
 
         return rules.FirstOrDefault(r =>

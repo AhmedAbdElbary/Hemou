@@ -46,6 +46,14 @@ public sealed class EfDocumentRepository(HemouWriteDbContext dbContext) : IDocum
         return dbDocs;
     }
 
+    public async Task<IReadOnlyList<Document>> ListChildrenAsync(
+        Guid parentDocumentId,
+        CancellationToken cancellationToken = default) =>
+        await dbContext.Set<Document>()
+            .Include(d => d.ExtractedFields)
+            .Where(d => d.ParentDocumentId == parentDocumentId && d.Status != DocumentStatus.Deleted)
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<Document>> ListForReprocessAsync(
         string? source,
         bool onlyOutdated,

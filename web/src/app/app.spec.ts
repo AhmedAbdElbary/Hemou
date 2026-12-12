@@ -30,7 +30,7 @@ describe('App', () => {
     fixture.detectChanges();
 
     links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'Approvals', 'Review', 'Jobs', 'Audit', 'Evaluation']);
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/library', '/code', '/approvals', '/review', '/jobs', '/audit', '/evaluation']);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'Approvals', 'Review', 'Jobs', 'Admin', 'Audit', 'Evaluation']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/library', '/code', '/approvals', '/review', '/jobs', '/admin', '/audit', '/evaluation']);
   });
 });

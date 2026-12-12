@@ -27,7 +27,8 @@ public sealed class IngestDocumentService(
     DocumentChunkIndexingService chunkIndexingService,
     IIndexProfileProvider indexProfileProvider,
     IRetrievalProjectionWriter projectionWriter,
-    IPublisher publisher)
+    IPublisher publisher,
+    IChildDocumentExtractor? childExtractor = null)
 {
     public async Task<FileIngestionResult> IngestFileAsync(
         IngestFileItem item,
@@ -67,12 +68,15 @@ public sealed class IngestDocumentService(
             IsClassifierCurrent(existing) &&
             IsExtractorCurrent(existing))
         {
-            if (!existing.IsAclOverridden && existing.UpdateAcl(acl))
+            var effectiveExistingAcl = await ComputeEffectiveAclAsync(existing, acl, cancellationToken);
+            var effectiveExistingStrings = effectiveExistingAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+            if (!existing.IsAclOverridden && existing.UpdateAcl(effectiveExistingAcl))
             {
                 if (existing.RevisionGroupId.HasValue)
                     await revisionGroupingService.AcquireRevisionLocksAsync(existing, null, cancellationToken);
 
-                await projectionWriter.UpdateDocumentAclAsync(existing.Id, aclStrings, cancellationToken);
+                await projectionWriter.UpdateDocumentAclAsync(existing.Id, effectiveExistingStrings, cancellationToken);
+                await PropagateAclToDescendantsAsync(existing.Id, effectiveExistingAcl, cancellationToken);
                 return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
             }
 
@@ -146,9 +150,10 @@ public sealed class IngestDocumentService(
         IngestionSourceDescriptor source,
         CancellationToken cancellationToken = default)
     {
-        var acl = doc.IsAclOverridden
+        var candidateAcl = doc.IsAclOverridden
             ? doc.Acl
             : AccessControlList.Create(source.AllowedPrincipals.Select(Principal.Parse).ToArray());
+        var acl = await ComputeEffectiveAclAsync(doc, candidateAcl, cancellationToken);
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
 
         var profile = indexProfileProvider.Get(source.IndexProfile);
@@ -244,7 +249,9 @@ public sealed class IngestDocumentService(
         IReadOnlyCollection<string> aclStrings,
         string[] initialWarnings,
         CancellationToken cancellationToken,
-        PendingDocumentUpdate? pendingUpdate = null)
+        PendingDocumentUpdate? pendingUpdate = null,
+        int depth = 0,
+        ArchiveLineageBudget? lineageBudget = null)
     {
         var fileName = pendingUpdate?.FileName ?? doc.FileName;
 
@@ -275,13 +282,33 @@ public sealed class IngestDocumentService(
             return new FileIngestionResult(FileIngestionOutcome.Processed, 0);
         }
 
+        lineageBudget ??= new ArchiveLineageBudget();
         ParseOutcome parseOutcome;
+        IReadOnlyList<ExtractedChildDocument> extractedChildren = [];
+        var supportsChildren = childExtractor is not null &&
+            (string.Equals(decision.Definition.ParserName, "ZipArchive", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(decision.Definition.ParserName, "Email", StringComparison.OrdinalIgnoreCase));
+
         await using (var parseStream = await openStreamAsync())
         {
-            parseOutcome = await parser.ParseAsync(
-                parseStream,
-                new ParseRequest(fileName, decision.Definition),
-                cancellationToken);
+            if (supportsChildren)
+            {
+                var workerResp = await childExtractor!.ExtractAsync(
+                    parseStream,
+                    new ParseRequest(fileName, decision.Definition),
+                    depth: depth,
+                    cancellationToken,
+                    lineageBudget);
+                parseOutcome = workerResp.Outcome;
+                extractedChildren = workerResp.Children;
+            }
+            else
+            {
+                parseOutcome = await parser.ParseAsync(
+                    parseStream,
+                    new ParseRequest(fileName, decision.Definition),
+                    cancellationToken);
+            }
         }
 
         if (parseOutcome.Status == ParseStatus.NeedsOcr)
@@ -338,7 +365,9 @@ public sealed class IngestDocumentService(
         // Lock hierarchy: advisory locks FIRST, full fresh reload, reapply pending updates & check human-field drift (A1, R1, R2)
         await revisionGroupingService.AcquireRevisionLocksAsync(doc, candidateIdentityKey, cancellationToken);
         doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
-        ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
+        AccessControlList effectiveAcl;
+        (effectiveAcl, aclStrings) = await RefreshEffectiveAclAsync(doc, pendingAcl, cancellationToken);
+        ApplyPendingDocumentUpdates(doc, pendingUpdate, effectiveAcl);
 
         doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
         doc.ApplyClassification(classification);
@@ -435,9 +464,24 @@ public sealed class IngestDocumentService(
         else
             doc.MarkIndexed(profile.EmbeddingModel, profile.Name);
 
+        var totalEmbeddingCalls = embeddingCallCount;
+        if (extractedChildren.Count > 0)
+        {
+            totalEmbeddingCalls += await IngestExtractedChildrenAsync(
+                doc,
+                extractedChildren,
+                profile,
+                lineageBudget,
+                cancellationToken);
+        }
+        else
+        {
+            await PropagateAclToDescendantsAsync(doc.Id, doc.Acl, cancellationToken);
+        }
+
         return new FileIngestionResult(
             FileIngestionOutcome.Processed,
-            embeddingCallCount,
+            totalEmbeddingCalls,
             doc.Id,
             projectionInputs.Count,
             profile.Name);
@@ -462,6 +506,178 @@ public sealed class IngestDocumentService(
     private bool IsClassifierCurrent(Document existing) =>
         existing.Status is DocumentStatus.Unsupported or DocumentStatus.NeedsOcr ||
         string.Equals(existing.ClassifierVersion, classifier.ClassifierVersion, StringComparison.Ordinal);
+
+    private async Task<int> IngestExtractedChildrenAsync(
+        Document parentDoc,
+        IReadOnlyList<ExtractedChildDocument> children,
+        IndexProfileDescriptor profile,
+        ArchiveLineageBudget lineageBudget,
+        CancellationToken cancellationToken)
+    {
+        var totalEmbeddingCalls = 0;
+        var parentAcl = parentDoc.Acl;
+        var parentAclStrings = parentAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+
+        foreach (var child in children)
+        {
+            var bytes = Convert.FromBase64String(child.ContentBase64);
+            BlobDescriptor childBlob;
+            await using (var putStream = new MemoryStream(bytes, writable: false))
+            {
+                childBlob = await blobStore.PutAsync(putStream, cancellationToken);
+            }
+
+            Domain.Knowledge.Formats.SniffResult sniff;
+            await using (var sniffStream = new MemoryStream(bytes, writable: false))
+            {
+                sniff = await contentSniffer.SniffAsync(sniffStream, child.FileName, cancellationToken);
+            }
+
+            var childContentHash = ContentHash.Parse(childBlob.Hash.Value);
+            var detectedMime = MimeType.Parse(sniff.DetectedMimeType);
+            var childExternalId = $"{parentDoc.ExternalId}!/{child.RelativePath}";
+
+            var existingChild = await documentRepository.GetBySourceAndExternalIdAsync(
+                parentDoc.Source,
+                childExternalId,
+                cancellationToken);
+
+            await EnsureBlobReferenceAsync(childBlob, detectedMime, existingChild?.BlobHash, existingChild is null, cancellationToken);
+
+            var childTitle = Path.GetFileNameWithoutExtension(child.FileName);
+            if (string.IsNullOrWhiteSpace(childTitle))
+                childTitle = child.FileName;
+
+            var childWarnings = sniff.Warning is not null ? new[] { sniff.Warning } : Array.Empty<string>();
+            Document childDoc;
+            PendingDocumentUpdate? childPendingUpdate = null;
+            if (existingChild is null)
+            {
+                childDoc = Document.StoreChildAtL0(
+                    Guid.NewGuid(),
+                    parentDoc.Id,
+                    parentAcl,
+                    parentDoc.Source,
+                    childExternalId,
+                    childTitle,
+                    child.FileName,
+                    sniff.DeclaredExtension,
+                    sniff.DetectedMimeType,
+                    detectedMime,
+                    childBlob.Size,
+                    childBlob.Hash,
+                    childContentHash,
+                    warnings: childWarnings);
+                documentRepository.Add(childDoc);
+            }
+            else
+            {
+                childDoc = existingChild;
+                childPendingUpdate = new PendingDocumentUpdate(
+                    childBlob.Hash,
+                    childContentHash,
+                    childBlob.Size,
+                    detectedMime,
+                    child.FileName,
+                    sniff.DeclaredExtension,
+                    sniff.DetectedMimeType,
+                    childTitle,
+                    childWarnings);
+            }
+
+            var childDecision = formatRegistry.Resolve(sniff.DeclaredExtension, sniff.DetectedMimeType, childBlob.Size.Value);
+            var childResult = await ProcessContentAsync(
+                childDoc,
+                () => Task.FromResult<Stream>(new MemoryStream(bytes, writable: false)),
+                childDecision,
+                profile,
+                parentAcl,
+                parentAclStrings,
+                childWarnings,
+                cancellationToken,
+                pendingUpdate: childPendingUpdate,
+                depth: child.Depth,
+                lineageBudget: lineageBudget);
+
+            totalEmbeddingCalls += childResult.EmbeddingCalls;
+        }
+
+        return totalEmbeddingCalls;
+    }
+
+    private async Task<AccessControlList> ComputeEffectiveAclAsync(
+        Document doc,
+        AccessControlList candidateAcl,
+        CancellationToken cancellationToken,
+        bool reloadAncestors = false)
+    {
+        if (!doc.ParentDocumentId.HasValue)
+            return candidateAcl;
+
+        var current = candidateAcl;
+        var visited = new HashSet<Guid> { doc.Id };
+        var parentId = doc.ParentDocumentId;
+
+        while (parentId.HasValue && visited.Add(parentId.Value))
+        {
+            var parent = await documentRepository.GetAsync(parentId.Value, cancellationToken);
+            if (parent is null)
+                break;
+
+            if (reloadAncestors)
+                parent = await documentRepository.ReloadFreshAsync(parent, cancellationToken);
+
+            var parentSet = parent.Acl.AllowedPrincipals.ToHashSet();
+            var intersected = current.AllowedPrincipals.Where(parentSet.Contains).ToArray();
+            current = intersected.Length > 0
+                ? AccessControlList.Create(intersected)
+                : AccessControlList.Create(parent.Acl.AllowedPrincipals);
+
+            parentId = parent.ParentDocumentId;
+        }
+
+        return current;
+    }
+
+    private async Task<(AccessControlList EffectiveAcl, string[] AclStrings)> RefreshEffectiveAclAsync(
+        Document reloadedDoc,
+        AccessControlList pendingAcl,
+        CancellationToken cancellationToken)
+    {
+        var candidateAcl = reloadedDoc.IsAclOverridden ? reloadedDoc.Acl : pendingAcl;
+        var effectiveAcl = await ComputeEffectiveAclAsync(
+            reloadedDoc,
+            candidateAcl,
+            cancellationToken,
+            reloadAncestors: true);
+        var aclStrings = effectiveAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+        return (effectiveAcl, aclStrings);
+    }
+
+    private async Task PropagateAclToDescendantsAsync(
+        Guid rootDocumentId,
+        AccessControlList parentAcl,
+        CancellationToken cancellationToken)
+    {
+        var queue = new Queue<(Guid ParentId, AccessControlList EffectiveParentAcl)>();
+        queue.Enqueue((rootDocumentId, parentAcl));
+
+        while (queue.Count > 0)
+        {
+            var (parentId, effectiveParentAcl) = queue.Dequeue();
+            var children = await documentRepository.ListChildrenAsync(parentId, cancellationToken);
+            foreach (var child in children)
+            {
+                if (child.UpdateAcl(effectiveParentAcl))
+                {
+                    var childStrings = child.Acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+                    await projectionWriter.UpdateDocumentAclAsync(child.Id, childStrings, cancellationToken);
+                }
+
+                queue.Enqueue((child.Id, child.Acl));
+            }
+        }
+    }
 
     private static Dictionary<string, string> BuildEffectiveMetadata(
         Document doc,
