@@ -286,6 +286,55 @@ public sealed class ResilienceAndCachingTests
         Assert.Equal(callsBeforeOpen, flakyBridge.Calls);
     }
 
+    [Fact]
+    public async Task ResilientChatClient_StreamingSecondChunkHangsPastTimeout_CancelsWholeStream()
+    {
+        var opts = Options.Create(new ResilienceOptions
+        {
+            RetryCount = 0,
+            BaseDelayMs = 10,
+            CircuitBreakerFailureRatio = 0.5,
+            BreakDurationSeconds = 30,
+            RequestTimeoutSeconds = 1
+        });
+        var pipelines = new HemouResiliencePipelines(opts);
+        var resilientClient = new ResilientChatClient(new HangingSecondChunkChatClient(), pipelines, opts);
+
+        var received = new List<string>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var update in resilientClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Hi")]))
+            {
+                if (!string.IsNullOrEmpty(update.Text))
+                    received.Add(update.Text);
+            }
+        });
+
+        Assert.Equal(["chunk-1"], received);
+    }
+
+    private sealed class HangingSecondChunkChatClient : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "chunk-1");
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "chunk-2");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
     private sealed class DummyTokenAccessor : IUserTokenAccessor
     {
         public string? GetAccessToken() => "test-token";

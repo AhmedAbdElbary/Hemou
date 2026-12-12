@@ -40,6 +40,7 @@ public sealed class ParseWorkerIsolationTests(ApiPostgresFixture postgres)
         await using var hangStream = new MemoryStream(Encoding.UTF8.GetBytes("""{"ok":true}"""));
         var readyFile = Path.Combine(Path.GetTempPath(), $"hemou-pw-ready-{Guid.NewGuid():N}.txt");
 
+        var readyObserved = false;
         try
         {
             var workerTask = workerClient.RunWorkerAsync(
@@ -52,8 +53,9 @@ public sealed class ParseWorkerIsolationTests(ApiPostgresFixture postgres)
                 },
                 onStarted: proc => _ = Task.Run(async () =>
                 {
-                    for (var i = 0; i < 100 && !File.Exists(readyFile); i++)
+                    for (var i = 0; i < 200 && !File.Exists(readyFile); i++)
                         await Task.Delay(25);
+                    readyObserved = File.Exists(readyFile);
                     try { proc.Kill(entireProcessTree: true); } catch { }
                 }));
 
@@ -66,6 +68,8 @@ public sealed class ParseWorkerIsolationTests(ApiPostgresFixture postgres)
             }
 
             var killedOutcome = await workerTask;
+            Assert.True(readyObserved, "ParseWorker never created ready marker inside parser dispatch before kill.");
+            Assert.True(File.Exists(readyFile), "Ready marker file was not created by ParseWorker.");
             Assert.Equal(ParseStatus.Failed, killedOutcome.Outcome.Status);
         }
         finally

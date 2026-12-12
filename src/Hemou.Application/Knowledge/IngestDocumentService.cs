@@ -365,7 +365,9 @@ public sealed class IngestDocumentService(
         // Lock hierarchy: advisory locks FIRST, full fresh reload, reapply pending updates & check human-field drift (A1, R1, R2)
         await revisionGroupingService.AcquireRevisionLocksAsync(doc, candidateIdentityKey, cancellationToken);
         doc = await documentRepository.ReloadFreshAsync(doc, cancellationToken);
-        ApplyPendingDocumentUpdates(doc, pendingUpdate, pendingAcl);
+        AccessControlList effectiveAcl;
+        (effectiveAcl, aclStrings) = await RefreshEffectiveAclAsync(doc, pendingAcl, cancellationToken);
+        ApplyPendingDocumentUpdates(doc, pendingUpdate, effectiveAcl);
 
         doc.MarkParsed(parser.Name, parser.Version, title, docType, combinedWarnings);
         doc.ApplyClassification(classification);
@@ -606,7 +608,8 @@ public sealed class IngestDocumentService(
     private async Task<AccessControlList> ComputeEffectiveAclAsync(
         Document doc,
         AccessControlList candidateAcl,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool reloadAncestors = false)
     {
         if (!doc.ParentDocumentId.HasValue)
             return candidateAcl;
@@ -621,6 +624,9 @@ public sealed class IngestDocumentService(
             if (parent is null)
                 break;
 
+            if (reloadAncestors)
+                parent = await documentRepository.ReloadFreshAsync(parent, cancellationToken);
+
             var parentSet = parent.Acl.AllowedPrincipals.ToHashSet();
             var intersected = current.AllowedPrincipals.Where(parentSet.Contains).ToArray();
             current = intersected.Length > 0
@@ -631,6 +637,21 @@ public sealed class IngestDocumentService(
         }
 
         return current;
+    }
+
+    private async Task<(AccessControlList EffectiveAcl, string[] AclStrings)> RefreshEffectiveAclAsync(
+        Document reloadedDoc,
+        AccessControlList pendingAcl,
+        CancellationToken cancellationToken)
+    {
+        var candidateAcl = reloadedDoc.IsAclOverridden ? reloadedDoc.Acl : pendingAcl;
+        var effectiveAcl = await ComputeEffectiveAclAsync(
+            reloadedDoc,
+            candidateAcl,
+            cancellationToken,
+            reloadAncestors: true);
+        var aclStrings = effectiveAcl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
+        return (effectiveAcl, aclStrings);
     }
 
     private async Task PropagateAclToDescendantsAsync(

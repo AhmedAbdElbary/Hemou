@@ -30,7 +30,9 @@ public sealed class ResilientChatClient(
         var (enumerator, hasFirst) = await pipelines.ChatPipeline.ExecuteAsync(
             async ct =>
             {
-                var e = inner.GetStreamingResponseAsync(messages, options, ct).GetAsyncEnumerator(ct);
+                ct.ThrowIfCancellationRequested();
+                // Pass whole-stream streamToken (not Polly's per-callback ct) so subsequent MoveNextAsync calls stay bounded
+                var e = inner.GetStreamingResponseAsync(messages, options, streamToken).GetAsyncEnumerator(streamToken);
                 try
                 {
                     var moved = await e.MoveNextAsync();

@@ -44,18 +44,6 @@ try
     await using var stream = File.OpenRead(request.InputFilePath);
     var parserName = request.Format.ParserName;
 
-    var readyFile = Environment.GetEnvironmentVariable("HEMOU_PARSEWORKER_TEST_READY_FILE");
-    if (!string.IsNullOrWhiteSpace(readyFile))
-    {
-        await File.WriteAllTextAsync(readyFile, "parsing");
-    }
-
-    var hangMsRaw = Environment.GetEnvironmentVariable("HEMOU_PARSEWORKER_TEST_HANG_MS");
-    if (int.TryParse(hangMsRaw, out var hangMs) && hangMs > 0)
-    {
-        await Task.Delay(hangMs);
-    }
-
     ParseWorkerResponse response;
     if (string.Equals(parserName, "Docx", StringComparison.OrdinalIgnoreCase))
     {
@@ -79,6 +67,14 @@ try
     }
     else if (string.Equals(parserName, "StructuredData", StringComparison.OrdinalIgnoreCase))
     {
+        var readyFile = Environment.GetEnvironmentVariable("HEMOU_PARSEWORKER_TEST_READY_FILE");
+        if (!string.IsNullOrWhiteSpace(readyFile))
+            await File.WriteAllTextAsync(readyFile, "parsing");
+
+        var hangMsRaw = Environment.GetEnvironmentVariable("HEMOU_PARSEWORKER_TEST_HANG_MS");
+        if (int.TryParse(hangMsRaw, out var hangMs) && hangMs > 0)
+            await Task.Delay(hangMs);
+
         var outcome = new StructuredDataParser().Parse(stream, request.FileName, request.Limits);
         response = new ParseWorkerResponse(outcome, []);
     }

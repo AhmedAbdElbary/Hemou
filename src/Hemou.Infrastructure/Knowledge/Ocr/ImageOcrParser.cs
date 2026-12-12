@@ -180,6 +180,10 @@ public sealed class ImageOcrParser(
                 ifdOffset = ReadUInt32(data.Slice(entriesEnd, 4), littleEndian);
             }
 
+            // Fail closed if more unvalidated IFDs remain beyond MaxPages
+            if (ifdOffset != 0)
+                return null;
+
             return maxPixels;
         }
 

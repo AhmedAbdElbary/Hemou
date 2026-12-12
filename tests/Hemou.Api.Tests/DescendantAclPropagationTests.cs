@@ -221,6 +221,127 @@ public sealed class DescendantAclPropagationTests(ApiPostgresFixture postgres) :
         Assert.DoesNotContain(inaccessibleChildId.ToString(), listBody);
     }
 
+    [Fact]
+    public async Task ChildReprocess_RevokeParentAclDuringParse_DoesNotRestoreRevokedPrincipal()
+    {
+        Directory.CreateDirectory(_tempRoot);
+        var zipBytes = BuildZip(("child.txt", Encoding.UTF8.GetBytes("Turbine maintenance guide")));
+        var pauseNextEmbedding = false;
+        var enteredEmbedding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEmbedding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Hemou", postgres.ConnectionString);
+            builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
+            builder.UseSetting("Hemou:BlobStore:Provider", "LocalFileSystem");
+            builder.UseSetting("Hemou:BlobStore:LocalRootPath", Path.Combine(_tempRoot, "blobs-race"));
+            builder.UseSetting("Hemou:Caching:EmbeddingCacheMaxEntries", "0");
+            builder.ConfigureServices(services =>
+            {
+                var fakeEmbedder = new FakeEmbeddingGenerator
+                {
+                    GenerateHandler = (inputs, _, _) =>
+                    {
+                        if (Volatile.Read(ref pauseNextEmbedding))
+                        {
+                            enteredEmbedding.TrySetResult();
+                            releaseEmbedding.Task.GetAwaiter().GetResult();
+                        }
+
+                        var results = new GeneratedEmbeddings<Embedding<float>>();
+                        foreach (var _ in inputs)
+                        {
+                            var vec = new float[1024];
+                            vec[0] = 1.0f;
+                            results.Add(new Embedding<float>(vec));
+                        }
+                        return Task.FromResult(results);
+                    }
+                };
+                services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fakeEmbedder);
+            });
+        });
+
+        var src = new IngestionSourceDescriptor(
+            "revoke-during-parse-src",
+            KnowledgeSourceKind.Document,
+            _tempRoot,
+            "docs",
+            ["group:engineering", "group:ops"]);
+
+        Guid parentId;
+        Guid childId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var docRepo = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+
+            await uow.BeginAsync();
+            await svc.IngestFileAsync(
+                new IngestFileItem("bundle.zip", "bundle.zip", () => new MemoryStream(zipBytes)),
+                src);
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            parentId = (await docRepo.GetBySourceAndExternalIdAsync("revoke-during-parse-src", "bundle.zip"))!.Id;
+            childId = (await docRepo.GetBySourceAndExternalIdAsync("revoke-during-parse-src", "bundle.zip!/child.txt"))!.Id;
+        }
+
+        // Pause child reprocess mid-flight (inside embedding generation, after parsing & before ReloadFreshAsync/commit),
+        // then revoke group:engineering on parent in a concurrent admin request before reprocess commits.
+        Volatile.Write(ref pauseNextEmbedding, true);
+        var reprocessTask = Task.Run(async () =>
+        {
+            using var reprocessScope = factory.Services.CreateScope();
+            var svc = reprocessScope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            var uow = reprocessScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var docRepo = reprocessScope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+            var childDoc = await docRepo.GetAsync(childId);
+            Assert.NotNull(childDoc);
+
+            await uow.BeginAsync();
+            await svc.ReprocessFromBlobAsync(childDoc!, src);
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+        });
+
+        await enteredEmbedding.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        using var adminClient = factory.CreateClient();
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("admin-race", ["Admin"], ["ops"]));
+        var aclResp = await adminClient.PutAsJsonAsync(
+            $"/api/knowledge/documents/{parentId}/acl",
+            new { allowedPrincipals = new[] { "group:ops" } });
+        Assert.Equal(HttpStatusCode.NoContent, aclResp.StatusCode);
+
+        Volatile.Write(ref pauseNextEmbedding, false);
+        releaseEmbedding.SetResult();
+        await reprocessTask;
+
+        using var engClient = factory.CreateClient();
+        engClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("eng-race", ["Engineer"], ["engineering"]));
+
+        var dlResp = await engClient.GetAsync($"/api/knowledge/documents/{childId}/download");
+        Assert.Equal(HttpStatusCode.NotFound, dlResp.StatusCode);
+
+        using (var verifyScope = factory.Services.CreateScope())
+        {
+            var mediator = verifyScope.ServiceProvider.GetRequiredService<IMediator>();
+            var engSearch = await mediator.Send(new HybridSearchQuery("Turbine maintenance", ["group:engineering"], TopK: 10));
+            Assert.DoesNotContain(engSearch.Hits, h => h.DocumentId == childId);
+
+            var opsSearch = await mediator.Send(new HybridSearchQuery("Turbine maintenance", ["group:ops"], TopK: 10));
+            Assert.Contains(opsSearch.Hits, h => h.DocumentId == childId);
+        }
+    }
+
     private static byte[] BuildZip(params (string Name, byte[] Content)[] entries)
     {
         using var ms = new MemoryStream();
