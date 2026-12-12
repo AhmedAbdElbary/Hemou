@@ -1,29 +1,29 @@
 # Hemou Database Entity Relationship Diagram (ERD)
 
-> **Source of Truth:** DbUp embedded SQL migrations in [`src/Hemou.Infrastructure/Persistence/Migrations/`](../../src/Hemou.Infrastructure/Persistence/Migrations/) (`0001`–`0011`, `0014`–`0015`; `0012`–`0013` reserved for parallel Stream 1 M7), [`DbMigrationRunner.cs`](../../src/Hemou.Infrastructure/Persistence/DbMigrationRunner.cs), and EF Core entity configurations in `HemouWriteDbContext` (`src/Hemou.Infrastructure/Knowledge/**/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Conversation/Persistence/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Workflow/Persistence/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Evaluation/*Configuration.cs`, `src/Hemou.Infrastructure/SoftwareKnowledge/Persistence/*Configuration.cs`).
+> **Source of Truth:** DbUp embedded SQL migrations in [`src/Hemou.Infrastructure/Persistence/Migrations/`](../../src/Hemou.Infrastructure/Persistence/Migrations/) (`0001`–`0015` contiguous: Stream 1 M1–M7 `0001`–`0013` + Stream 2 M8 `0014`–`0015`), [`DbMigrationRunner.cs`](../../src/Hemou.Infrastructure/Persistence/DbMigrationRunner.cs), and EF Core entity configurations in `HemouWriteDbContext` (`src/Hemou.Infrastructure/Knowledge/**/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Conversation/Persistence/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Workflow/Persistence/*EntityConfiguration.cs`, `src/Hemou.Infrastructure/Evaluation/*Configuration.cs`, `src/Hemou.Infrastructure/SoftwareKnowledge/Persistence/*Configuration.cs`).
 >
-> **Current Sync State:** Milestones **M1 + M2 + M3 + M4 + M5 + M6 + M8** (`0001`–`0011`, `0014`–`0015`; parallel Stream 1 M7 `0012`–`0013` pending audit) | Verified at commit `2a9280bf` (`2a9280bf323df9e779f3c4ec44f39fbfd43cb717`)
+> **Current Sync State:** Milestones **M1 + M2 + M3 + M4 + M5 + M6 + M7 + M8** (`0001_initial_schema.sql` through `0015_retrieval_source_identity_and_code_profile.sql`) | Verified at M7 `0df4dc38` (`0df4dc38c342e71032ae25f0f97e9035e7e42fb1`, `0001`–`0013`) + M8 `2a9280bf` (`2a9280bf323df9e779f3c4ec44f39fbfd43cb717`, `0014`–`0015`)
 > **Database Engine:** PostgreSQL + `pgvector` (`vector`) + `btree_gist` + `pg_trgm`
-> **Architecture References:** [Domain Model](../domain-model.md) · [Architecture](../architecture.md) · [ADR-0003 (CQRS / DbUp)](../adr/0003-cqrs-efcore-write-dapper-read-dbup.md) · [ADR-0005 (SKIP LOCKED Queue)](../adr/0005-postgres-skip-locked-queue.md) · [ADR-0006 (Document Intelligence & Revision Sync)](../adr/0006-layered-document-intelligence.md) · [ADR-0007 (Hybrid Retrieval & Cited Answers)](../adr/0007-hybrid-retrieval-and-cited-answers.md) · [ADR-0008 (OIDC/PKCE, RBAC & Tool Forwarding)](../adr/0008-oidc-jwt-passthrough-and-rbac.md) · [ADR-0009 (Agent Framework Workflows & Approval Gates)](../adr/0009-agent-framework-workflows-and-approval-gates.md) · [ADR-0010 (Transactional Outbox & Hash-Chained Audit)](../adr/0010-transactional-outbox-and-hash-chained-audit.md) · [ADR-0012 (Track B Software Knowledge & AST Indexing)](../adr/0012-track-b-software-knowledge-and-ast-indexing.md)
+> **Architecture References:** [Domain Model](../domain-model.md) · [Architecture](../architecture.md) · [ADR-0003 (CQRS / DbUp)](../adr/0003-cqrs-efcore-write-dapper-read-dbup.md) · [ADR-0005 (SKIP LOCKED Queue)](../adr/0005-postgres-skip-locked-queue.md) · [ADR-0006 (Document Intelligence & Revision Sync)](../adr/0006-layered-document-intelligence.md) · [ADR-0007 (Hybrid Retrieval & Cited Answers)](../adr/0007-hybrid-retrieval-and-cited-answers.md) · [ADR-0008 (OIDC/PKCE, RBAC & Tool Forwarding)](../adr/0008-oidc-jwt-passthrough-and-rbac.md) · [ADR-0009 (Agent Framework Workflows & Approval Gates)](../adr/0009-agent-framework-workflows-and-approval-gates.md) · [ADR-0010 (Transactional Outbox & Hash-Chained Audit)](../adr/0010-transactional-outbox-and-hash-chained-audit.md) · [ADR-0011 (Provider Portability, Isolated Parsing & Resilience)](../adr/0011-provider-portability-and-resilience.md) · [ADR-0012 (Track B Software Knowledge & AST Indexing)](../adr/0012-track-b-software-knowledge-and-ast-indexing.md)
 
 ---
 
-## Inventory Summary (Migrations `0001`–`0011`, `0014`–`0015`)
+## Inventory Summary (Migrations `0001`–`0015`)
 
 | Category | Count | Details |
 | :--- | :---: | :--- |
 | **PostgreSQL Extensions** | 3 | `vector` (`0001`), `btree_gist` (`0005`), `pg_trgm` (`0014`) |
-| **Schemas** | 8 | `knowledge` (6 tables), `retrieval` (3 tables), `conversation` (4 tables), `workflow` (3 tables), `audit` (2 tables), `evaluation` (2 tables), `software_knowledge` (4 tables), `hemou_meta` (3 tables: DbUp journal + transactional outbox) |
-| **Tables** | 27 | 24 application/domain tables + 3 infrastructure/outbox/journal tables in `hemou_meta` (280 total columns) |
-| **Enforced SQL Foreign Keys** | 16 | 5 intra-`knowledge` + 3 intra-`conversation` + 2 intra-`workflow` + 1 intra-`audit` + 1 intra-`evaluation` + 4 intra-`software_knowledge` (0 cross-schema FKs) |
-| **Logical References (NO SQL FK)** | 12 | **10 Cross-Context:** 2 Decision X1 same-UoW projections (`retrieval.chunks.document_id`, `retrieval.document_metadata.document_id` → `knowledge.documents.id`), 2 Track B code-retrieval projections (`retrieval.chunks.source_entity_id` → `software_knowledge.code_units.id` when `source_context = 'code'`, `retrieval.code_repository_acls.repository_id` → `software_knowledge.code_repositories.id`), 2 citation evidence refs (`conversation.message_citations.chunk_id` → `retrieval.chunks.id`, `document_id` → `knowledge.documents.id`), 3 workflow refs (`workflow.workflow_runs.conversation_id` → `conversation.conversations.id`, `workflow.workflow_runs.involved_document_ids[]` & `workflow.approval_requests.involved_document_ids[]` → `knowledge.documents.id`), 1 audit provenance ref (`audit.audit_entries.source_event_id` → `hemou_meta.outbox_messages.event_id`)<br>**2 Intra-Schema:** `knowledge.ingestion_jobs.target_document_id` → `knowledge.documents.id` (`0007`), `hemou_meta.outbox_consumer_dedupe.event_id` → `hemou_meta.outbox_messages.event_id` (`0010`) |
-| **Primary Keys** | 27 | One per table (25 single-column + 2 composite PKs: `(consumer_name, event_id)` on `hemou_meta.outbox_consumer_dedupe`, `(repository_id, commit_sha, relative_path)` on `software_knowledge.code_snapshots`) |
+| **Schemas** | 8 | `knowledge` (6 tables), `retrieval` (3 tables), `conversation` (4 tables), `workflow` (3 tables), `audit` (2 tables), `evaluation` (2 tables), `software_knowledge` (4 tables), `hemou_meta` (10 tables: DbUp journal + transactional outbox + 7 admin configuration tables) |
+| **Tables** | 34 | 24 application/domain tables + 10 infrastructure/outbox/admin/journal tables in `hemou_meta` (332 total columns) |
+| **Enforced SQL Foreign Keys** | 17 | 6 intra-`knowledge` (incl. self-referencing `documents.parent_document_id`, `0013`) + 3 intra-`conversation` + 2 intra-`workflow` + 1 intra-`audit` + 1 intra-`evaluation` + 4 intra-`software_knowledge` (0 cross-schema FKs) |
+| **Logical References (NO SQL FK)** | 12 | **10 Cross-Context:** 2 Decision X1 same-UoW projections (`retrieval.chunks.document_id`, `retrieval.document_metadata.document_id` → `knowledge.documents.id`), 2 Track B code-retrieval projections (`retrieval.chunks.source_entity_id` → `software_knowledge.code_units.id` when `source_context = 'code'`, `retrieval.code_repository_acls.repository_id` → `software_knowledge.code_repositories.id`), 2 citation evidence refs (`conversation.message_citations.chunk_id` → `retrieval.chunks.id`, `document_id` → `knowledge.documents.id`), 3 workflow refs (`workflow.workflow_runs.conversation_id` → `conversation.conversations.id`, `workflow.workflow_runs.involved_document_ids[]` & `workflow.approval_requests.involved_document_ids[]` → `knowledge.documents.id`), 1 audit provenance ref (`audit.audit_entries.source_event_id` → `hemou_meta.outbox_messages.event_id`)<br>**2 Intra-Schema:** `knowledge.ingestion_jobs.target_document_id` → `knowledge.documents.id` (`0007`), `hemou_meta.outbox_consumer_dedupe.event_id` → `hemou_meta.outbox_messages.event_id` (`0010`) *(note: `hemou_meta.admin_sources.index_profile` and `admin_templates.document_type` are config keys merged with `appsettings` baselines, not strict DB row refs)* |
+| **Primary Keys** | 34 | One per table (32 single-column incl. singleton `admin_settings.id = 1` + 2 composite PKs: `(consumer_name, event_id)` on `hemou_meta.outbox_consumer_dedupe`, `(repository_id, commit_sha, relative_path)` on `software_knowledge.code_snapshots`) |
 | **Table / Column `UNIQUE` Constraints** | 13 | `documents(source, external_id)`, `chunks(document_id, ordinal)`, `revision_groups(identity_key)`, `extracted_fields(document_id, field_name)`, `workflow_steps(workflow_run_id, ordinal)`, `uq_approval_requests_idempotency_key(idempotency_key)`, `outbox_messages(event_id)`, `audit_entries(id)`, `audit_entries(source_event_id)`, `message_feedback(message_id, user_principal)`, `eval_results(eval_run_id, question_id)`, `code_repositories(name)`, `code_units(repository_id, relative_path)` |
 | **Exclusion (`EXCLUDE`) Constraints** | 1 | `ex_documents_single_current` (`GiST`, `DEFERRABLE INITIALLY DEFERRED`, `0005`) |
-| **Column / Table `CHECK` Constraints** | 44 | Across `blobs` (3), `documents` (3), `chunks` (3 incl. `chk_retrieval_chunks_knowledge_document_id`), `document_metadata` (1), `code_repository_acls` (1), `ingestion_jobs` (6), `extracted_fields` (4), `review_items` (2), `workflow_runs` (1), `workflow_steps` (2), `approval_requests` (1), `message_feedback` (1), `eval_runs` (2), `code_repositories` (4), `code_snapshots` (3), `code_units` (4), `code_symbols` (3) |
+| **Column / Table `CHECK` Constraints** | 59 | Across `blobs` (3), `documents` (3), `chunks` (3 incl. `chk_retrieval_chunks_knowledge_document_id`), `document_metadata` (1), `code_repository_acls` (1), `ingestion_jobs` (8 incl. `retry_count >= 0` & `ck_knowledge_ingestion_jobs_status`, `0013`), `extracted_fields` (4), `review_items` (2), `workflow_runs` (1), `workflow_steps` (2), `approval_requests` (1), `message_feedback` (1), `eval_runs` (2), `code_repositories` (4), `code_snapshots` (3), `code_units` (4), `code_symbols` (3), `admin_sources` (1), `admin_formats` (3), `admin_index_profiles` (4), `admin_settings` (5) |
 | **Triggers & Trigger Functions** | 2 / 1 | `audit.prevent_audit_entry_mutation()` + `trg_audit_entries_no_update_delete` (`BEFORE UPDATE OR DELETE`, row) & `trg_audit_entries_no_truncate` (`BEFORE TRUNCATE`, statement) enforcing append-only `audit.audit_entries` (`0010`) |
 | **Stored Generated Columns** | 1 | `retrieval.chunks.tsv` (`tsvector GENERATED ALWAYS AS (to_tsvector(fts_config, content)) STORED`) |
-| **Active Explicit Indexes (`CREATE [UNIQUE] INDEX`)** | 42 | 9 `GIN` (incl. `ix_code_symbols_fqn_trgm` `gin_trgm_ops`), 28 `btree`, 1 partial `btree` (`ix_outbox_messages_unprocessed`), 2 partial unique `btree` (`ux_knowledge_ingestion_jobs_active_source` redefined in `0007`, `ux_knowledge_review_items_pending_dedup`), 2 partial expression `HNSW` (`ux_knowledge_documents_current_revision` from `0004` dropped in `0005`) |
+| **Active Explicit Indexes (`CREATE [UNIQUE] INDEX`)** | 43 | 9 `GIN` (incl. `ix_code_symbols_fqn_trgm` `gin_trgm_ops`), 29 `btree` (incl. `ix_knowledge_documents_parent_document_id`, `0013`), 1 partial `btree` (`ix_outbox_messages_unprocessed`), 2 partial unique `btree` (`ux_knowledge_ingestion_jobs_active_source` redefined in `0007`, `ux_knowledge_review_items_pending_dedup`), 2 partial expression `HNSW` (`ux_knowledge_documents_current_revision` from `0004` dropped in `0005`) |
 | **ANN Vector Indexes (`HNSW` / `IVFFlat`)** | 2 | `ix_retrieval_chunks_docs_hnsw` (`docs` profile `vector(1024)` cast, `0006`) + `ix_retrieval_chunks_code_hnsw` (`code` profile `vector(768)` cast, `0015`); verified by `OnlyPerProfilePartialHnswIndexes_ExistInDatabase`. `api_specs` (M9) HNSW index remains deferred. |
 
 ---
@@ -47,6 +47,7 @@ erDiagram
         text external_id UK "UNIQUE(source, external_id)"
         char_64 blob_hash FK "-> knowledge.blobs.hash"
         uuid revision_group_id FK "NULL, -> knowledge.revision_groups.id"
+        uuid parent_document_id FK "NULL, self-ref -> knowledge.documents.id (SET NULL, 0013)"
         text document_type "DEFAULT 'Generic'"
         bool is_current_revision "DEFAULT true"
         text_array allowed_principals "text[], non-empty"
@@ -85,7 +86,8 @@ erDiagram
         uuid id PK
         text source "partial unique while Queued|Running & kind <> SingleDocument (0007)"
         text kind "NOT NULL (Full|Incremental|Reindex|SingleDocument)"
-        text status "NOT NULL"
+        text status "Queued|Running|Completed|Failed|DeadLettered (0013)"
+        int retry_count "DEFAULT 0, CHECK >= 0 (0013)"
         uuid lease_token "NULL, fencing token (0002)"
         text created_by "NULL, uploader/requester subject (0007)"
         uuid target_document_id "NULL, logical ref -> knowledge.documents.id (NO SQL FK, 0007)"
@@ -282,10 +284,58 @@ erDiagram
         timestamptz processed_at "DEFAULT now()"
     }
 
+    hemou_meta_admin_sources {
+        text name PK "NOT NULL (0012)"
+        text kind "NOT NULL"
+        text index_profile "NOT NULL"
+        text_array allowed_principals "text[], non-empty"
+        bool enabled "DEFAULT true"
+    }
+
+    hemou_meta_admin_formats {
+        text name PK "NOT NULL (0012)"
+        text_array extensions "text[], non-empty"
+        text_array mime_types "text[], non-empty"
+        bool enabled "DEFAULT true"
+    }
+
+    hemou_meta_admin_document_types {
+        text name PK "NOT NULL (0012)"
+        jsonb classifier_rules "DEFAULT '[]'"
+        jsonb fields "DEFAULT '[]'"
+    }
+
+    hemou_meta_admin_templates {
+        text id PK "NOT NULL (0012)"
+        text document_type "NOT NULL"
+        jsonb zones "DEFAULT '[]'"
+    }
+
+    hemou_meta_admin_index_profiles {
+        text name PK "NOT NULL (0012)"
+        text embedding_model "NOT NULL"
+        int embedding_dimensions "CHECK 64..4096"
+    }
+
+    hemou_meta_admin_ai_providers {
+        text id PK "NOT NULL (0012)"
+        text role "NOT NULL"
+        text provider "NOT NULL"
+        text model "NOT NULL"
+        bool is_active "DEFAULT true"
+    }
+
+    hemou_meta_admin_settings {
+        int id PK "CHECK (id = 1) singleton (0012)"
+        bool ocr_enabled "DEFAULT false"
+        bool retrieval_cache_enabled "DEFAULT true"
+    }
+
     %% Enforced SQL Foreign Keys (intra-knowledge schema)
     knowledge_blobs ||--o{ knowledge_documents : "SQL FK: blob_hash (NO ACTION)"
     knowledge_revision_groups |o--o{ knowledge_documents : "SQL FK: revision_group_id (SET NULL)"
     knowledge_documents |o--o| knowledge_revision_groups : "SQL FK: current_document_id (SET NULL, DEFERRABLE)"
+    knowledge_documents |o--o{ knowledge_documents : "SQL FK: parent_document_id (SET NULL, archive/email lineage)"
     knowledge_documents ||--o{ knowledge_extracted_fields : "SQL FK: document_id (CASCADE)"
     knowledge_documents ||--o{ knowledge_review_items : "SQL FK: document_id (CASCADE)"
 
@@ -321,7 +371,7 @@ erDiagram
     hemou_meta_outbox_messages |o..o| audit_audit_entries : "Logical Outbox Ref: source_event_id -> event_id (NO FK)"
 ```
 
-> **Note:** `hemou_meta.schemaversions` is a standalone DbUp metadata table with no incoming or outgoing references; `knowledge.ingestion_jobs` has no SQL foreign keys and holds only an optional logical `target_document_id` pointer (`0007`) for `SingleDocument` upload/reprocess jobs.
+> **Note:** `hemou_meta.schemaversions` and the 7 `hemou_meta.admin_*` runtime configuration override tables (`0012`) have no SQL foreign keys; `knowledge.ingestion_jobs` has no SQL foreign keys and holds only an optional logical `target_document_id` pointer (`0007`) for `SingleDocument` upload/reprocess jobs.
 
 ---
 
@@ -369,6 +419,7 @@ erDiagram
         uuid revision_group_id FK "NULL -> revision_groups(id) SET NULL (0003)"
         text revision_label "NULL (0003)"
         bool is_current_revision "NOT NULL, DEFAULT true, EXCLUDE GiST (0003/0005)"
+        uuid parent_document_id FK "NULL -> documents(id) SET NULL, btree (0013 archive/email lineage)"
         jsonb warnings "NOT NULL, DEFAULT '[]'"
         text_array allowed_principals "text[] NOT NULL, CHECK cardinality > 0"
         bool acl_overridden "NOT NULL, DEFAULT false (0008)"
@@ -434,7 +485,7 @@ erDiagram
         uuid id PK "NOT NULL"
         text source "NOT NULL, partial unique while Queued|Running & kind <> SingleDocument (0007)"
         text kind "NOT NULL (IngestionJobKind: Full|Incremental|Reindex|SingleDocument)"
-        text status "NOT NULL (IngestionJobStatus)"
+        text status "NOT NULL, CHECK Queued|Running|Completed|Failed|DeadLettered (ck_knowledge_ingestion_jobs_status, 0013)"
         int discovered "NOT NULL, DEFAULT 0, CHECK >= 0"
         int processed "NOT NULL, DEFAULT 0, CHECK >= 0"
         int skipped "NOT NULL, DEFAULT 0, CHECK >= 0"
@@ -450,12 +501,14 @@ erDiagram
         text error_message "NULL"
         text created_by "NULL (0007 uploader/requester subject)"
         uuid target_document_id "NULL, logical ref -> documents(id) (NO SQL FK, 0007)"
+        int retry_count "NOT NULL, DEFAULT 0, CHECK >= 0 (0013 dead-letter threshold)"
         int version "NOT NULL, DEFAULT 1 (concurrency token)"
     }
 
     blobs ||--o{ documents : "blob_hash -> hash (ON DELETE NO ACTION)"
     revision_groups |o--o{ documents : "revision_group_id -> id (ON DELETE SET NULL)"
     documents |o--o| revision_groups : "current_document_id -> id (ON DELETE SET NULL, DEFERRABLE)"
+    documents |o--o{ documents : "parent_document_id -> id (ON DELETE SET NULL, archive/email lineage)"
     documents ||--o{ extracted_fields : "document_id -> id (ON DELETE CASCADE)"
     documents ||--o{ review_items : "document_id -> id (ON DELETE CASCADE)"
     documents |o..o{ ingestion_jobs : "target_document_id -> id (SingleDocument logical ref, NO FK)"
@@ -737,9 +790,9 @@ erDiagram
     code_repositories ||--o{ code_symbols : "repository_id -> id (ON DELETE CASCADE)"
 ```
 
-### 2.8 `hemou_meta` Schema (Infrastructure — DbUp Journal & Transactional Outbox)
+### 2.8 `hemou_meta` Schema (Infrastructure — DbUp Journal, Transactional Outbox & Admin Configuration)
 
-Schema created by `DbMigrationRunner.RunMigrations()` for DbUp's `schemaversions` journal (`WithTransactionPerScript()`), extended in `0010` with the transactional outbox (`outbox_messages`, flushed atomically by `OutboxUnitOfWorkDecorator` on the active `IDbSession` transaction and claimed via `FOR UPDATE SKIP LOCKED` by `OutboxDispatcherService`) and per-consumer idempotency table (`outbox_consumer_dedupe`). All 3 tables are intentionally unmapped in `HemouWriteDbContext`.
+Schema created by `DbMigrationRunner.RunMigrations()` for DbUp's `schemaversions` journal (`WithTransactionPerScript()`), extended in `0010` with the transactional outbox (`outbox_messages`, flushed atomically by `OutboxUnitOfWorkDecorator` on the active `IDbSession` transaction and claimed via `FOR UPDATE SKIP LOCKED` by `OutboxDispatcherService`) and per-consumer idempotency table (`outbox_consumer_dedupe`), and extended in `0012` with 7 Dapper-managed runtime admin configuration override tables (`admin_sources`, `admin_formats`, `admin_document_types`, `admin_templates`, `admin_index_profiles`, `admin_ai_providers`, and singleton `admin_settings`, merged over `appsettings` baselines by `AdminConfigurationSnapshotProvider`). All 10 tables are intentionally unmapped in `HemouWriteDbContext`.
 
 ```mermaid
 erDiagram
@@ -770,6 +823,77 @@ erDiagram
         timestamptz processed_at "NOT NULL, DEFAULT now()"
     }
 
+    admin_sources {
+        text name PK "NOT NULL (0012)"
+        text kind "NOT NULL"
+        text root_path "NOT NULL"
+        text index_profile "NOT NULL (merged config key)"
+        text_array allowed_principals "text[] NOT NULL, CHECK cardinality > 0"
+        bool enabled "NOT NULL, DEFAULT true"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    admin_formats {
+        text name PK "NOT NULL (0012)"
+        text_array extensions "text[] NOT NULL, CHECK cardinality > 0"
+        text_array mime_types "text[] NOT NULL, CHECK cardinality > 0"
+        bool enabled "NOT NULL, DEFAULT true"
+        bigint max_bytes "NULL, CHECK IS NULL OR > 0"
+        text parser_name "NULL"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    admin_document_types {
+        text name PK "NOT NULL (0012)"
+        text description "NOT NULL, DEFAULT ''"
+        jsonb classifier_rules "NOT NULL, DEFAULT '[]'"
+        jsonb fields "NOT NULL, DEFAULT '[]'"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    admin_templates {
+        text id PK "NOT NULL (0012)"
+        text document_type "NOT NULL (merged config key)"
+        jsonb signature_rules "NOT NULL, DEFAULT '[]'"
+        jsonb zones "NOT NULL, DEFAULT '[]'"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    admin_index_profiles {
+        text name PK "NOT NULL (0012)"
+        text embedding_model "NOT NULL"
+        int embedding_dimensions "NOT NULL, CHECK BETWEEN 64 AND 4096"
+        text full_text_config "NOT NULL"
+        int target_tokens "NOT NULL, CHECK > 0"
+        int max_tokens "NOT NULL, CHECK >= target_tokens"
+        int overlap_tokens "NOT NULL, CHECK >= 0 AND < target_tokens"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    admin_ai_providers {
+        text id PK "NOT NULL (0012)"
+        text role "NOT NULL"
+        text provider "NOT NULL"
+        text endpoint "NOT NULL"
+        text model "NOT NULL"
+        text deployment_name "NULL"
+        text secret_ref "NULL (secret key ref, never raw secret)"
+        bool is_active "NOT NULL, DEFAULT true"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
+    admin_settings {
+        int id PK "NOT NULL, CHECK (id = 1) singleton (0012)"
+        bool ocr_enabled "NOT NULL, DEFAULT false"
+        text_array ocr_languages "text[] NOT NULL, DEFAULT ARRAY['eng']"
+        bigint max_upload_bytes "NOT NULL, DEFAULT 52428800, CHECK > 0"
+        int worker_timeout_seconds "NOT NULL, DEFAULT 60, CHECK > 0"
+        int worker_memory_mb "NOT NULL, DEFAULT 512, CHECK >= 64"
+        bool retrieval_cache_enabled "NOT NULL, DEFAULT true"
+        int retrieval_cache_ttl_seconds "NOT NULL, DEFAULT 60, CHECK > 0"
+        timestamptz updated_at "NOT NULL, DEFAULT now()"
+    }
+
     outbox_messages |o..o{ outbox_consumer_dedupe : "Logical Dedupe Ref: event_id -> event_id (NO SQL FK)"
 ```
 
@@ -782,11 +906,11 @@ erDiagram
 | Schema.Table | Bounded Context | Aggregate / Projection Owner | Primary Key | Foreign Keys & Logical Refs | Unique / Check / Exclusion Constraints | Active Indexes (excl. PK & `UNIQUE` backing) | Migrations |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`knowledge.blobs`** | Knowledge | `StoredBlob` (Aggregate Root) | `hash` (`char(64)`) | *(referenced by `knowledge.documents.blob_hash`)* | `CHECK (hash ~ '^[0-9a-f]{64}$')`<br>`CHECK (size_bytes >= 0)`<br>`CHECK (reference_count >= 0)` | *(PK only)* | `0001` |
-| **`knowledge.documents`** | Knowledge | `Document` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `blob_hash` → `knowledge.blobs(hash)` (`NO ACTION`)<br>**SQL FK:** `revision_group_id` → `knowledge.revision_groups(id)` (`ON DELETE SET NULL`) | `UNIQUE (source, external_id)`<br>`CHECK (size_bytes >= 0)`<br>`CHECK (cardinality(allowed_principals) > 0)`<br>`CHECK (classification_confidence IS NULL OR (classification_confidence >= 0.0 AND classification_confidence <= 1.0))`<br>**`EXCLUDE` (`0005`):** `ex_documents_single_current` `EXCLUDE USING gist (revision_group_id WITH =) WHERE (is_current_revision AND revision_group_id IS NOT NULL) DEFERRABLE INITIALLY DEFERRED` | `ix_knowledge_documents_metadata_gin` (`GIN (metadata)`, `0001`)<br>`ix_knowledge_documents_revision_group_id` (`btree (revision_group_id)`, `0003`)<br>`ix_knowledge_documents_type_current` (`btree (document_type, is_current_revision)`, `0003`)<br>*(GiST index backs `ex_documents_single_current`; `ux_knowledge_documents_current_revision` from `0004` was dropped in `0005`)* | `0001`, `0003`, `0004`, `0005`, `0008` |
+| **`knowledge.documents`** | Knowledge | `Document` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `blob_hash` → `knowledge.blobs(hash)` (`NO ACTION`)<br>**SQL FK:** `revision_group_id` → `knowledge.revision_groups(id)` (`ON DELETE SET NULL`)<br>**SQL FK:** `parent_document_id` → `knowledge.documents(id)` (`ON DELETE SET NULL`, `0013`) | `UNIQUE (source, external_id)`<br>`CHECK (size_bytes >= 0)`<br>`CHECK (cardinality(allowed_principals) > 0)`<br>`CHECK (classification_confidence IS NULL OR (classification_confidence >= 0.0 AND classification_confidence <= 1.0))`<br>**`EXCLUDE` (`0005`):** `ex_documents_single_current` `EXCLUDE USING gist (revision_group_id WITH =) WHERE (is_current_revision AND revision_group_id IS NOT NULL) DEFERRABLE INITIALLY DEFERRED` | `ix_knowledge_documents_metadata_gin` (`GIN (metadata)`, `0001`)<br>`ix_knowledge_documents_revision_group_id` (`btree (revision_group_id)`, `0003`)<br>`ix_knowledge_documents_type_current` (`btree (document_type, is_current_revision)`, `0003`)<br>`ix_knowledge_documents_parent_document_id` (`btree (parent_document_id)`, `0013`)<br>*(GiST index backs `ex_documents_single_current`; `ux_knowledge_documents_current_revision` from `0004` was dropped in `0005`)* | `0001`, `0003`, `0004`, `0005`, `0008`, `0013` |
 | **`knowledge.revision_groups`** | Knowledge | `RevisionGroup` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `current_document_id` → `knowledge.documents(id)` (`ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED`) | `UNIQUE (identity_key)` | *(PK + `UNIQUE (identity_key)`)* | `0003` |
 | **`knowledge.extracted_fields`** | Knowledge | `ExtractedField` (Child Entity of `Document`) | `id` (`uuid`) | **SQL FK:** `document_id` → `knowledge.documents(id)` (`ON DELETE CASCADE`) | `UNIQUE (document_id, field_name)`<br>`CHECK (confidence >= 0.0 AND confidence <= 1.0)`<br>`CHECK (page >= 1)`<br>`CHECK (page_width_pdf_units > 0)` *(nullable since `0005`)*<br>`CHECK (page_height_pdf_units > 0)` *(nullable since `0005`)* | `ix_knowledge_extracted_fields_document_id` (`btree (document_id)`, `0003`) | `0003`, `0005` |
 | **`knowledge.review_items`** | Knowledge | `ReviewItem` (Aggregate Root) | `id` (`uuid`) | **SQL FK:** `document_id` → `knowledge.documents(id)` (`ON DELETE CASCADE`) | `CHECK (status IN ('Pending', 'Accepted', 'Corrected', 'Rejected'))`<br>`CHECK (decision IS NULL OR decision IN ('Accept', 'Correct', 'Reject'))` | `ix_knowledge_review_items_status_created_at` (`btree (status, created_at)`, `0003`)<br>`ix_knowledge_review_items_document_id` (`btree (document_id)`, `0003`)<br>`ux_knowledge_review_items_pending_dedup` (partial unique `btree (document_id, COALESCE(field_name, ''), reason) WHERE status = 'Pending'`, `0004`) | `0003`, `0004` |
-| **`knowledge.ingestion_jobs`** | Knowledge | `IngestionJob` (Aggregate Root) | `id` (`uuid`) | **Logical Ref (NO SQL FK):** `target_document_id` → `knowledge.documents(id)` (`0007`, nullable for `SingleDocument` jobs) | `CHECK (discovered >= 0)`<br>`CHECK (processed >= 0)`<br>`CHECK (skipped >= 0)`<br>`CHECK (failed >= 0)`<br>`CHECK (deleted >= 0)`<br>`CHECK (embedding_calls >= 0)` | `ux_knowledge_ingestion_jobs_active_source` (partial unique `btree (source) WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'`, `0001` redefined in `0007`)<br>`ix_knowledge_ingestion_jobs_status_requested_at` (`btree (status, requested_at)`, `0001`) | `0001`, `0002`, `0007` |
+| **`knowledge.ingestion_jobs`** | Knowledge | `IngestionJob` (Aggregate Root) | `id` (`uuid`) | **Logical Ref (NO SQL FK):** `target_document_id` → `knowledge.documents(id)` (`0007`, nullable for `SingleDocument` jobs) | `CHECK (discovered >= 0)`<br>`CHECK (processed >= 0)`<br>`CHECK (skipped >= 0)`<br>`CHECK (failed >= 0)`<br>`CHECK (deleted >= 0)`<br>`CHECK (embedding_calls >= 0)`<br>`CHECK (retry_count >= 0)` (`0013`)<br>`CONSTRAINT ck_knowledge_ingestion_jobs_status CHECK (status IN ('Queued', 'Running', 'Completed', 'Failed', 'DeadLettered'))` (`0013`) | `ux_knowledge_ingestion_jobs_active_source` (partial unique `btree (source) WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'`, `0001` redefined in `0007`)<br>`ix_knowledge_ingestion_jobs_status_requested_at` (`btree (status, requested_at)`, `0001`) | `0001`, `0002`, `0007`, `0013` |
 | **`retrieval.chunks`** | Retrieval | `ChunkProjection` (Read/Search Projection) | `id` (`uuid`) | **Decision X1 Logical Ref (NO SQL FK):** `document_id` → `knowledge.documents(id)` *(nullable since `0015` for code)*<br>**Outbox Logical Ref (NO SQL FK):** `source_entity_id` → `knowledge.documents(id)` (`source_context='knowledge'`) or `software_knowledge.code_units(id)` (`source_context='code'`, `0015`) | `UNIQUE (document_id, ordinal)`<br>`CHECK (cardinality(allowed_principals) > 0)`<br>`CHECK (token_count >= 0)`<br>`CONSTRAINT chk_retrieval_chunks_knowledge_document_id CHECK (source_context <> 'knowledge' OR document_id IS NOT NULL)` (`0015`)<br>**Generated Column:** `tsv tsvector GENERATED ALWAYS AS (to_tsvector(fts_config, content)) STORED` | `ix_retrieval_chunks_document_id` (`btree (document_id)`, `0001`)<br>`ix_retrieval_chunks_tsv_gin` (`GIN (tsv)`, `0001`)<br>`ix_retrieval_chunks_allowed_principals_gin` (`GIN (allowed_principals)`, `0001`)<br>`ix_retrieval_chunks_document_type_current` (`btree (document_type, is_current_revision)`, `0003`)<br>`ix_retrieval_chunks_docs_hnsw` (partial expression `HNSW ((embedding::vector(1024)) vector_cosine_ops) WHERE index_profile = 'docs' AND vector_dims(embedding) = 1024`, `0006`)<br>`ix_retrieval_chunks_source_identity` (`btree (source_context, source_entity_id)`, `0015`)<br>`ix_retrieval_chunks_code_hnsw` (partial expression `HNSW ((embedding::vector(768)) vector_cosine_ops) WHERE index_profile = 'code' AND vector_dims(embedding) = 768`, `0015`) | `0001`, `0003`, `0006`, `0015` |
 | **`retrieval.document_metadata`** | Retrieval | `DocumentMetadataProjection` (Read/Search Projection) | `document_id` (`uuid`) | **Decision X1 Logical Ref (NO SQL FK):** `document_id` → `knowledge.documents(id)` | `CHECK (cardinality(allowed_principals) > 0)` | `ix_retrieval_document_metadata_gin` (`GIN (metadata)`, `0006`)<br>`ix_retrieval_document_metadata_allowed_principals_gin` (`GIN (allowed_principals)`, `0006`)<br>`ix_retrieval_document_metadata_type_current` (`btree (document_type, is_current_revision)`, `0006`)<br>`ix_retrieval_document_metadata_source` (`btree (source)`, `0006`) | `0006` |
 | **`retrieval.code_repository_acls`** | Retrieval | Code Repository ACL Projection (Outbox Guard) | `repository_id` (`uuid`) | **Outbox Logical Ref (NO SQL FK):** `repository_id` → `software_knowledge.code_repositories(id)` | `CHECK (acl_version >= 1)` | *(PK only)* | `0015` |
@@ -808,6 +932,13 @@ erDiagram
 | **`hemou_meta.schemaversions`** | Infrastructure (DbUp) | DbUp PostgreSQL Journal | `schemaversionsid` (`serial`) | *(none)* | `NOT NULL` on `scriptname`, `applied` | *(PK only)* | `DbMigrationRunner.cs` |
 | **`hemou_meta.outbox_messages`** | Infrastructure (Outbox) | `OutboxMessageRecord` (Transactional Outbox) | `id` (`bigserial`) | *(referenced logically by `outbox_consumer_dedupe.event_id` and `audit_entries.source_event_id`)* | `UNIQUE (event_id)` | `ix_outbox_messages_unprocessed` (partial `btree (occurred_at, id) WHERE processed_at IS NULL`, `0010`) | `0010` |
 | **`hemou_meta.outbox_consumer_dedupe`** | Infrastructure (Outbox) | Consumer Idempotency Ledger | `(consumer_name, event_id)` (`text`, `uuid`) | **Logical Ref (NO SQL FK):** `event_id` → `hemou_meta.outbox_messages(event_id)` | *(Composite PK only)* | *(Composite PK only)* | `0010` |
+| **`hemou_meta.admin_sources`** | Infrastructure (Admin) | Admin Source Override (`AdminConfigurationRepository`) | `name` (`text`) | *(none; `index_profile` merges with appsettings baseline)* | `CHECK (cardinality(allowed_principals) > 0)` | *(PK only)* | `0012` |
+| **`hemou_meta.admin_formats`** | Infrastructure (Admin) | Admin File Format Override (`AdminConfigurationRepository`) | `name` (`text`) | *(none)* | `CHECK (cardinality(extensions) > 0)`<br>`CHECK (cardinality(mime_types) > 0)`<br>`CHECK (max_bytes IS NULL OR max_bytes > 0)` | *(PK only)* | `0012` |
+| **`hemou_meta.admin_document_types`** | Infrastructure (Admin) | Admin Document Type Override (`AdminConfigurationRepository`) | `name` (`text`) | *(none)* | *(PK only)* | *(PK only)* | `0012` |
+| **`hemou_meta.admin_templates`** | Infrastructure (Admin) | Admin Zone Template Override (`AdminConfigurationRepository`) | `id` (`text`) | *(none; `document_type` merges with appsettings baseline)* | *(PK only)* | *(PK only)* | `0012` |
+| **`hemou_meta.admin_index_profiles`** | Infrastructure (Admin) | Admin Index Profile Override (`AdminConfigurationRepository`) | `name` (`text`) | *(none)* | `CHECK (embedding_dimensions BETWEEN 64 AND 4096)`<br>`CHECK (target_tokens > 0)`<br>`CHECK (max_tokens >= target_tokens)`<br>`CHECK (overlap_tokens >= 0 AND overlap_tokens < target_tokens)` | *(PK only)* | `0012` |
+| **`hemou_meta.admin_ai_providers`** | Infrastructure (Admin) | Admin AI Provider Override (`AdminConfigurationRepository`) | `id` (`text`) | *(none)* | *(PK only)* | *(PK only)* | `0012` |
+| **`hemou_meta.admin_settings`** | Infrastructure (Admin) | Singleton Admin Settings (`AdminConfigurationRepository`) | `id` (`int`) | *(none)* | `CHECK (id = 1)`<br>`CHECK (max_upload_bytes > 0)`<br>`CHECK (worker_timeout_seconds > 0)`<br>`CHECK (worker_memory_mb >= 64)`<br>`CHECK (retrieval_cache_ttl_seconds > 0)` | *(PK only)* | `0012` |
 
 ### 3.2 Relationship Matrix (Enforced SQL FKs vs. Logical Cross-Context References)
 
@@ -816,6 +947,7 @@ erDiagram
 | `knowledge.documents.blob_hash` | `knowledge.blobs.hash` | Enforced SQL FK | `ON DELETE NO ACTION` | `0001` |
 | `knowledge.documents.revision_group_id` | `knowledge.revision_groups.id` | Enforced SQL FK | `ON DELETE SET NULL` | `0003` |
 | `knowledge.revision_groups.current_document_id` | `knowledge.documents.id` | Enforced SQL FK | `ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED` | `0003` |
+| `knowledge.documents.parent_document_id` | `knowledge.documents.id` | Enforced SQL FK | `ON DELETE SET NULL` *(archive/email attachment parent lineage; recursive ancestor ACL checks on reads & cascading ACL propagation on updates)* | `0013` |
 | `knowledge.extracted_fields.document_id` | `knowledge.documents.id` | Enforced SQL FK | `ON DELETE CASCADE` | `0003` |
 | `knowledge.review_items.document_id` | `knowledge.documents.id` | Enforced SQL FK | `ON DELETE CASCADE` | `0003` |
 | `conversation.messages.conversation_id` | `conversation.conversations.id` | Enforced SQL FK | `ON DELETE CASCADE` | `0006` |
@@ -861,7 +993,9 @@ erDiagram
   ```
   Keys (old and candidate identity keys) are acquired in **sorted ordinal order** before any `knowledge.documents` or `retrieval.*` write, and held until UoW commit/rollback ([ADR-0006](../adr/0006-layered-document-intelligence.md)).
 - **Deferrable Exclusion Constraint (`0005`):** Migration `0004` initially enforced at-most-one current revision per group via a non-deferrable partial unique index (`ux_knowledge_documents_current_revision`), which could fail mid-transaction when EF Core issued `UPDATE` statements in an order that temporarily marked two siblings `is_current_revision = true` before demoting the old revision. Migration `0005` enables `btree_gist`, drops `ux_knowledge_documents_current_revision`, and replaces it with `ex_documents_single_current` (`EXCLUDE USING gist (revision_group_id WITH =) WHERE (is_current_revision AND revision_group_id IS NOT NULL) DEFERRABLE INITIALLY DEFERRED`), verified at `COMMIT`. Likewise, `knowledge.revision_groups.current_document_id` uses `DEFERRABLE INITIALLY DEFERRED` to break the circular FK cycle with `knowledge.documents.revision_group_id`.
-- **Durable Queue Claiming & `lease_token` Fencing (`EfIngestionJobRepository`):** Workers claim queued jobs (or reclaim stale `Running` jobs whose `heartbeat_at < @staleCutoff`) using `SELECT ... FROM knowledge.ingestion_jobs ... ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1` ([ADR-0005](../adr/0005-postgres-skip-locked-queue.md)). Claiming stamps a fresh `lease_token` (`uuid`, added in `0002`). Every subsequent lease renewal, transaction verification, progress counter increment, completion, and failure `UPDATE` fences on `WHERE id = @jobId AND lease_token = @leaseToken AND status = 'Running'` to prevent split-brain writes from stale workers. Partial unique index `ux_knowledge_ingestion_jobs_active_source` (redefined in `0007` with `WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'`) guarantees at most one active bulk sync job per `source` while allowing concurrent `SingleDocument` upload and reprocess jobs.
+- **Durable Queue Claiming, `lease_token` Fencing & Dead-Lettering (`EfIngestionJobRepository`, `AdminConfigurationRepository` / `0002`, `0007`, `0013`):** Workers claim queued jobs (or reclaim stale `Running` jobs whose `heartbeat_at < @staleCutoff`) using `SELECT ... FROM knowledge.ingestion_jobs ... ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1` ([ADR-0005](../adr/0005-postgres-skip-locked-queue.md)). Claiming stamps a fresh `lease_token` (`uuid`, added in `0002`). Every subsequent lease renewal, transaction verification, progress counter increment, completion, and failure `UPDATE` fences on `WHERE id = @jobId AND lease_token = @leaseToken AND status = 'Running'` to prevent split-brain writes from stale workers. `TryFailAsync` increments `retry_count` and transitions poison jobs to `'DeadLettered'` when `retry_count + 1 >= MaxJobRetries` (`ck_knowledge_ingestion_jobs_status`, `0013`); admins can requeue `Failed`/`DeadLettered` jobs via `AdminConfigurationRepository.RetryJobAsync` (`SELECT ... FOR UPDATE`, resetting `status = 'Queued'`, `claimed_by`, `lease_token`, `completed_at`, `heartbeat_at`, `error_message`, and incrementing `version`). Partial unique index `ux_knowledge_ingestion_jobs_active_source` (redefined in `0007` with `WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'`) guarantees at most one active bulk sync job per `source` while allowing concurrent `SingleDocument` upload and reprocess jobs.
+- **Archive/Email Parent Lineage & Ancestor ACL Enforcement (`0013` / [ADR-0011](../adr/0011-provider-portability-and-resilience.md)):** `knowledge.documents.parent_document_id` (`REFERENCES knowledge.documents(id) ON DELETE SET NULL`, indexed by `ix_knowledge_documents_parent_document_id`) tracks extracted ZIP/EML child lineage. Parent ACL updates propagate to every descendant's `knowledge.documents` and `retrieval.*` projections inside the same UoW, and read handlers (`ListDocumentsHandler`, `GetDocumentDetailHandler`, `GetDocumentPreviewQueryHandler`, `DownloadDocumentHandler`) recursively verify every ancestor's ACL via `WITH RECURSIVE` CTEs as defense in depth.
+- **Admin Configuration Snapshot & Transactional Audit (`0012` / [ADR-0011](../adr/0011-provider-portability-and-resilience.md)):** Mutations to `hemou_meta.admin_*` execute via Mediator commands inside `IUnitOfWork`, enqueue `AdminChangeAuditedV1` onto `hemou_meta.outbox_messages` in the same transaction, and refresh `IAdminConfigurationSnapshotProvider` immediately post-commit (with 30 s background refresh for other instances). `hemou_meta.admin_settings` enforces singleton storage via `CHECK (id = 1)`.
 - **Explicit Document ACL Override Audit Metadata (`0008`):** Under [ADR-0008](../adr/0008-oidc-jwt-passthrough-and-rbac.md), `Admin` does not bypass document ACLs on content reads (`404 Not Found`); explicit ACL updates record `acl_overridden`, `acl_overridden_by`, and `acl_overridden_at` on `knowledge.documents` and atomically mirror `allowed_principals` into `retrieval.chunks` and `retrieval.document_metadata` under Decision X1.
 - **Atomic Approval Claim, Durable Execution Intent & Crash Recovery (`EfApprovalRequestRepository` / `0009`):** Before dispatching any write tool to `MockInternalApi`, `EfApprovalRequestRepository.TryClaimAsync` executes an atomic CAS `UPDATE workflow.approval_requests SET status = 'DispatchPending', approver_principal = ..., execution_intent_recorded_at = ..., row_version = @new_row_version WHERE id = @id AND status IN ('Pending', 'ReconfirmationRequired', 'AwaitingReauthorization') AND row_version = @expected_row_version AND payload_hash = @payload_hash` (`409` on concurrent race or stale payload). `dispatch_attempted_at` records first outbound dispatch so an expired request can never perform a first dispatch past `expires_at` while still permitting outcome reconciliation on crash recovery (`WorkflowStartupRecoveryHostedService`). Unique constraint `uq_approval_requests_idempotency_key` guarantees globally unique idempotency keys per approval request; `ix_workflow_approval_requests_status_expires_at` accelerates expiry sweeps (`ApprovalExpirySweepService`) and recovery scans ([ADR-0009](../adr/0009-agent-framework-workflows-and-approval-gates.md)).
 - **Transactional Outbox & Hash-Chained Audit Serialization (`0010` / [ADR-0010](../adr/0010-transactional-outbox-and-hash-chained-audit.md)):**
@@ -891,21 +1025,21 @@ erDiagram
 
 ## 5. Migration vs. EF Core Configuration Alignment Notes
 
-Verified by comparing `0001`–`0011` and `0014`–`0015` against `HemouWriteDbContext.cs` and all 16 `IEntityTypeConfiguration<>` files (6 `Knowledge` + 2 `Conversation` + 3 `Workflow` + 2 `Evaluation` + 3 `SoftwareKnowledge`; enforced at runtime by `PersistenceFoundationTests.EfCoreModel_AlignsWithDbUpSchemaInInformationSchema`):
+Verified by comparing `0001`–`0015` (`0001`–`0013` at M7 `0df4dc38` + `0014`–`0015` at M8 `2a9280bf`) against `HemouWriteDbContext.cs` and all 16 `IEntityTypeConfiguration<>` files (6 `Knowledge` + 2 `Conversation` + 3 `Workflow` + 2 `Evaluation` + 3 `SoftwareKnowledge`; enforced at runtime by `PersistenceFoundationTests.EfCoreModel_AlignsWithDbUpSchemaInInformationSchema`):
 
-1. **All 16 EF-mapped tables (6 `knowledge` + 2 `conversation` + 3 `workflow` + 2 `evaluation` + 3 `software_knowledge`) have 100% column-name alignment** between DbUp migrations and EF Core configurations (`StoredBlobEntityConfiguration`, `DocumentEntityConfiguration` incl. `0008` `acl_overridden*`, `IngestionJobEntityConfiguration` incl. `0007` `created_by` & `target_document_id`, `RevisionGroupEntityConfiguration`, `ExtractedFieldEntityConfiguration`, `ReviewItemEntityConfiguration`, `ConversationEntityConfiguration`, `MessageEntityConfiguration`, `WorkflowRunEntityConfiguration`, `WorkflowStepEntityConfiguration`, `ApprovalRequestEntityConfiguration` incl. `ActionDiff` `ComplexProperty` and `dispatch_attempted_at`, `EvalRunConfiguration`, `EvalResultConfiguration`, `CodeRepositoryConfiguration` incl. `acl_version`, `CodeUnitConfiguration`, `CodeSymbolConfiguration`).
+1. **All 16 EF-mapped tables (6 `knowledge` + 2 `conversation` + 3 `workflow` + 2 `evaluation` + 3 `software_knowledge`) have 100% column-name alignment** between DbUp migrations and EF Core configurations (`StoredBlobEntityConfiguration`, `DocumentEntityConfiguration` incl. `0008` `acl_overridden*` & `0013` `parent_document_id` self-FK, `IngestionJobEntityConfiguration` incl. `0007` `created_by` & `target_document_id` & `0013` `retry_count`, `RevisionGroupEntityConfiguration`, `ExtractedFieldEntityConfiguration`, `ReviewItemEntityConfiguration`, `ConversationEntityConfiguration`, `MessageEntityConfiguration`, `WorkflowRunEntityConfiguration`, `WorkflowStepEntityConfiguration`, `ApprovalRequestEntityConfiguration` incl. `ActionDiff` `ComplexProperty` and `dispatch_attempted_at`, `EvalRunConfiguration`, `EvalResultConfiguration`, `CodeRepositoryConfiguration` incl. `acl_version`, `CodeUnitConfiguration`, `CodeSymbolConfiguration`).
 2. **Intentional EF Core FK omissions (ADR-0003 — DbUp owns DDL):**
-   - `DocumentEntityConfiguration` does not declare `.HasOne<StoredBlob>()` for `blob_hash` → `knowledge.blobs(hash)` (enforced in SQL by `0001`).
+   - `DocumentEntityConfiguration` does not declare `.HasOne<StoredBlob>()` for `blob_hash` → `knowledge.blobs(hash)` (enforced in SQL by `0001`), while it *does* declare `.HasOne<RevisionGroup>()` (`revision_group_id`) and `.HasOne<Document>()` (`parent_document_id`, `0013`, both `DeleteBehavior.SetNull`).
    - `RevisionGroupEntityConfiguration` does not declare `.HasOne<Document>()` for `current_document_id` → `knowledge.documents(id)` (enforced in SQL by `0003` as `DEFERRABLE INITIALLY DEFERRED`; omitting it in EF Core avoids circular save-ordering graphs).
    - `IngestionJobEntityConfiguration` maps `target_document_id` without a FK (matching SQL `0007`, which intentionally omits a FK so historical `SingleDocument` job records survive document deletion).
    - `ApprovalRequestEntityConfiguration` maps `workflow_run_id` without `.HasOne<WorkflowRun>()` (enforced in SQL by `0009` with `ON DELETE CASCADE`; `WorkflowRun` and `ApprovalRequest` are separate aggregate roots).
    - `CodeUnitConfiguration` and `CodeSymbolConfiguration` map `repository_id` without `.HasOne<CodeRepositoryEntity>()` (both enforced in SQL by `0014` with `ON DELETE CASCADE`; `CodeUnitConfiguration` does configure `.HasMany(x => x.Symbols).WithOne(s => s.CodeUnit).HasForeignKey(s => s.CodeUnitId).OnDelete(DeleteBehavior.Cascade)`).
    - Unique constraints (except `HasIndex(...).IsUnique()` on `CodeRepositoryConfiguration` & `CodeUnitConfiguration`), `CHECK` constraints, `EXCLUDE` constraints, triggers, default SQL expressions, and indexes are owned exclusively by DbUp SQL scripts, not EF Core fluent API.
-3. **Intentional EF Core non-mapping of 11 tables (`retrieval.*`, `audit.*`, `hemou_meta.*`, `software_knowledge.code_snapshots`, `conversation.message_citations`, `conversation.message_feedback`):**
+3. **Intentional EF Core non-mapping of 18 tables (`retrieval.*`, `audit.*`, `hemou_meta.*`, `software_knowledge.code_snapshots`, `conversation.message_citations`, `conversation.message_feedback`):**
    - `retrieval.chunks`, `retrieval.document_metadata`, and `retrieval.code_repository_acls` are excluded from `HemouWriteDbContext` by design (Decision X1 / ADR-0003 / ADR-0012) and accessed via `PostgresRetrievalProjectionWriter`, `PostgresCodeProjectionWriter`, `CodeKnowledgeOutboxConsumer`, and retrieval read stores.
    - `software_knowledge.code_snapshots` is intentionally unmapped in EF Core and accessed via Dapper (`DapperCodeSnapshotCatalog` on shared `IDbSession` and `DapperCodeSnapshotReadStore`).
    - `conversation.message_citations` and `conversation.message_feedback` are intentionally unmapped in EF Core (`MessageEntityConfiguration` calls `builder.Ignore(x => x.Citations)`); `EfConversationRepository` persists citations and feedback via raw `NpgsqlCommand` on `IDbSession`.
-   - `audit.audit_entries`, `audit.audit_payloads`, `hemou_meta.outbox_messages`, `hemou_meta.outbox_consumer_dedupe`, and `hemou_meta.schemaversions` are intentionally unmapped in EF Core and accessed strictly via Dapper (`OutboxUnitOfWorkDecorator`, `OutboxDispatcherService`, `AuditOutboxConsumer`, `PostgresAuditEntryRepository`, `AuditRetentionWorker`, `AuditReadStore`) or DbUp.
+   - `audit.audit_entries`, `audit.audit_payloads`, `hemou_meta.outbox_messages`, `hemou_meta.outbox_consumer_dedupe`, `hemou_meta.schemaversions`, and all 7 `hemou_meta.admin_*` configuration tables (`0012`) are intentionally unmapped in EF Core and accessed strictly via Dapper (`OutboxUnitOfWorkDecorator`, `OutboxDispatcherService`, `AuditOutboxConsumer`, `PostgresAuditEntryRepository`, `AuditRetentionWorker`, `AuditReadStore`, `AdminConfigurationRepository`, `AdminConfigurationReadStore`, `AdminConfigurationSnapshotProvider`) or DbUp.
 4. **Idempotent `IF NOT EXISTS` column clauses in `0003`, backfills in `0006` & `0015`, & genesis seed in `0010`:**
    - `0003_document_intelligence_schema.sql` repeats `ADD COLUMN IF NOT EXISTS` for four M2-seam columns already introduced in `0001` (`knowledge.documents.extractor_version`, `knowledge.documents.is_outdated`, `retrieval.chunks.document_type`, `retrieval.chunks.is_current_revision`); these are harmless no-ops on databases bootstrapped from `0001`.
    - `0006_hybrid_retrieval_and_conversations.sql` runs an idempotent backfill (`INSERT INTO retrieval.document_metadata ... SELECT ... FROM knowledge.documents WHERE status <> 'Deleted' AND cardinality(allowed_principals) > 0 ON CONFLICT (document_id) DO NOTHING`) to seed M1–M2 documents into the new metadata projection.
@@ -922,6 +1056,8 @@ Verified by comparing `0001`–`0011` and `0014`–`0015` against `HemouWriteDbC
    - `retrieval.code_repository_acls.allowed_principals` (`0015`) omits `CHECK (cardinality(allowed_principals) > 0)` (unlike `retrieval.chunks`, `retrieval.document_metadata`, and `software_knowledge.*`), relying on `CodeKnowledgeOutboxConsumer` and upstream `software_knowledge` validation.
    - `conversation.messages.role` is `text NOT NULL` with no SQL `CHECK` constraint (`user`/`assistant` values are enforced in the `Message` domain entity).
    - Optimistic concurrency column names vary by context: `version` (`int`) on `knowledge.*` & `conversation.conversations`, `row_version` (`integer`) on `workflow.*`, and `acl_version` (`bigint`) on `software_knowledge.code_repositories`.
+   - `hemou_meta.admin_settings.retrieval_cache_enabled` (`0012`) defines SQL `DEFAULT true`, whereas appsettings defaults `RetrievalCacheEnabled = false` for multi-instance safety (ADR-0011; applies only once an admin row is inserted/overridden).
+   - `hemou_meta.admin_sources.index_profile` and `hemou_meta.admin_templates.document_type` intentionally carry no SQL FKs to `admin_index_profiles` / `admin_document_types` because baseline profiles and document types may live solely in `appsettings` until overridden in the database.
    - `ConversationEntityConfiguration`, `WorkflowRunEntityConfiguration`, and `ApprovalRequestEntityConfiguration` rely on EF Core convention to ignore `AggregateRoot.DomainEvents` (`IReadOnlyCollection<IDomainEvent>`), whereas `Knowledge` and `EvalRunConfiguration` call `builder.Ignore(x => x.DomainEvents)` explicitly (no schema impact).
 
 ---
@@ -940,15 +1076,15 @@ Cross-links follow Directive A-15 3-digit naming (`docs/milestones/M001-*.md`..`
 | **M4 — Identity & Authorized Tools** | [M004 Spec](../milestones/M004-identity-authorized-tools.md) · [M004 Prep Digest](../plans/m004-prep-digest.md) | `0007_upload_jobs_and_creator.sql`<br>`0008_document_acl_overrides.sql` | Extended `knowledge.ingestion_jobs` with `created_by` and `target_document_id` (logical ref for `SingleDocument` upload/reprocess jobs) and recreated `ux_knowledge_ingestion_jobs_active_source` with `WHERE status IN ('Queued', 'Running') AND kind <> 'SingleDocument'` (`0007`); extended `knowledge.documents` with `acl_overridden`, `acl_overridden_by`, and `acl_overridden_at` to record explicit ACL overrides (`0008`). No new tables or schemas (Keycloak OIDC JWT auth and read-only user-delegated tool forwarding are stateless). |
 | **M5 — Workflows & Approvals** | [M005 Spec](../milestones/M005-workflows-approvals.md) · [M005 Prep Digest](../plans/m005-prep-digest.md) | `0009_workflows_and_approvals.sql` | Created `workflow` schema with `workflow_runs` (9 cols, Agent Framework JSON checkpoint `serialized_agent_state`, `row_version`, logical refs to `conversation_id` and `involved_document_ids[]`), `workflow_steps` (7 cols, FK CASCADE to `workflow_runs`, `UNIQUE(workflow_run_id, ordinal)`), and `approval_requests` (24 cols, FK CASCADE to `workflow_runs`, `ActionDiff` columns, `idempotency_key` unique constraint `uq_approval_requests_idempotency_key`, `payload_hash`, `execution_intent_recorded_at`, `dispatch_attempted_at`, `expires_at`, `row_version`, logical `involved_document_ids[]`) plus 4 btree indexes (`ix_workflow_runs_conversation_id`, `ix_workflow_steps_workflow_run_id`, `ix_workflow_approval_requests_workflow_run_id`, `ix_workflow_approval_requests_status_expires_at`). |
 | **M6 — Audit, Observability & Evaluation** | [M006 Spec](../milestones/M006-audit-observability-evaluation.md) · [M006 Prep Digest](../plans/m006-prep-digest.md) | `0010_outbox_and_audit.sql`<br>`0011_feedback_and_evaluation.sql` | Added `hemou_meta.outbox_messages` (12 cols, `UNIQUE(event_id)`, partial index `ix_outbox_messages_unprocessed`) and `hemou_meta.outbox_consumer_dedupe` (3 cols, composite PK `(consumer_name, event_id)`); created `audit` schema with append-only hash-chained `audit.audit_entries` (12 cols, explicit `sequence_number` PK seeded with genesis row `0`, `UNIQUE(id)`, `UNIQUE(source_event_id)`, `BEFORE UPDATE OR DELETE` & `BEFORE TRUNCATE` triggers via `audit.prevent_audit_entry_mutation()`, 3 btree indexes) and `audit.audit_payloads` (3 cols, FK to `audit_entries(id)`, `ix_audit_payloads_expires_at`) (`0010`); added `conversation.message_feedback` (7 cols, FK CASCADE to `messages(id)`, `UNIQUE(message_id, user_principal)`, `ThumbsUp`/`ThumbsDown` CHECK, `ix_message_feedback_message_id`) and created `evaluation` schema with `evaluation.eval_runs` (10 cols, `mode`/`status` CHECKs, `ix_eval_runs_run_at`) and `evaluation.eval_results` (5 cols, FK CASCADE to `eval_runs(id)`, `UNIQUE(eval_run_id, question_id)`, `ix_eval_results_eval_run_id`) (`0011`). |
-| **M8 — Code Knowledge (Track B, Stream 2)** | [M008 Spec](../milestones/M008-code-knowledge-track-b.md) · [M008 Prep Digest](../plans/m008-prep-digest.md) | `0014_software_knowledge_schema.sql`<br>`0015_retrieval_source_identity_and_code_profile.sql` | Enabled `pg_trgm`; created `software_knowledge` schema with `code_repositories` (9 cols, `UNIQUE(name)`, `acl_version` concurrency token, GIN on `allowed_principals`), `code_snapshots` (8 cols, composite PK `(repository_id, commit_sha, relative_path)`, FK NO ACTION to `code_repositories`), `code_units` (10 cols, FK CASCADE to `code_repositories`, `UNIQUE(repository_id, relative_path)`, btree + GIN), and `code_symbols` (10 cols, FKs CASCADE to `code_units` & `code_repositories`, 2 btree + `ix_code_symbols_fqn_trgm` `gin_trgm_ops` + GIN on `allowed_principals`) (`0014`); extended `retrieval.chunks` with `source_context`, `source_entity_id` (backfilled from `document_id`), `code_locator` JSONB, nullable `document_id` with `chk_retrieval_chunks_knowledge_document_id`, btree `ix_retrieval_chunks_source_identity`, and partial expression HNSW index `ix_retrieval_chunks_code_hnsw` (`code` profile `vector(768)` cosine ops); added `retrieval.code_repository_acls` (4 cols, monotonic `acl_version` guard, zero cross-schema FKs) (`0015`). *(Migrations `0012`–`0013` are reserved for parallel Stream 1 M7.)* |
+| **M7 — More Formats, OCR & Enterprise Hardening (Stream 1)** | [M007 Spec](../milestones/M007-more-formats-hardening.md) · [M007 Prep Digest](../plans/m007-prep-digest.md) | `0012_admin_configuration.sql`<br>`0013_archive_lineage_and_dead_letter.sql` | Added 7 runtime admin configuration override tables in `hemou_meta`: `admin_sources` (7 cols), `admin_formats` (7 cols), `admin_document_types` (5 cols), `admin_templates` (5 cols), `admin_index_profiles` (8 cols), `admin_ai_providers` (9 cols), and singleton `admin_settings` (9 cols, `CHECK (id = 1)`) with 13 `CHECK` constraints (`0012`); extended `knowledge.documents` with self-referencing `parent_document_id` (`REFERENCES knowledge.documents(id) ON DELETE SET NULL`) + btree index `ix_knowledge_documents_parent_document_id`, and extended `knowledge.ingestion_jobs` with `retry_count` (`CHECK >= 0`) and `ck_knowledge_ingestion_jobs_status` (`Queued|Running|Completed|Failed|DeadLettered`) (`0013`). |
+| **M8 — Code Knowledge (Track B, Stream 2)** | [M008 Spec](../milestones/M008-code-knowledge-track-b.md) · [M008 Prep Digest](../plans/m008-prep-digest.md) | `0014_software_knowledge_schema.sql`<br>`0015_retrieval_source_identity_and_code_profile.sql` | Enabled `pg_trgm`; created `software_knowledge` schema with `code_repositories` (9 cols, `UNIQUE(name)`, `acl_version` concurrency token, GIN on `allowed_principals`), `code_snapshots` (8 cols, composite PK `(repository_id, commit_sha, relative_path)`, FK NO ACTION to `code_repositories`), `code_units` (10 cols, FK CASCADE to `code_repositories`, `UNIQUE(repository_id, relative_path)`, btree + GIN), and `code_symbols` (10 cols, FKs CASCADE to `code_units` & `code_repositories`, 2 btree + `ix_code_symbols_fqn_trgm` `gin_trgm_ops` + GIN on `allowed_principals`) (`0014`); extended `retrieval.chunks` with `source_context`, `source_entity_id` (backfilled from `document_id`), `code_locator` JSONB, nullable `document_id` with `chk_retrieval_chunks_knowledge_document_id`, btree `ix_retrieval_chunks_source_identity`, and partial expression HNSW index `ix_retrieval_chunks_code_hnsw` (`code` profile `vector(768)` cosine ops); added `retrieval.code_repository_acls` (4 cols, monotonic `acl_version` guard, zero cross-schema FKs) (`0015`). |
 
-### Planned Milestone Sync Tracker (M7, M9–M11)
+### Planned Milestone Sync Tracker (M9–M11)
 
 > This document is maintained in place after each milestone's migrations land. Entries below will be promoted to **Completed Milestones** and reflected in Sections 1–5 upon each milestone sync.
 
 | Milestone | Spec / Plan | Migrations | Status | Expected Schema Areas |
 | :--- | :--- | :--- | :---: | :--- |
-| **M7 — More Formats, OCR & Enterprise Hardening (Stream 1)** | [M007 Spec](../milestones/M007-more-formats-hardening.md) · [M007 Prep Digest](../plans/m007-prep-digest.md) | `0012`–`0013` *(reserved; pending audit)* | Pending | OCR status/reprocessing support, connector/source administration tables. |
 | **M9 — API Contracts & Query Router** | [M009 Spec](../milestones/M009-api-contracts-query-router.md) · [M009 Prep Digest](../plans/m009-prep-digest.md) | *(pending)* | Pending | OpenAPI/AsyncAPI contract indexing & `api_specs` index profile HNSW index. |
 | **M10 — Service Dependency Graph & GraphRAG** | [M010 Spec](../milestones/M010-service-graph-graphrag.md) · [M010 Prep Digest](../plans/m010-prep-digest.md) | *(pending)* | Pending | Service dependency graph nodes/edges tables for blast-radius & GraphRAG traversal. |
 | **M11 — Production Readiness** | [M011 Spec](../milestones/M011-production-readiness.md) · [M011 Prep Digest](../plans/m011-prep-digest.md) | *(pending)* | Pending | GDPR `DataSubjectRequest` tracking and audit payload tombstoning support. |
