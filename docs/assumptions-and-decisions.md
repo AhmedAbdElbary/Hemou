@@ -509,3 +509,10 @@ flowchart TD
 - **Item 2 (Role-Gated Keycloak Scopes):** Set `fullScopeAllowed: false` on `hemou-web` and gated `workorders:read` and `changerequests:read` via realm `scopeMappings` to `Engineer`, `Approver`, and `Admin` (`assets:read` remains available to `Reader`+).
 - **Item 4 (`GET /api/knowledge/documents/{id}/chunks`):** Tightened to `RequireAdmin` + Document ACL check (`403` non-Admin, `404` Admin without ACL, `200` Admin with ACL).
 - **Item 8 (Post-Tool Prompt Re-Budgeting):** Added `Hemou:Chat:MaxToolResultTokens` (`1024` default) and post-tool re-budgeting in `StreamChatReplyHandler` (truncating tool payloads inside nonce delimiters first, then dropping oldest history, while preserving system/security framing).
+
+
+## M9 assumptions
+
+| ID | Area | Assumption | Context / Rationale | Alternatives Considered | Impact |
+| --- | --- | --- | --- | --- | --- |
+| M9-A1 | Licensing / Contract parsers | Contract parser packages are pinned to exact versions in `Hemou.Infrastructure.csproj`; the full transitive closure added by them was verified from `project.assets.json` and each package `.nuspec`/`LICENSE.txt`: `Microsoft.OpenApi` `2.13.1` (MIT), `Microsoft.OpenApi.YamlReader` `2.13.1` (MIT), `SharpYaml` `2.1.5` (MIT, transitive), `ByteBard.AsyncAPI.NET.Readers` `4.0.0` (Apache-2.0), `ByteBard.AsyncAPI.NET` `4.0.0` (Apache-2.0, transitive), `YamlDotNet` `13.0.1` (MIT, transitive), `protobuf-net.Reflection` `3.4.51` (Apache-2.0), `protobuf-net.Core` `3.4.51` (Apache-2.0, transitive). | M9 spec requires pinned, permissively licensed parsers; zero AGPL/GPL/MPL/commercial packages were introduced. `Microsoft.OpenApi` stays on the latest `2.x` line (the `3.x` line is out of the mandated v2 support matrix); legacy `Microsoft.OpenApi.Readers` `1.x` is not used. `ByteBard.AsyncAPI.NET` `4.0.0` reads AsyncAPI `2.x` and `3.x` (2.x documents are upgraded to the v3 model). | `Microsoft.OpenApi.Readers` 1.x; `Microsoft.OpenApi` 3.x; `Google.Protobuf` (runtime, not a `.proto` source parser) | License inventory remains MIT/Apache-2.0 only. |
