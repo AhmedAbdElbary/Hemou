@@ -173,6 +173,10 @@ public sealed class Migration0016And0017Tests(PostgresContainerFixture postgres)
         Assert.Contains("hnsw", hnsw, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("api_specs", hnsw, StringComparison.Ordinal);
         Assert.Contains("768", hnsw, StringComparison.Ordinal);
+
+        var guardTable = await conn.ExecuteScalarAsync<string?>(
+            "SELECT to_regclass('retrieval.api_contract_acls')::text;");
+        Assert.Equal("retrieval.api_contract_acls", guardTable);
     }
 
     private static Task InsertContractAsync(NpgsqlConnection conn, Guid id, Guid? repoId, string path, string kind) =>
