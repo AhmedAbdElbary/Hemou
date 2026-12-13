@@ -138,6 +138,22 @@ public sealed class ChatStreamEndpointTests
     }
 
     [Fact]
+    public async Task Stream_UnknownScope_Returns400ValidationProblem()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = CreateChatFactory(baseFactory);
+        using var client = CreateAuthenticatedClient(factory);
+
+        using var response = await client.PostAsJsonAsync(
+            "/api/chat/stream",
+            new { conversationId = "", message = "Hi", scopes = new[] { "docs", "wiki" } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.True(doc.RootElement.GetProperty("errors").TryGetProperty("scopes", out _));
+    }
+
+    [Fact]
     public async Task Stream_MessageExceedingMaxLength_Returns400ValidationProblem()
     {
         using var baseFactory = new HemouApiFactory();
