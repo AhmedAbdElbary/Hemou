@@ -42,6 +42,7 @@ public static class SoftwareKnowledgeServiceRegistration
         services.AddScoped<ICodeRepositoryReadStore, DapperCodeRepositoryReadStore>();
         services.AddScoped<ICodeSymbolReadStore, DapperCodeSymbolReadStore>();
         services.AddScoped<ICodeSnapshotReadStore, DapperCodeSnapshotReadStore>();
+        services.AddScoped<IApiContractReadStore, DapperApiContractReadStore>();
         services.AddScoped<ICodeSnapshotCatalog, DapperCodeSnapshotCatalog>();
         services.AddScoped<IApiContractRepository, EfApiContractRepository>();
         services.AddScoped<IContractSnapshotBundleProvider, DapperContractSnapshotBundleProvider>();
