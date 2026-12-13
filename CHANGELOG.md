@@ -3,6 +3,17 @@
 All notable changes to Hemou are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - Milestone M9: API Contracts and Query Router (Track B, v0.10.0)
+
+### Added
+- `ApiContract` aggregate (OpenAPI 3.0/3.1, AsyncAPI 2.x/3.x, Protobuf) with pinned permissive parsers, content-based contract detection, and an immutable-snapshot `$ref`/import sandbox (no network, absolute/UNC paths, or symlink escapes; bounded size/depth/time).
+- Effective auth resolution (root inheritance, operation overrides, OR alternatives, AND combinations, scopes) that keeps `unknown` (nothing declared) distinct from `anonymous` (explicit `security: []`).
+- Retrieval `api_specs` index profile (`simple` FTS, one chunk per operation) fed by outbox events `ApiContractIndexedV1`, `ApiContractRemovedV1`, and `ApiContractAclChangedV1`.
+- `RuleAndLlmQueryRouter`: deterministic-first routing across `docs`, `code`, and `api_specs` (LLM classification off by default), per-profile ACL-pre-filtered hybrid branches, and rank-only cross-profile RRF. Chat accepts `scopes` (`auto`, `docs`, `code`, `api_specs`); citations carry `indexProfile` and an optional `api` locator.
+- Contract APIs `GET /api/contracts` and `GET /api/contracts/{id}`, and a lazy-loaded Angular **API Contracts** page (`/contracts`) with kind/path filters, operations grouped by kind, a collapsible schema viewer, security schemes, and effective-auth rendering.
+- Chat scope selector (`Auto (Router)` / `Docs` / `Code` / `API Specs`) replacing the M8 mode toggle, profile badges on citations, and API citations linking to contract details.
+- Sample contracts (`order-api.yaml`, `inventory-api.yaml`, `order-events.yaml`, `billing.proto`), 18 Track B golden-dataset questions (`eval/golden-dataset.json` 1.1.0), and ADR `0013-api-contract-indexing-and-query-routing.md`.
+
 ## [Unreleased] - Milestone M8: Code Knowledge (Track B, v0.9.0)
 
 ### Added
