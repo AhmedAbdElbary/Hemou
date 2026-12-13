@@ -49,6 +49,7 @@ public static class RetrievalServiceRegistration
         services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
         services.AddScoped<ICodeProjectionWriter, PostgresCodeProjectionWriter>();
         services.AddScoped<IOutboxConsumer, CodeKnowledgeOutboxConsumer>();
+        services.AddScoped<IOutboxConsumer, ApiContractsOutboxConsumer>();
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
         services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();
         services.AddScoped<IMetadataQueryReadStore, PostgresMetadataQueryReadStore>();

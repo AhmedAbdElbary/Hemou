@@ -5,3 +5,11 @@ ALTER TABLE retrieval.chunks
 CREATE INDEX IF NOT EXISTS ix_retrieval_chunks_api_specs_hnsw
     ON retrieval.chunks USING hnsw ((embedding::vector(768)) vector_cosine_ops)
     WHERE index_profile = 'api_specs' AND vector_dims(embedding) = 768;
+
+-- Latest applied ACL per API contract (no cross-schema FK); guards against out-of-order contract events.
+CREATE TABLE IF NOT EXISTS retrieval.api_contract_acls (
+    api_contract_id uuid PRIMARY KEY,
+    acl_version bigint NOT NULL CHECK (acl_version >= 1),
+    allowed_principals text[] NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
