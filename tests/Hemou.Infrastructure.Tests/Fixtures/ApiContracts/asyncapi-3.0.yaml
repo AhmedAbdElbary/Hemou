@@ -1,0 +1,30 @@
+asyncapi: 3.0.0
+info:
+  title: Shipping
+  version: 3.1.0
+channels:
+  shipments:
+    address: shipments.created
+    messages:
+      ShipmentCreated:
+        payload:
+          type: object
+          properties:
+            shipmentId:
+              type: string
+operations:
+  publishShipment:
+    action: send
+    channel:
+      $ref: '#/channels/shipments'
+    summary: Publish shipment
+    security:
+      - $ref: '#/components/securitySchemes/userPass'
+  consumeShipment:
+    action: receive
+    channel:
+      $ref: '#/channels/shipments'
+components:
+  securitySchemes:
+    userPass:
+      type: userPassword
