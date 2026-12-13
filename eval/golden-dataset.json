@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "questions": [
     {
       "id": "q-001",
@@ -1098,6 +1098,465 @@
       ],
       "expectedChunks": [],
       "expectedCitations": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-053",
+      "category": "Track-B-Api",
+      "query": "What request body fields does POST /api/v1/orders accept?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-054",
+      "category": "Track-B-Api",
+      "query": "Which security alternatives are required to call createOrder in order-api.yaml?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-055",
+      "category": "Track-B-Api",
+      "query": "What does GET /api/v1/orders/{id} return and which auth scheme does it inherit?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 1
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-056",
+      "category": "Track-B-Api",
+      "query": "What payload is published on the order.created AsyncAPI channel?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-057",
+      "category": "Track-B-Api",
+      "query": "What fields does the BillingService Charge RPC ChargeRequest message contain?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/billing-service/proto/billing.proto",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/billing-service/proto/billing.proto",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-058",
+      "category": "Track-B-Api",
+      "query": "Is authentication declared for GET /api/v1/inventory/{sku}?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/inventory-api.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/inventory-api.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-059",
+      "category": "Track-B-Code",
+      "query": "What is the maximum number of line items OrderValidator.Validate allows?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrderValidator.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrderValidator.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-060",
+      "category": "Track-B-Code",
+      "query": "What does OrdersController.CreateOrder return when validation fails?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-061",
+      "category": "Track-B-Code",
+      "query": "Which fields does chargeHandler require before calling BillingProcessor?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/billing-service/src/handlers/chargeHandler.ts",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/billing-service/src/handlers/chargeHandler.ts",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-062",
+      "category": "Track-B-Code",
+      "query": "What is the maximum order total enforced by OrderValidator?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrderValidator.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrderValidator.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-063",
+      "category": "Track-B-Routing",
+      "query": "What payload does POST /api/v1/orders expect and which C# handler validates it?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrderValidator.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrderValidator.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs",
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-064",
+      "category": "Track-B-Routing",
+      "query": "Which controller action implements GET /api/v1/orders/{id} and what does the contract return?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 1
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 1
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs",
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-065",
+      "category": "Track-B-Routing",
+      "query": "Which TypeScript handler processes charges described by the BillingService Charge RPC?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/billing-service/proto/billing.proto",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/billing-service/src/handlers/chargeHandler.ts",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/billing-service/proto/billing.proto",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/billing-service/src/handlers/chargeHandler.ts",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs",
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-066",
+      "category": "Track-B-Routing",
+      "query": "Which controller action persists the order before order.created is published?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs",
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-067",
+      "category": "Track-B-Routing",
+      "query": "Does OrdersController return the order_id field that the OpenAPI OrderCreated schema declares?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-api.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/src/Orders/OrdersController.cs",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "api_specs",
+        "code"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-068",
+      "category": "Track-B-ACL",
+      "query": "What request body does POST /api/v1/orders accept? (reader acl)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "expectedProfiles": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-069",
+      "category": "Track-B-ACL",
+      "query": "How does OrderValidator validate order totals? (reader acl)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "expectedProfiles": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-070",
+      "category": "Track-B-ACL",
+      "query": "What does the Charge RPC return? (reader acl)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "expectedProfiles": [],
       "shouldAbstain": true,
       "expectedUnauthorizedCount": 0
     }
