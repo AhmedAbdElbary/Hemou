@@ -6,4 +6,5 @@ public sealed record ChatRequest(
     string? DocumentType = null,
     string? Source = null,
     bool IncludeSuperseded = false,
-    string? Mode = null);
+    string? Mode = null,
+    IReadOnlyList<string>? Scopes = null);

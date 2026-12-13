@@ -16,7 +16,6 @@ public static class DependencyInjection
         services.AddScoped<IDomainEventDispatcher, InProcessDomainEventDispatcher>();
         services.AddScoped<DocumentChunkIndexingService>();
         services.AddScoped<IngestDocumentService>();
-        services.AddSingleton<IQueryRouter, DocsOnlyQueryRouter>();
         services.AddSingleton<RrfFusionRanker>();
         services.AddSingleton<IStructuredQuestionDetector, StructuredQuestionDetector>();
         services.AddSingleton<IConversationTokenEstimator, CharsPerTokenEstimator>();

@@ -73,7 +73,19 @@ public sealed class EfConversationRepository(
                             locator.Code.StartLine,
                             locator.Code.EndLine,
                             locator.Code.SymbolName,
-                            locator.Code.Citation));
+                            locator.Code.Citation),
+                    locator?.IndexProfile ?? (locator?.Code is not null ? "code" : "docs"),
+                    locator?.Api is null
+                        ? null
+                        : new ApiCitation(
+                            locator.Api.ContractId,
+                            locator.Api.RelativePath,
+                            locator.Api.CommitSha,
+                            locator.Api.OperationIdentifier,
+                            locator.Api.OperationKind,
+                            locator.Api.MethodOrDirection,
+                            locator.Api.PathOrTopic,
+                            locator.Api.Citation));
 
                 if (!citationsByMessage.TryGetValue(messageId, out var list))
                 {
@@ -153,7 +165,19 @@ public sealed class EfConversationRepository(
                             citation.Code.StartLine,
                             citation.Code.EndLine,
                             citation.Code.SymbolName,
-                            citation.Code.Citation)),
+                            citation.Code.Citation),
+                    citation.IndexProfile,
+                    citation.Api is null
+                        ? null
+                        : new StoredApiCitation(
+                            citation.Api.ContractId,
+                            citation.Api.RelativePath,
+                            citation.Api.CommitSha,
+                            citation.Api.OperationIdentifier,
+                            citation.Api.OperationKind,
+                            citation.Api.MethodOrDirection,
+                            citation.Api.PathOrTopic,
+                            citation.Api.Citation)),
                 JsonOptions);
 
             await using var cmd = new NpgsqlCommand(

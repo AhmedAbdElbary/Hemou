@@ -4,5 +4,9 @@ namespace Hemou.Application.Retrieval;
 
 public interface IQueryRouter
 {
-    QueryRoutingPlan Route(string query, RetrievalFilter? filter = null);
+    Task<QueryRoutingPlan> RouteAsync(
+        string query,
+        RetrievalFilter? filter,
+        IReadOnlyCollection<string>? scopeOverride,
+        CancellationToken cancellationToken = default);
 }

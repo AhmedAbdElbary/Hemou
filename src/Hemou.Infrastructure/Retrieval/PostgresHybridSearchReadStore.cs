@@ -137,7 +137,9 @@ public sealed class PostgresHybridSearchReadStore(
                  c.is_current_revision,
                  COALESCE(m.source, '') AS source,
                  (1.0 - (c.embedding::vector({dimensions}) <=> @query_vec)) AS score,
-                 c.code_locator::text AS code_locator_json
+                 c.code_locator::text AS code_locator_json,
+                 c.index_profile,
+                 c.api_locator::text AS api_locator_json
              FROM retrieval.chunks c
              LEFT JOIN retrieval.document_metadata m ON m.document_id = c.document_id
              WHERE c.index_profile = @index_profile
@@ -188,7 +190,9 @@ public sealed class PostgresHybridSearchReadStore(
                 c.is_current_revision,
                 COALESCE(m.source, '') AS source,
                 ts_rank_cd(c.tsv, websearch_to_tsquery(@fts_config::regconfig, @query_text))::double precision AS score,
-                c.code_locator::text AS code_locator_json
+                c.code_locator::text AS code_locator_json,
+                c.index_profile,
+                c.api_locator::text AS api_locator_json
             FROM retrieval.chunks c
             LEFT JOIN retrieval.document_metadata m ON m.document_id = c.document_id
             WHERE c.index_profile = @index_profile
@@ -274,12 +278,17 @@ public sealed class PostgresHybridSearchReadStore(
             var source = reader.GetString(9);
             var score = reader.IsDBNull(10) ? 0.0 : reader.GetDouble(10);
             var codeLocatorJson = reader.IsDBNull(11) ? null : reader.GetString(11);
+            var indexProfile = reader.GetString(12);
+            var apiLocatorJson = reader.IsDBNull(13) ? null : reader.GetString(13);
 
             var locator = JsonSerializer.Deserialize<ChunkLocator>(locatorJson, JsonOptions)
                 ?? new ChunkLocator();
             var codeLocator = string.IsNullOrWhiteSpace(codeLocatorJson)
                 ? null
                 : JsonSerializer.Deserialize<CodeChunkLocator>(codeLocatorJson, JsonOptions);
+            var apiLocator = string.IsNullOrWhiteSpace(apiLocatorJson)
+                ? null
+                : JsonSerializer.Deserialize<ApiChunkLocator>(apiLocatorJson, JsonOptions);
 
             results.Add(new RetrievalCandidate(
                 chunkId,
@@ -294,7 +303,9 @@ public sealed class PostgresHybridSearchReadStore(
                 source,
                 VectorScore: isVector ? score : null,
                 FtsScore: isVector ? null : score,
-                CodeLocator: codeLocator));
+                CodeLocator: codeLocator,
+                IndexProfile: indexProfile,
+                ApiLocator: apiLocator));
         }
 
         return results;

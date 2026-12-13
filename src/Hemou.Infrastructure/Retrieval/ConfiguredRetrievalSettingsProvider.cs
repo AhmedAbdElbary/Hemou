@@ -6,9 +6,14 @@ namespace Hemou.Infrastructure.Retrieval;
 public sealed class ConfiguredRetrievalSettingsProvider(
     IOptions<IndexProfileOptions> profileOptions,
     IOptions<RetrievalOptions> retrievalOptions,
-    IOptions<StructuredQueryOptions> structuredOptions) : IRetrievalSettingsProvider
+    IOptions<StructuredQueryOptions> structuredOptions,
+    IOptions<QueryRouterOptions> routerOptions) : IRetrievalSettingsProvider
 {
     public int GetStructuredMaxRows() => structuredOptions.Value.MaxRows;
+
+    public RouterBranchSettings GetRouterBranchSettings() =>
+        new(routerOptions.Value.MaxConcurrentBranches, routerOptions.Value.PerProfileCandidateLimit);
+
     public ProfileRetrievalSettings GetForProfile(string profileName)
     {
         if (string.IsNullOrWhiteSpace(profileName))

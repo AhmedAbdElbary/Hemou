@@ -7,4 +7,5 @@ public sealed record HybridSearchQuery(
     IReadOnlyCollection<string> CallerPrincipals,
     RetrievalFilterDto? Filter = null,
     int? TopK = null,
-    string? IndexProfile = null) : IQuery<HybridSearchResult>;
+    string? IndexProfile = null,
+    IReadOnlyList<string>? ScopeOverride = null) : IQuery<HybridSearchResult>;
