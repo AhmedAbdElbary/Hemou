@@ -10,6 +10,7 @@ import { sanitizeMarkdownToHtml } from '../../core/security/markdown-sanitizer';
 import { SourcePreviewDrawerComponent } from '../preview/source-preview-drawer/source-preview-drawer.component';
 import { ApprovalCardComponent } from '../approvals/approval-card/approval-card.component';
 import { CodeCitationsComponent } from '../code/code-citations/code-citations.component';
+import { ApiCitationsComponent } from '../contracts/api-citations/api-citations.component';
 import { ChatFilterBarComponent } from './chat-filter-bar/chat-filter-bar.component';
 import { CitationChipsComponent } from './citation-chips/citation-chips.component';
 import { ConversationSidebarComponent } from './conversation-sidebar/conversation-sidebar.component';
@@ -25,6 +26,7 @@ const REDACTED_MARKER = '[Content redacted: source access revoked]';
     ChatFilterBarComponent,
     CitationChipsComponent,
     CodeCitationsComponent,
+    ApiCitationsComponent,
     SourcePreviewDrawerComponent,
     ToolCallBadgeComponent,
     ApprovalCardComponent,
@@ -85,11 +87,15 @@ export class ChatComponent implements OnInit {
   }
 
   protected docCitations(message: ChatMessage): CitationEventDto[] {
-    return (message.citations ?? []).filter((c) => !c.code);
+    return (message.citations ?? []).filter((c) => !c.code && !c.api);
   }
 
   protected codeCitations(message: ChatMessage): CitationEventDto[] {
     return (message.citations ?? []).filter((c) => Boolean(c.code));
+  }
+
+  protected apiCitations(message: ChatMessage): CitationEventDto[] {
+    return (message.citations ?? []).filter((c) => !c.code && Boolean(c.api));
   }
 
   protected newChat(): void {

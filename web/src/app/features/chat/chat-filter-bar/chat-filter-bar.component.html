@@ -1,23 +1,17 @@
 <div class="filter-bar">
-  <div class="mode-toggle" role="group" [attr.aria-label]="i18n.t('chat.filters.mode')">
-    <button
-      type="button"
-      class="mode-btn"
-      [class.active]="currentMode() === 'docs'"
-      [attr.aria-pressed]="currentMode() === 'docs'"
-      data-testid="chat-mode-docs"
-      (click)="onModeChange('docs')">
-      {{ i18n.t('chat.filters.modeDocs') }}
-    </button>
-    <button
-      type="button"
-      class="mode-btn"
-      [class.active]="currentMode() === 'code'"
-      [attr.aria-pressed]="currentMode() === 'code'"
-      data-testid="chat-mode-code"
-      (click)="onModeChange('code')">
-      {{ i18n.t('chat.filters.modeCode') }}
-    </button>
+  <div class="scope-selector" role="group" [attr.aria-label]="i18n.t('chat.filters.scope')">
+    <span class="scope-label">{{ i18n.t('chat.filters.scope') }}:</span>
+    @for (opt of scopeOptions; track opt.scope) {
+      <button
+        type="button"
+        class="scope-chip"
+        [class.active]="isScopeSelected(opt.scope)"
+        [attr.aria-pressed]="isScopeSelected(opt.scope)"
+        [attr.data-testid]="'chat-scope-' + opt.scope"
+        (click)="onScopeToggle(opt.scope)">
+        {{ i18n.t(opt.labelKey) }}
+      </button>
+    }
   </div>
 
   <label class="filter-field">

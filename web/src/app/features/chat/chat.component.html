@@ -53,6 +53,9 @@
           @if (codeCitations(message).length) {
             <app-code-citations [citations]="codeCitations(message)" />
           }
+          @if (apiCitations(message).length) {
+            <app-api-citations [citations]="apiCitations(message)" />
+          }
           @if (message.role === 'assistant' && !message.isError && !(isStreaming() && $last)) {
             <app-feedback-buttons [messageId]="message.id" />
           }

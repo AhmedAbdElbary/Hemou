@@ -192,7 +192,7 @@ describe('ChatStreamService', () => {
     expect(caughtError).toBeInstanceOf(Error);
   });
 
-  it('sends mode=docs by default and mode=code when specified in filter', async () => {
+  it('sends scopes=["auto"] by default and the selected scopes instead of the legacy mode', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     globalThis.fetch = async (_input, init) => {
       bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -202,11 +202,16 @@ describe('ChatStreamService', () => {
     for await (const _ of service.stream('c1', 'hi')) {
       // drain
     }
-    for await (const _ of service.stream('c1', 'where is Validate?', undefined, { mode: 'code' })) {
+    for await (const _ of service.stream('c1', 'where is Validate?', undefined, { scopes: ['code', 'api_specs'] })) {
+      // drain
+    }
+    for await (const _ of service.stream('c1', 'hi', undefined, { scopes: ['auto', 'docs'] })) {
       // drain
     }
 
-    expect(bodies[0]['mode']).toBe('docs');
-    expect(bodies[1]['mode']).toBe('code');
+    expect(bodies[0]['scopes']).toEqual(['auto']);
+    expect(bodies[1]['scopes']).toEqual(['code', 'api_specs']);
+    expect(bodies[2]['scopes']).toEqual(['docs']);
+    expect(bodies.every((b) => !('mode' in b))).toBe(true);
   });
 });

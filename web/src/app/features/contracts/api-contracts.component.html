@@ -1,0 +1,206 @@
+<section class="contracts">
+  <header class="contracts-header">
+    <h1>{{ i18n.t('contracts.title') }}</h1>
+    <p class="contracts-subtitle">{{ i18n.t('contracts.subtitle') }}</p>
+  </header>
+
+  <div class="contracts-layout">
+    <aside class="contract-list-panel" [attr.aria-label]="i18n.t('contracts.list.heading')">
+      <form class="contract-filters" (submit)="applyFilters($event)">
+        <select
+          class="filter-select"
+          [value]="selectedKind()"
+          [attr.aria-label]="i18n.t('contracts.filters.kind')"
+          data-testid="contract-kind-filter"
+          (change)="onKindChange($event)">
+          <option value="">{{ i18n.t('contracts.filters.allKinds') }}</option>
+          @for (kind of kinds; track kind) {
+            <option [value]="kind">{{ i18n.t('contracts.kinds.' + kind) }}</option>
+          }
+        </select>
+        <input
+          type="search"
+          class="filter-input"
+          [value]="pathFilter()"
+          [placeholder]="i18n.t('contracts.filters.pathPlaceholder')"
+          [attr.aria-label]="i18n.t('contracts.filters.path')"
+          (input)="onPathInput($event)" />
+        <button type="submit" class="filter-btn">{{ i18n.t('contracts.filters.apply') }}</button>
+      </form>
+
+      <h2>{{ i18n.t('contracts.list.heading') }}</h2>
+      @if (listLoading()) {
+        <p class="muted">{{ i18n.t('contracts.list.loading') }}</p>
+      } @else if (listError()) {
+        <p class="error-banner" role="alert">{{ listError() }}</p>
+      } @else if (contracts().length === 0) {
+        <p class="muted">{{ i18n.t('contracts.list.empty') }}</p>
+      } @else {
+        <ul class="contract-list">
+          @for (c of contracts(); track c.id) {
+            <li>
+              <a
+                class="contract-item"
+                [class.selected]="selectedId() === c.id"
+                [routerLink]="['/contracts', c.id]"
+                [attr.data-contract-id]="c.id">
+                <span class="contract-top">
+                  <span class="kind-badge" [attr.data-kind]="c.contractKind">{{ i18n.t('contracts.kinds.' + c.contractKind) }}</span>
+                  <span class="contract-title">{{ c.title || c.relativePath }}</span>
+                </span>
+                <span class="contract-meta">{{ c.sourceName }} / {{ c.relativePath }}</span>
+                <span class="contract-meta">
+                  {{ c.specVersion }} · {{ c.operationCount }} {{ i18n.t('contracts.list.operations') }} · {{ shortSha(c.commitSha) }}
+                </span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+      <nav class="pager" [attr.aria-label]="i18n.t('contracts.pager.label')">
+        <button type="button" class="pager-btn" [disabled]="page() <= 1" (click)="goToPage(page() - 1)">
+          {{ i18n.t('contracts.pager.previous') }}
+        </button>
+        <span class="pager-status" data-testid="contracts-pager-status">
+          {{ i18n.t('contracts.pager.page') }} {{ page() }} / {{ totalPages() }} · {{ totalCount() }} {{ i18n.t('contracts.pager.total') }}
+        </span>
+        <button type="button" class="pager-btn" [disabled]="page() >= totalPages()" (click)="goToPage(page() + 1)">
+          {{ i18n.t('contracts.pager.next') }}
+        </button>
+      </nav>
+    </aside>
+
+    <section class="contract-detail" [attr.aria-label]="i18n.t('contracts.detail.heading')">
+      @if (detailLoading()) {
+        <p class="muted">{{ i18n.t('contracts.detail.loading') }}</p>
+      } @else if (detailError()) {
+        <div class="error-banner" role="alert" data-testid="contract-error">{{ detailError() }}</div>
+      } @else if (detail(); as d) {
+        <header class="detail-header">
+          <h2>
+            <span class="kind-badge" [attr.data-kind]="d.contractKind">{{ i18n.t('contracts.kinds.' + d.contractKind) }}</span>
+            {{ d.title || d.relativePath }}
+            @if (d.version) {
+              <span class="detail-version">v{{ d.version }}</span>
+            }
+          </h2>
+          <p class="contract-meta">
+            {{ d.sourceName }} / {{ d.relativePath }} · {{ d.specVersion }} · {{ i18n.t('contracts.detail.commit') }}
+            {{ shortSha(d.commitSha) }}
+          </p>
+        </header>
+
+        <section class="security-schemes">
+          <h3>{{ i18n.t('contracts.security.heading') }}</h3>
+          @if (d.securitySchemes.length === 0) {
+            <p class="muted">{{ i18n.t('contracts.security.none') }}</p>
+          } @else {
+            <table class="scheme-table">
+              <thead>
+                <tr>
+                  <th scope="col">{{ i18n.t('contracts.security.name') }}</th>
+                  <th scope="col">{{ i18n.t('contracts.security.type') }}</th>
+                  <th scope="col">{{ i18n.t('contracts.security.details') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (s of d.securitySchemes; track s.name) {
+                  <tr data-testid="security-scheme">
+                    <td><code>{{ s.name }}</code></td>
+                    <td>{{ s.rawType || s.type }}</td>
+                    <td>{{ schemeDetails(s) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </section>
+
+        @for (group of operationGroups(); track group.kind) {
+          <section class="operation-group" [attr.data-group]="group.kind">
+            <h3>{{ i18n.t(group.labelKey) }} ({{ group.operations.length }})</h3>
+            <ul class="operation-list">
+              @for (op of group.operations; track op.id) {
+                <li class="operation-card" [attr.data-operation]="op.identifier">
+                  <div class="operation-top">
+                    @switch (op.operationKind) {
+                      @case ('HttpEndpoint') {
+                        <span class="method-badge" [attr.data-method]="op.methodOrDirection">{{ op.methodOrDirection }}</span>
+                        <code class="operation-path">{{ op.pathOrTopic }}</code>
+                      }
+                      @case ('AsyncChannel') {
+                        <span class="direction-badge">{{ op.methodOrDirection || i18n.t('contracts.operations.channel') }}</span>
+                        <code class="operation-path">{{ op.pathOrTopic }}</code>
+                      }
+                      @case ('RpcMethod') {
+                        <span class="direction-badge">{{ i18n.t('contracts.operations.rpc') }}</span>
+                        <code class="operation-path">{{ op.pathOrTopic || op.identifier }}</code>
+                      }
+                      @default {
+                        <span class="direction-badge">{{ i18n.t('contracts.operations.message') }}</span>
+                        <code class="operation-path">{{ op.pathOrTopic || op.identifier }}</code>
+                      }
+                    }
+                  </div>
+                  <div class="operation-identifier">{{ op.identifier }}</div>
+                  @if (op.summary) {
+                    <p class="operation-summary">{{ op.summary }}</p>
+                  }
+
+                  <div class="effective-auth" data-testid="effective-auth" [attr.data-auth-kind]="authKind(op)">
+                    <span class="auth-label">{{ i18n.t('contracts.auth.label') }}:</span>
+                    @switch (authKind(op)) {
+                      @case ('anonymous') {
+                        <span class="auth-badge auth-anonymous">{{ i18n.t('contracts.auth.anonymous') }}</span>
+                      }
+                      @case ('requirements') {
+                        @for (alt of alternatives(op); track $index; let gi = $index) {
+                          @if (gi > 0) {
+                            <span class="auth-op auth-or">{{ i18n.t('contracts.auth.or') }}</span>
+                          }
+                          <span class="auth-group" data-testid="auth-alternative">
+                            @for (req of alt; track $index; let ri = $index) {
+                              @if (ri > 0) {
+                                <span class="auth-op auth-and">{{ i18n.t('contracts.auth.and') }}</span>
+                              }
+                              <span class="auth-req">
+                                <code>{{ req.scheme }}</code>
+                                @if (req.scopes.length) {
+                                  <span class="auth-scopes">[{{ req.scopes.join(', ') }}]</span>
+                                }
+                              </span>
+                            }
+                          </span>
+                        }
+                      }
+                      @default {
+                        <span class="auth-badge auth-unknown">{{ i18n.t('contracts.auth.unknown') }}</span>
+                      }
+                    }
+                  </div>
+
+                  @if (hasSchema(op.requestSchema)) {
+                    <details class="schema-viewer" data-testid="request-schema">
+                      <summary>{{ i18n.t('contracts.schema.request') }}</summary>
+                      <pre>{{ schemaJson(op.requestSchema) }}</pre>
+                    </details>
+                  }
+                  @if (hasSchema(op.responseSchema)) {
+                    <details class="schema-viewer" data-testid="response-schema">
+                      <summary>{{ i18n.t('contracts.schema.response') }}</summary>
+                      <pre>{{ schemaJson(op.responseSchema) }}</pre>
+                    </details>
+                  }
+                </li>
+              }
+            </ul>
+          </section>
+        } @empty {
+          <p class="muted">{{ i18n.t('contracts.operations.empty') }}</p>
+        }
+      } @else {
+        <p class="muted">{{ i18n.t('contracts.detail.empty') }}</p>
+      }
+    </section>
+  </div>
+</section>

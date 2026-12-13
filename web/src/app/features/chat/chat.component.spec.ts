@@ -109,7 +109,7 @@ describe('ChatComponent', () => {
     expect(query<HTMLButtonElement>('button.send')).not.toBeNull();
   });
 
-  it('sends selected code mode and renders code citations with CodeCitationsComponent', async () => {
+  it('sends selected code scope and renders code citations with CodeCitationsComponent', async () => {
     let capturedFilter: ChatFilterOptions | undefined;
     vi.spyOn(service, 'stream').mockImplementation(async function* (
       _cid,
@@ -140,7 +140,7 @@ describe('ChatComponent', () => {
       yield { type: 'done' };
     });
 
-    query<HTMLButtonElement>('[data-testid="chat-mode-code"]')!.click();
+    query<HTMLButtonElement>('[data-testid="chat-scope-code"]')!.click();
     await fixture.whenStable();
 
     const textarea = query<HTMLTextAreaElement>('textarea')!;
@@ -154,10 +154,71 @@ describe('ChatComponent', () => {
       expect(query('.code-citation-chip')).not.toBeNull();
     });
 
-    expect(capturedFilter?.mode).toBe('code');
+    expect(capturedFilter?.scopes).toEqual(['code']);
     expect(query('.code-citation-chip')?.textContent).toContain(
       'order-service · src/Orders/OrderValidator.cs:L14-L42 · a1b2c3d',
     );
+    expect(query('.code-citation-chip [data-testid="profile-badge"]')?.textContent).toBe('Code');
     expect(query('.citation-chip')).toBeNull();
+  });
+
+  it('defaults to Auto scope and renders profile-badged api, code, and docs citations', async () => {
+    let capturedFilter: ChatFilterOptions | undefined;
+    vi.spyOn(service, 'stream').mockImplementation(async function* (_cid, _msg, _sig, filter) {
+      capturedFilter = filter;
+      yield { type: 'delta', content: 'POST /api/v1/orders expects CreateOrderRequest.' };
+      yield {
+        type: 'citation',
+        citation: {
+          chunkId: 'c-api-1',
+          documentId: 'contract-1',
+          title: 'order-api.yaml',
+          quoteSnippet: 'POST /api/v1/orders',
+          indexProfile: 'api_specs',
+          api: {
+            contractId: 'contract-1',
+            relativePath: 'contracts/order-api.yaml',
+            commitSha: 'a1b2c3d4e5f6',
+            operationIdentifier: 'createOrder',
+            operationKind: 'HttpEndpoint',
+            methodOrDirection: 'POST',
+            pathOrTopic: '/api/v1/orders',
+            citation: 'order-service/contracts/order-api.yaml#createOrder@a1b2c3d4e5f6',
+          },
+        },
+      };
+      yield {
+        type: 'citation',
+        citation: {
+          chunkId: 'c-doc-1',
+          documentId: 'doc-1',
+          title: 'Ordering Guide',
+          quoteSnippet: 'Orders are validated.',
+          indexProfile: 'docs',
+        },
+      };
+      yield { type: 'done' };
+    });
+
+    expect(query('[data-testid="chat-scope-auto"]')?.getAttribute('aria-pressed')).toBe('true');
+
+    const textarea = query<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'What payload does POST /api/v1/orders expect?';
+    textarea.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    query<HTMLButtonElement>('button.send')!.click();
+
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(query('.api-citation-chip')).not.toBeNull();
+    });
+
+    expect(capturedFilter?.scopes ?? ['auto']).toEqual(['auto']);
+    const apiChip = query<HTMLAnchorElement>('.api-citation-chip')!;
+    expect(apiChip.textContent).toContain('POST /api/v1/orders · contracts/order-api.yaml');
+    expect(apiChip.getAttribute('href')).toBe('/contracts/contract-1');
+    expect(apiChip.querySelector('[data-testid="profile-badge"]')?.textContent).toBe('API Specs');
+    expect(query('.citation-chip [data-testid="profile-badge"]')?.textContent).toBe('Docs');
+    expect(fixture.nativeElement.querySelectorAll('.citation-chip')).toHaveLength(1);
   });
 });

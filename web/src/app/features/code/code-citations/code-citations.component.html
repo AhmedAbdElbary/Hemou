@@ -10,7 +10,7 @@
           [attr.data-citation]="formatCanonicalCitation(item.code)"
           [attr.title]="formatCanonicalCitation(item.code)"
           [attr.aria-label]="i18n.t('code.citations.openPreview') + ': ' + formatCanonicalCitation(item.code)">
-          {{ formatChipLabel(item.code, idx) }}
+          <app-profile-badge [citation]="item.citation" />{{ formatChipLabel(item.code, idx) }}
         </a>
       }
     </div>

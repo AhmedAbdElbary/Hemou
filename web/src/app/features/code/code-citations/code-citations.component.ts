@@ -2,10 +2,11 @@ import { Component, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CitationEventDto, CodeCitationDto } from '../../../core/chat/chat-stream-event';
 import { I18nService } from '../../../core/i18n/i18n.service';
+import { ProfileBadgeComponent } from '../../chat/profile-badge/profile-badge.component';
 
 @Component({
   selector: 'app-code-citations',
-  imports: [RouterLink],
+  imports: [RouterLink, ProfileBadgeComponent],
   templateUrl: './code-citations.component.html',
   styleUrl: './code-citations.component.css',
 })
@@ -14,10 +15,10 @@ export class CodeCitationsComponent {
 
   readonly citations = input<CitationEventDto[]>([]);
 
-  protected codeItems(): { chunkId: string; code: CodeCitationDto }[] {
+  protected codeItems(): { chunkId: string; code: CodeCitationDto; citation: CitationEventDto }[] {
     return this.citations()
       .filter((c): c is CitationEventDto & { code: CodeCitationDto } => Boolean(c.code))
-      .map((c) => ({ chunkId: c.chunkId, code: c.code }));
+      .map((c) => ({ chunkId: c.chunkId, code: c.code, citation: c }));
   }
 
   protected formatChipLabel(code: CodeCitationDto, index: number): string {
