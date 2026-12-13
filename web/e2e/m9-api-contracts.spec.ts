@@ -152,6 +152,8 @@ test('M9: Engineer browses API contracts and follows a routed API citation from 
   const apiChip = page.locator('.api-citation-chip');
   await expect(apiChip.getByTestId('profile-badge')).toHaveText('API Specs');
   await expect(page.locator('.code-citation-chip').getByTestId('profile-badge')).toHaveText('Code');
+  await expect(apiChip).toHaveText(/^\s*API Specs\[1\] POST \/api\/v1\/orders/);
+  await expect(page.locator('.code-citation-chip')).toHaveText(/^\s*Code\[2\] order-service/);
 
   await apiChip.click();
   await expect(page).toHaveURL(new RegExp(`/contracts/${CONTRACT_ID}$`));

@@ -190,6 +190,25 @@ describe('ChatComponent', () => {
       yield {
         type: 'citation',
         citation: {
+          chunkId: 'c-code-1',
+          documentId: 'cu-1',
+          title: 'OrderValidator.cs',
+          quoteSnippet: 'public ValidationResult Validate(Order order)',
+          indexProfile: 'code',
+          code: {
+            repositoryName: 'order-service',
+            relativePath: 'src/Orders/OrderValidator.cs',
+            commitSha: 'a1b2c3d4e5f6',
+            startLine: 2,
+            endLine: 3,
+            symbolName: 'Validate',
+            citation: 'order-service/src/Orders/OrderValidator.cs:L2-L3@a1b2c3d4e5f6',
+          },
+        },
+      };
+      yield {
+        type: 'citation',
+        citation: {
           chunkId: 'c-doc-1',
           documentId: 'doc-1',
           title: 'Ordering Guide',
@@ -220,5 +239,8 @@ describe('ChatComponent', () => {
     expect(apiChip.querySelector('[data-testid="profile-badge"]')?.textContent).toBe('API Specs');
     expect(query('.citation-chip [data-testid="profile-badge"]')?.textContent).toBe('Docs');
     expect(fixture.nativeElement.querySelectorAll('.citation-chip')).toHaveLength(1);
+    expect(apiChip.textContent?.trim()).toMatch(/^API Specs\[1\] /);
+    expect(query('.code-citation-chip')?.textContent?.trim()).toMatch(/^Code\[2\] /);
+    expect(query('.citation-chip')?.textContent?.trim()).toMatch(/^Docs\[3\] · Ordering Guide/);
   });
 });

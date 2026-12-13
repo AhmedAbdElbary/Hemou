@@ -13,10 +13,11 @@ export class CitationChipsComponent {
   protected readonly i18n = inject(I18nService);
 
   readonly citations = input<CitationEventDto[]>([]);
+  readonly citationNumbers = input<number[]>([]);
   readonly citationSelected = output<CitationEventDto>();
 
   protected formatLabel(c: CitationEventDto, index: number): string {
-    const parts = [`[${index + 1}]`, c.title];
+    const parts = [`[${this.citationNumbers()[index] ?? index + 1}]`, c.title];
     if (c.docNumber) {
       parts.push(c.docNumber);
     }

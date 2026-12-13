@@ -14,15 +14,17 @@ export class ApiCitationsComponent {
   protected readonly i18n = inject(I18nService);
 
   readonly citations = input<CitationEventDto[]>([]);
+  readonly citationNumbers = input<number[]>([]);
 
   protected readonly apiItems = computed(() =>
     this.citations()
-      .filter((c): c is CitationEventDto & { api: ApiCitationDto } => Boolean(c.api))
-      .map((c) => ({ chunkId: c.chunkId, api: c.api, citation: c })),
+      .map((c, i) => ({ citation: c, number: this.citationNumbers()[i] ?? i + 1 }))
+      .filter((x): x is { citation: CitationEventDto & { api: ApiCitationDto }; number: number } => Boolean(x.citation.api))
+      .map((x) => ({ chunkId: x.citation.chunkId, api: x.citation.api, citation: x.citation, number: x.number })),
   );
 
-  protected formatChipLabel(api: ApiCitationDto, index: number): string {
+  protected formatChipLabel(api: ApiCitationDto, number: number): string {
     const target = [api.methodOrDirection, api.pathOrTopic].filter((p) => Boolean(p)).join(' ');
-    return `[${index + 1}] ${target || api.operationIdentifier} · ${api.relativePath}`;
+    return `[${number}] ${target || api.operationIdentifier} · ${api.relativePath}`;
   }
 }

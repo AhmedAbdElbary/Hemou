@@ -98,6 +98,11 @@ export class ChatComponent implements OnInit {
     return (message.citations ?? []).filter((c) => !c.code && Boolean(c.api));
   }
 
+  protected citationNumbers(message: ChatMessage, subset: CitationEventDto[]): number[] {
+    const all = message.citations ?? [];
+    return subset.map((c) => all.indexOf(c) + 1);
+  }
+
   protected newChat(): void {
     this.streamGeneration++;
     this.stop();

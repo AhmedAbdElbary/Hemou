@@ -2,7 +2,7 @@
   <div class="code-citations" role="region" [attr.aria-label]="i18n.t('code.citations.heading')">
     <span class="code-citations-label">{{ i18n.t('code.citations.heading') }}:</span>
     <div class="code-chips">
-      @for (item of codeItems(); track item.chunkId; let idx = $index) {
+      @for (item of codeItems(); track item.chunkId) {
         <a
           class="code-citation-chip"
           [routerLink]="previewCommands(item.code)"
@@ -10,7 +10,7 @@
           [attr.data-citation]="formatCanonicalCitation(item.code)"
           [attr.title]="formatCanonicalCitation(item.code)"
           [attr.aria-label]="i18n.t('code.citations.openPreview') + ': ' + formatCanonicalCitation(item.code)">
-          <app-profile-badge [citation]="item.citation" />{{ formatChipLabel(item.code, idx) }}
+          <app-profile-badge [citation]="item.citation" />{{ formatChipLabel(item.code, item.number) }}
         </a>
       }
     </div>
