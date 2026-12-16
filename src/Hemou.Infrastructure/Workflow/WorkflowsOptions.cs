@@ -19,7 +19,4 @@ public sealed class WorkflowsOptions
 
     [Range(5, 3600)]
     public int ExpirySweepIntervalSeconds { get; init; } = 60;
-
-    [Range(1, 86400)]
-    public int StaleDispatchTimeoutSeconds { get; init; } = 120;
 }

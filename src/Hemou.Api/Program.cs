@@ -120,28 +120,22 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-var runtimeOptions = app.Services.GetRequiredService<IOptions<RuntimeOptions>>().Value;
-if (runtimeOptions.RunsApi)
-{
-    app.MapIdentityEndpoints();
-    app.MapIngestionEndpoints();
-    app.MapKnowledgeEndpoints();
-    app.MapCodeEndpoints();
-    app.MapApiContractEndpoints();
-    app.MapGraphEndpoints();
-    app.MapReviewEndpoints();
-    app.MapConversationEndpoints();
-    app.MapApprovalEndpoints();
-    app.MapAuditEndpoints();
-    app.MapEvaluationEndpoints();
-    app.MapAdminEndpoints();
-    app.MapPrivacyEndpoints();
-}
-
+app.MapIdentityEndpoints();
+app.MapIngestionEndpoints();
+app.MapKnowledgeEndpoints();
+app.MapCodeEndpoints();
+app.MapApiContractEndpoints();
+app.MapGraphEndpoints();
+app.MapReviewEndpoints();
+app.MapConversationEndpoints();
+app.MapApprovalEndpoints();
+app.MapAuditEndpoints();
+app.MapEvaluationEndpoints();
+app.MapAdminEndpoints();
+app.MapPrivacyEndpoints();
 app.MapHealthEndpoints();
 
 ProductionConfigStartupValidator.EnsureValid(app.Configuration, app.Environment, app.Logger);
-_ = app.Services.GetRequiredService<IOptions<CachingOptions>>().Value;
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
     app.Services.GetRequiredService<DbMigrationRunner>().RunMigrations();

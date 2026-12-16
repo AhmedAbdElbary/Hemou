@@ -10,14 +10,8 @@ namespace Hemou.Infrastructure.Workflow;
 public sealed class ApprovalExpirySweepService(
     IServiceScopeFactory scopeFactory,
     IOptions<WorkflowsOptions> options,
-    ILogger<ApprovalExpirySweepService> logger,
-    TimeProvider? timeProvider = null) : BackgroundService
+    ILogger<ApprovalExpirySweepService> logger) : BackgroundService
 {
-    private const string StaleDispatchPauseReason =
-        "Dispatch remained pending past the stale dispatch timeout; approver reauthorization required.";
-
-    private TimeProvider Clock => timeProvider ?? TimeProvider.System;
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var interval = TimeSpan.FromSeconds(Math.Max(5, options.Value.ExpirySweepIntervalSeconds));
@@ -42,59 +36,41 @@ public sealed class ApprovalExpirySweepService(
 
     public async Task<int> SweepOnceAsync(CancellationToken cancellationToken)
     {
-        var now = Clock.GetUtcNow();
+        using var scope = scopeFactory.CreateScope();
+        var repo = scope.ServiceProvider.GetService<IApprovalRequestRepository>();
+        if (repo is null)
+            return 0;
+
+        var broadcaster = scope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
+        var now = DateTimeOffset.UtcNow;
         var expiredCount = 0;
 
-        using (var scope = scopeFactory.CreateScope())
+        var candidates = new List<ApprovalRequest>();
+        candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.Pending, cancellationToken));
+        candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.ReconfirmationRequired, cancellationToken));
+        candidates.AddRange((await repo.ListByStatusAsync(ApprovalStatus.AwaitingReauthorization, cancellationToken))
+            .Where(a => a.DispatchAttemptedAtUtc is null));
+
+        foreach (var approval in candidates)
         {
-            var repo = scope.ServiceProvider.GetService<IApprovalRequestRepository>();
-            if (repo is null)
-                return 0;
+            if (now < approval.ExpiresAtUtc)
+                continue;
 
-            var broadcaster = scope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
+            approval.MarkExpired(now);
+            await repo.UpdateAsync(approval, cancellationToken);
+            expiredCount++;
 
-            var candidates = new List<ApprovalRequest>();
-            candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.Pending, cancellationToken));
-            candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.ReconfirmationRequired, cancellationToken));
-            candidates.AddRange((await repo.ListByStatusAsync(ApprovalStatus.AwaitingReauthorization, cancellationToken))
-                .Where(a => a.DispatchAttemptedAtUtc is null));
-
-            foreach (var approval in candidates)
-            {
-                if (now < approval.ExpiresAtUtc)
-                    continue;
-
-                approval.MarkExpired(now);
-                await repo.UpdateAsync(approval, cancellationToken);
-                expiredCount++;
-
-                broadcaster?.Publish(new ApprovalStatusChangedEvent(
-                    $"{approval.Id.Value:N}:{approval.RowVersion}:{now.ToUnixTimeMilliseconds()}",
-                    approval.Id.Value,
-                    approval.WorkflowRunId.Value,
-                    approval.ToolName,
-                    approval.TargetResource,
-                    approval.Status.ToString(),
-                    approval.RequesterPrincipal.ToString(),
-                    approval.InvolvedDocumentIds,
-                    now));
-            }
+            broadcaster?.Publish(new ApprovalStatusChangedEvent(
+                $"{approval.Id.Value:N}:{approval.RowVersion}:{now.ToUnixTimeMilliseconds()}",
+                approval.Id.Value,
+                approval.WorkflowRunId.Value,
+                approval.ToolName,
+                approval.TargetResource,
+                approval.Status.ToString(),
+                approval.RequesterPrincipal.ToString(),
+                approval.InvolvedDocumentIds,
+                now));
         }
-
-        var staleThreshold = TimeSpan.FromSeconds(Math.Max(1, options.Value.StaleDispatchTimeoutSeconds));
-        await WorkflowRecoveryOperations.RecoverDispatchPendingAsync(
-            scopeFactory,
-            now,
-            staleThreshold,
-            StaleDispatchPauseReason,
-            logger,
-            cancellationToken);
-
-        await WorkflowRecoveryOperations.FinalizeStrandedExecutedRunsAsync(
-            scopeFactory,
-            now,
-            logger,
-            cancellationToken);
 
         return expiredCount;
     }

@@ -1,7 +1,6 @@
 using Hemou.Application.Workflow;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Workflow;
-using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Workflow.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -16,8 +15,6 @@ public static class WorkflowServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
-
         services.AddOptions<ToolsOptions>()
             .Bind(configuration.GetSection(ToolsOptions.SectionName))
             .ValidateDataAnnotations()
@@ -40,15 +37,10 @@ public static class WorkflowServiceRegistration
         services.AddSingleton<IUserToolRateLimiter, SlidingWindowUserToolRateLimiter>();
         services.AddSingleton<ITokenLifetimeInspector, JwtTokenLifetimeInspector>();
         services.AddSingleton<IApprovalEventBroadcaster, InMemoryApprovalEventBroadcaster>();
-        services.AddSingleton<IApprovalDispatchLeaseProvider, PostgresApprovalDispatchLeaseProvider>();
         services.AddSingleton<IWorkflowRunner, AgentFrameworkWorkflowRunner>();
-
-        if (runtime.RunsWorker)
-        {
-            services.AddHostedService<WorkflowStartupRecoveryHostedService>();
-            services.AddSingleton<ApprovalExpirySweepService>();
-            services.AddHostedService(sp => sp.GetRequiredService<ApprovalExpirySweepService>());
-        }
+        services.AddHostedService<WorkflowStartupRecoveryHostedService>();
+        services.AddSingleton<ApprovalExpirySweepService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ApprovalExpirySweepService>());
 
         var mode = configuration.GetSection(ToolsOptions.SectionName)
             .GetValue<string>(nameof(ToolsOptions.TokenForwardingMode)) ?? "PassThrough";
