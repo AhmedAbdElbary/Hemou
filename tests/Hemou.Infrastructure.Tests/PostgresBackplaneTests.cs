@@ -1,6 +1,8 @@
+using System.Text.Json;
 using Dapper;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Application.Workflow;
 using Hemou.Domain.Workflow;
 using Hemou.Infrastructure.Ai;
@@ -8,6 +10,7 @@ using Hemou.Infrastructure.Audit;
 using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Deployment;
+using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
 using Hemou.Infrastructure.Workflow;
@@ -22,8 +25,10 @@ namespace Hemou.Infrastructure.Tests;
 [Collection(PostgresCollection.Name)]
 public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
 {
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
     [Fact]
-    public async Task CacheEpochBackplane_CommitOnSplitHost_InvalidatesCacheOnListenerHost_AndFailsClosedWhenDisconnected()
+    public async Task CacheEpochBackplane_AuthoritativeDbEpochFencesImmediately_DoesNotEvictOnUnrelatedCommits_AndCoversCodeAndApiConsumers()
     {
         await using var readerHost = BuildHost("All", retrievalCacheEnabled: true);
         await using var writerHost = BuildHost("Worker", retrievalCacheEnabled: false);
@@ -31,6 +36,7 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
         var cache = readerHost.GetRequiredService<IRetrievalCache>();
         var backplaneState = readerHost.GetRequiredService<IPostgresBackplaneState>();
         var listener = readerHost.GetRequiredService<PostgresBackplaneListener>();
+        var epochStore = readerHost.GetRequiredService<IRetrievalCacheEpochStore>();
         var sample = new HybridSearchResult([], false, false, false);
 
         // Before listener starts, backplane is enabled and disconnected -> cache fails closed
@@ -47,32 +53,114 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
             Assert.True(cache.TrySet("q1", ["group:eng"], "f", "docs", "embed", "1024:1", cache.CurrentEpoch, sample));
             Assert.True(cache.TryGet("q1", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
 
-            // A rolled-back transaction on the writer host MUST NOT notify or invalidate readerHost's cache
-            using (var rollbackScope = writerHost.CreateScope())
-            {
-                var uow = rollbackScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                var notifier = rollbackScope.ServiceProvider.GetRequiredService<IPostgresBackplaneNotifier>();
-                await uow.BeginAsync();
-                await notifier.NotifyAsync(PostgresBackplaneChannels.CacheEpoch, "rolled-back");
-                await uow.RollbackAsync();
-            }
+            var epochBeforeUnrelated = await epochStore.ReadCommittedEpochAsync();
 
-            await Task.Delay(250);
-            Assert.True(cache.TryGet("q1", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
-
-            // A committed UoW on the split Worker host emits pg_notify('hemou_cache_epoch', ...) and invalidates readerHost's cache
-            var epochBeforeCommit = cache.CurrentEpoch;
-            using (var commitScope = writerHost.CreateScope())
+            // (1) Unrelated UoW commit (e.g. chat turn / empty ingestion poll) MUST NOT advance epoch or evict cache
+            using (var unrelatedScope = writerHost.CreateScope())
             {
-                var uow = commitScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var uow = unrelatedScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
                 await uow.BeginAsync();
                 await uow.CommitAsync();
             }
 
-            await WaitUntilAsync(() => cache.CurrentEpoch > epochBeforeCommit, TimeSpan.FromSeconds(5));
-            Assert.False(cache.TryGet("q1", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
+            await Task.Delay(200);
+            Assert.Equal(epochBeforeUnrelated, await epochStore.ReadCommittedEpochAsync());
+            Assert.True(cache.TryGet("q1", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
 
-            // Re-populate cache, then stop listener -> cache immediately fails closed again
+            // (2) Rolled-back retrieval mutation MUST NOT advance epoch or evict cache
+            using (var rollbackScope = writerHost.CreateScope())
+            {
+                var uow = rollbackScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var tracker = rollbackScope.ServiceProvider.GetRequiredService<IRetrievalCacheMutationTracker>();
+                await uow.BeginAsync();
+                tracker.MarkDirty("rolled-back-acl");
+                await uow.RollbackAsync();
+            }
+
+            await Task.Delay(200);
+            Assert.Equal(epochBeforeUnrelated, await epochStore.ReadCommittedEpochAsync());
+            Assert.True(cache.TryGet("q1", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
+
+            // (3) Committed retrieval/ACL mutation advances authoritative DB epoch -> ZERO stale-hit window (immediate miss!)
+            using (var commitScope = writerHost.CreateScope())
+            {
+                var uow = commitScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var tracker = commitScope.ServiceProvider.GetRequiredService<IRetrievalCacheMutationTracker>();
+                await uow.BeginAsync();
+                tracker.MarkDirty("admin-source-upsert");
+                await uow.CommitAsync();
+            }
+
+            // Immediately fenced by authoritative DB epoch without even waiting for NOTIFY delivery
+            Assert.False(cache.TryGet("q1", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
+            Assert.True((await epochStore.ReadCommittedEpochAsync()) > epochBeforeUnrelated);
+
+            // (4) CodeKnowledgeOutboxConsumer advancing projection/ACL invalidates cache immediately
+            Assert.True(cache.TrySet("q-code", ["group:eng"], "f", "code", "embed", "1024:1", cache.CurrentEpoch, sample));
+            Assert.True(cache.TryGet("q-code", ["group:eng"], "f", "code", "embed", "1024:1", out _));
+
+            using (var codeScope = writerHost.CreateScope())
+            {
+                var codeConsumer = codeScope.ServiceProvider.GetServices<IOutboxConsumer>()
+                    .OfType<CodeKnowledgeOutboxConsumer>()
+                    .Single();
+                var aclEvent = new RepositoryAclChangedV1(
+                    Guid.NewGuid(),
+                    DateTimeOffset.UtcNow,
+                    "user:admin",
+                    Guid.NewGuid().ToString("N"),
+                    Guid.NewGuid(),
+                    "test-repo",
+                    "fp-1",
+                    ["group:admin"],
+                    [],
+                    AclVersion: 1);
+                await codeConsumer.ConsumeAsync(new OutboxMessageRecord(
+                    1,
+                    aclEvent.EventId,
+                    aclEvent.OccurredAtUtc,
+                    RepositoryAclChangedV1.EventTypeName,
+                    1,
+                    JsonSerializer.Serialize(aclEvent, WebJson),
+                    aclEvent.CorrelationId,
+                    0));
+            }
+
+            Assert.False(cache.TryGet("q-code", ["group:eng"], "f", "code", "embed", "1024:1", out _));
+
+            // (5) ApiContractsOutboxConsumer advancing ACL invalidates cache immediately
+            Assert.True(cache.TrySet("q-api", ["group:eng"], "f", "api_specs", "embed", "1024:1", cache.CurrentEpoch, sample));
+            Assert.True(cache.TryGet("q-api", ["group:eng"], "f", "api_specs", "embed", "1024:1", out _));
+
+            using (var apiScope = writerHost.CreateScope())
+            {
+                var apiConsumer = apiScope.ServiceProvider.GetServices<IOutboxConsumer>()
+                    .OfType<ApiContractsOutboxConsumer>()
+                    .Single();
+                var apiAclEvent = new ApiContractAclChangedV1(
+                    Guid.NewGuid(),
+                    DateTimeOffset.UtcNow,
+                    "user:admin",
+                    Guid.NewGuid().ToString("N"),
+                    Guid.NewGuid(),
+                    "test-api",
+                    [Guid.NewGuid()],
+                    ["group:admin"],
+                    AclVersion: 1);
+                await apiConsumer.ConsumeAsync(new OutboxMessageRecord(
+                    2,
+                    apiAclEvent.EventId,
+                    apiAclEvent.OccurredAtUtc,
+                    ApiContractAclChangedV1.EventTypeName,
+                    1,
+                    JsonSerializer.Serialize(apiAclEvent, WebJson),
+                    apiAclEvent.CorrelationId,
+                    0));
+            }
+
+            Assert.False(cache.TryGet("q-api", ["group:eng"], "f", "api_specs", "embed", "1024:1", out _));
+
+            // (6) Re-populate cache, then stop listener -> cache immediately fails closed again
             Assert.True(cache.TrySet("q2", ["group:eng"], "f", "docs", "embed", "1024:1", cache.CurrentEpoch, sample));
             Assert.True(cache.TryGet("q2", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
 
@@ -88,7 +176,7 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
     }
 
     [Fact]
-    public async Task ApprovalEventsBackplane_WorkerExpiryAndRecovery_ReachApiBroadcasterSubscriber()
+    public async Task ApprovalEventsBackplane_WorkerExpiryAndRecovery_ReachApiBroadcasterWithDeterministicEventIds()
     {
         await using var apiHost = BuildHost("Api", retrievalCacheEnabled: false);
         await using var workerHost = BuildHost("Worker", retrievalCacheEnabled: false);
@@ -161,7 +249,6 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
                     }
                 }, CancellationToken.None);
 
-                // Give the subscription channel a moment to register before Worker sweeps
                 await Task.Delay(100);
 
                 var workerSweep = workerHost.GetRequiredService<ApprovalExpirySweepService>();
@@ -173,7 +260,10 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
                 try { await subscriberTask; } catch (OperationCanceledException) { }
 
                 Assert.Equal("Expired", received[expiredApprovalId].Status);
+                Assert.Equal($"{expiredApprovalId:N}:2", received[expiredApprovalId].EventId);
+
                 Assert.Equal("AwaitingReauthorization", received[staleApprovalId].Status);
+                Assert.Equal($"{staleApprovalId:N}:3", received[staleApprovalId].EventId);
             }
             finally
             {
@@ -187,6 +277,98 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
         finally
         {
             await apiListener.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task ApprovalEventsBackplane_ReconnectReconcilesMissedTransitions_WithDeterministicEventIds()
+    {
+        await using var apiHost = BuildHost("Api", retrievalCacheEnabled: false);
+        await using var workerHost = BuildHost("Worker", retrievalCacheEnabled: false);
+
+        var apiListener = apiHost.GetRequiredService<PostgresBackplaneListener>();
+        var apiBackplaneState = apiHost.GetRequiredService<IPostgresBackplaneState>();
+        var apiBroadcaster = apiHost.GetRequiredService<IApprovalEventBroadcaster>();
+
+        await apiListener.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => apiBackplaneState.IsConnected, TimeSpan.FromSeconds(10));
+
+        // Disconnect API listener while SSE subscriber stays attached
+        await apiListener.StopAsync(CancellationToken.None);
+        Assert.False(apiBackplaneState.IsConnected);
+
+        var missedRunId = Guid.NewGuid();
+        var missedApprovalId = Guid.NewGuid();
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO workflow.workflow_runs
+                    (id, conversation_id, requester_principal, involved_document_ids, status, serialized_agent_state, created_at, updated_at, row_version)
+                VALUES
+                    (@RunId, @ConvId, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{}'::jsonb, now() - interval '20 minutes', now() - interval '20 minutes', 1);
+
+                INSERT INTO workflow.approval_requests
+                    (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, approver_principal, status, idempotency_key, payload_hash, execution_intent_recorded_at, expires_at, decided_at, created_at, row_version)
+                VALUES
+                    (@ApprovalId, @RunId, 'create_change_request', 'P-303', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'user:approver-1', 'DispatchPending', @Idem, @Hash, now() - interval '10 minutes', now() + interval '1 hour', now() - interval '10 minutes', now() - interval '20 minutes', 2);
+                """,
+                new
+                {
+                    RunId = missedRunId,
+                    ConvId = Guid.NewGuid(),
+                    ApprovalId = missedApprovalId,
+                    Idem = Guid.NewGuid().ToString("N"),
+                    Hash = new string('d', 64)
+                });
+        }
+
+        try
+        {
+            using var subCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            ApprovalStatusChangedEvent? reconciledEvent = null;
+            var receivedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var subscriberTask = Task.Run(async () =>
+            {
+                await foreach (var evt in apiBroadcaster.SubscribeAsync(null, subCts.Token))
+                {
+                    if (evt.ApprovalId == missedApprovalId)
+                    {
+                        reconciledEvent = evt;
+                        receivedTcs.TrySetResult();
+                        break;
+                    }
+                }
+            }, CancellationToken.None);
+
+            await Task.Delay(100);
+
+            // Worker sweeps while API listener is disconnected -> NOTIFY is missed
+            var workerSweep = workerHost.GetRequiredService<ApprovalExpirySweepService>();
+            await workerSweep.SweepOnceAsync(CancellationToken.None);
+
+            // Reconnect API listener -> OnReconnectedAsync must reconcile missed transition
+            await apiListener.StartAsync(CancellationToken.None);
+            await WaitUntilAsync(() => apiBackplaneState.IsConnected, TimeSpan.FromSeconds(10));
+
+            await receivedTcs.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            await subCts.CancelAsync();
+            try { await subscriberTask; } catch (OperationCanceledException) { }
+
+            Assert.NotNull(reconciledEvent);
+            Assert.Equal("AwaitingReauthorization", reconciledEvent!.Status);
+            Assert.Equal($"{missedApprovalId:N}:3", reconciledEvent.EventId);
+        }
+        finally
+        {
+            await apiListener.StopAsync(CancellationToken.None);
+            await using var cleanupConn = new NpgsqlConnection(postgres.ConnectionString);
+            await cleanupConn.OpenAsync();
+            await cleanupConn.ExecuteAsync(
+                "DELETE FROM workflow.workflow_runs WHERE id = @Id;",
+                new { Id = missedRunId });
         }
     }
 
@@ -229,6 +411,7 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
         services.AddHemouAi(config);
         services.AddHemouRetrieval(config);
         services.AddHemouWorkflow(config);
+        services.AddSingleton<Hemou.Application.Knowledge.Contracts.ITextTokenCounter, SimpleWordTokenCounter>();
         return services.BuildServiceProvider();
     }
 
@@ -243,5 +426,11 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
         }
 
         Assert.True(predicate(), $"Condition was not satisfied within {timeout.TotalSeconds:F1}s.");
+    }
+
+    private sealed class SimpleWordTokenCounter : Hemou.Application.Knowledge.Contracts.ITextTokenCounter
+    {
+        public int CountTokens(string text) =>
+            string.IsNullOrWhiteSpace(text) ? 0 : text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
     }
 }

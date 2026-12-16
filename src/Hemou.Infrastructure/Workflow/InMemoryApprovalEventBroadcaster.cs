@@ -18,6 +18,12 @@ public sealed class InMemoryApprovalEventBroadcaster : IApprovalEventBroadcaster
         List<Channel<ApprovalStatusChangedEvent>> targets;
         lock (_gate)
         {
+            foreach (var existing in _replayBuffer)
+            {
+                if (string.Equals(existing.EventId, evt.EventId, StringComparison.Ordinal))
+                    return;
+            }
+
             _replayBuffer.AddLast(evt);
             while (_replayBuffer.Count > MaxReplayEvents)
                 _replayBuffer.RemoveFirst();

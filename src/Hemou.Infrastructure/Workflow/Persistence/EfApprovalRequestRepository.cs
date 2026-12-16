@@ -20,6 +20,25 @@ public sealed class EfApprovalRequestRepository(
             .Where(r => r.Status == status)
             .ToArrayAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<ApprovalRequest>> ListRecentTransitionsAsync(
+        DateTimeOffset sinceUtc,
+        int maxCount,
+        CancellationToken cancellationToken = default)
+    {
+        var lookback = sinceUtc.AddDays(-1);
+        return await dbContext.Set<ApprovalRequest>()
+            .AsNoTracking()
+            .Where(r => r.Status != ApprovalStatus.Pending &&
+                        (r.ExecutedAtUtc >= sinceUtc ||
+                         r.DecidedAtUtc >= sinceUtc ||
+                         r.ExecutionIntentRecordedAtUtc >= sinceUtc ||
+                         r.ExpiresAtUtc >= lookback ||
+                         r.CreatedAtUtc >= lookback))
+            .OrderByDescending(r => r.ExecutedAtUtc ?? r.DecidedAtUtc ?? r.ExecutionIntentRecordedAtUtc ?? r.CreatedAtUtc)
+            .Take(Math.Max(1, maxCount))
+            .ToArrayAsync(cancellationToken);
+    }
+
     public Task AddAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
     {
         dbContext.Set<ApprovalRequest>().Add(request);

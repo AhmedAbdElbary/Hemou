@@ -12,7 +12,8 @@ public sealed class UpdateAdminSettingsHandler(
     IAdminConfigurationSnapshotProvider snapshotProvider,
     IUnitOfWork unitOfWork,
     IIntegrationEventOutbox outbox,
-    IRetrievalCache? retrievalCache = null)
+    IRetrievalCache? retrievalCache = null,
+    IRetrievalCacheMutationTracker? cacheMutationTracker = null)
     : ICommandHandler<UpdateAdminSettingsCommand, Result<AdminSettingsDto>>
 {
     public async ValueTask<Result<AdminSettingsDto>> Handle(
@@ -51,6 +52,7 @@ public sealed class UpdateAdminSettingsHandler(
                 changed,
                 0));
 
+            cacheMutationTracker?.MarkDirty("admin-settings");
             await unitOfWork.CommitAsync(cancellationToken);
             await snapshotProvider.RefreshAsync(cancellationToken);
             retrievalCache?.InvalidateAll();

@@ -45,7 +45,8 @@ public static class AuditServiceRegistration
             sp.GetRequiredService<IIntegrationEventOutbox>(),
             sp.GetRequiredService<IDbSession>(),
             sp.GetService<IRetrievalCache>(),
-            sp.GetService<IPostgresBackplaneNotifier>()));
+            sp.GetService<IRetrievalCacheMutationTracker>(),
+            sp.GetService<IRetrievalCacheEpochStore>()));
 
         if (runtime.RunsWorker)
         {

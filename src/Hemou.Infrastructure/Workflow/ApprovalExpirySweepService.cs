@@ -1,3 +1,4 @@
+using Hemou.Application.Common;
 using Hemou.Application.Workflow;
 using Hemou.Domain.Workflow;
 using Hemou.Infrastructure.Backplane;
@@ -46,53 +47,106 @@ public sealed class ApprovalExpirySweepService(
         var now = Clock.GetUtcNow();
         var expiredCount = 0;
 
-        using (var scope = scopeFactory.CreateScope())
+        ApprovalId[] candidateIds;
+        using (var listScope = scopeFactory.CreateScope())
         {
-            var repo = scope.ServiceProvider.GetService<IApprovalRequestRepository>();
-            if (repo is null)
+            var listRepo = listScope.ServiceProvider.GetService<IApprovalRequestRepository>();
+            if (listRepo is null)
                 return 0;
 
-            var broadcaster = scope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
-            var backplaneNotifier = scope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
-            var backplaneInstanceId = scope.ServiceProvider.GetService<BackplaneInstanceId>();
-
             var candidates = new List<ApprovalRequest>();
-            candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.Pending, cancellationToken));
-            candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.ReconfirmationRequired, cancellationToken));
-            candidates.AddRange((await repo.ListByStatusAsync(ApprovalStatus.AwaitingReauthorization, cancellationToken))
+            candidates.AddRange(await listRepo.ListByStatusAsync(ApprovalStatus.Pending, cancellationToken));
+            candidates.AddRange(await listRepo.ListByStatusAsync(ApprovalStatus.ReconfirmationRequired, cancellationToken));
+            candidates.AddRange((await listRepo.ListByStatusAsync(ApprovalStatus.AwaitingReauthorization, cancellationToken))
                 .Where(a => a.DispatchAttemptedAtUtc is null));
 
-            foreach (var approval in candidates)
+            candidateIds = candidates
+                .Where(a => now >= a.ExpiresAtUtc)
+                .Select(a => a.Id)
+                .ToArray();
+        }
+
+        foreach (var approvalId in candidateIds)
+        {
+            using var itemScope = scopeFactory.CreateScope();
+            var repo = itemScope.ServiceProvider.GetService<IApprovalRequestRepository>();
+            if (repo is null)
+                break;
+
+            var approval = await repo.GetByIdAsync(approvalId, cancellationToken);
+            if (approval is null || now < approval.ExpiresAtUtc)
+                continue;
+
+            var isExpirable = approval.Status is ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired ||
+                              (approval.Status == ApprovalStatus.AwaitingReauthorization && approval.DispatchAttemptedAtUtc is null);
+            if (!isExpirable)
+                continue;
+
+            var unitOfWork = itemScope.ServiceProvider.GetService<IUnitOfWork>();
+            var backplaneNotifier = itemScope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
+            var backplaneInstanceId = itemScope.ServiceProvider.GetService<BackplaneInstanceId>();
+            var payload = backplaneInstanceId is null
+                ? approval.Id.Value.ToString("D")
+                : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
+
+            approval.MarkExpired(now);
+            try
             {
-                if (now < approval.ExpiresAtUtc)
-                    continue;
-
-                approval.MarkExpired(now);
-                await repo.UpdateAsync(approval, cancellationToken);
-                expiredCount++;
-
-                broadcaster?.Publish(new ApprovalStatusChangedEvent(
-                    $"{approval.Id.Value:N}:{approval.RowVersion}:{now.ToUnixTimeMilliseconds()}",
-                    approval.Id.Value,
-                    approval.WorkflowRunId.Value,
-                    approval.ToolName,
-                    approval.TargetResource,
-                    approval.Status.ToString(),
-                    approval.RequesterPrincipal.ToString(),
-                    approval.InvolvedDocumentIds,
-                    now));
-
-                if (backplaneNotifier is not null)
+                if (unitOfWork is not null)
                 {
-                    var payload = backplaneInstanceId is null
-                        ? approval.Id.Value.ToString("D")
-                        : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
-                    await backplaneNotifier.NotifyAsync(
-                        PostgresBackplaneChannels.ApprovalEvents,
-                        payload,
-                        cancellationToken);
+                    await unitOfWork.BeginAsync(cancellationToken);
+                    try
+                    {
+                        await repo.UpdateAsync(approval, cancellationToken);
+                        if (backplaneNotifier is not null)
+                        {
+                            await backplaneNotifier.NotifyAsync(
+                                PostgresBackplaneChannels.ApprovalEvents,
+                                payload,
+                                cancellationToken);
+                        }
+
+                        await unitOfWork.CommitAsync(cancellationToken);
+                    }
+                    catch
+                    {
+                        await unitOfWork.RollbackAsync(CancellationToken.None);
+                        throw;
+                    }
+                }
+                else
+                {
+                    await repo.UpdateAsync(approval, cancellationToken);
+                    if (backplaneNotifier is not null)
+                    {
+                        await backplaneNotifier.NotifyAsync(
+                            PostgresBackplaneChannels.ApprovalEvents,
+                            payload,
+                            cancellationToken);
+                    }
                 }
             }
+            catch (ConcurrencyConflictException ex)
+            {
+                logger.LogDebug(
+                    ex,
+                    "Skipped expiring approval {ApprovalId} because it was updated concurrently.",
+                    approval.Id.Value);
+                continue;
+            }
+
+            expiredCount++;
+            var broadcaster = itemScope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
+            broadcaster?.Publish(new ApprovalStatusChangedEvent(
+                $"{approval.Id.Value:N}:{approval.RowVersion}",
+                approval.Id.Value,
+                approval.WorkflowRunId.Value,
+                approval.ToolName,
+                approval.TargetResource,
+                approval.Status.ToString(),
+                approval.RequesterPrincipal.ToString(),
+                approval.InvolvedDocumentIds,
+                now));
         }
 
         var staleThreshold = TimeSpan.FromSeconds(Math.Max(1, options.Value.StaleDispatchTimeoutSeconds));

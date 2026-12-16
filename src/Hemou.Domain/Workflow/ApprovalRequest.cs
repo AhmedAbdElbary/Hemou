@@ -250,6 +250,37 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
             utcNow));
     }
 
+    public void ReconcileExecutedFromReauthorizationPause(Principal executorPrincipal, DateTimeOffset utcNow)
+    {
+        ArgumentNullException.ThrowIfNull(executorPrincipal);
+
+        if (Status != ApprovalStatus.AwaitingReauthorization)
+        {
+            throw new InvalidOperationException(
+                $"Approval request can only reconcile execution from AwaitingReauthorization status, but is '{Status}'.");
+        }
+
+        if (DispatchAttemptedAtUtc is null)
+        {
+            throw new InvalidOperationException(
+                "Cannot reconcile execution for an approval request that has never been dispatched.");
+        }
+
+        Status = ApprovalStatus.Executed;
+        ExecutorPrincipal = executorPrincipal;
+        ExecutedAtUtc = utcNow;
+        RowVersion++;
+
+        RaiseDomainEvent(new WriteToolExecuted(
+            Id,
+            WorkflowRunId,
+            ToolName,
+            TargetResource,
+            executorPrincipal,
+            IdempotencyKey,
+            utcNow));
+    }
+
     public void Reject(
         Principal approverPrincipal,
         bool enforceSeparationOfDuties,

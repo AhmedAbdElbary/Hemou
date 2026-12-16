@@ -1,3 +1,4 @@
+using Hemou.Application.Common;
 using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +21,9 @@ public static class BackplaneServiceRegistration
             .ValidateOnStart();
 
         services.TryAddSingleton<BackplaneInstanceId>();
+        services.TryAddScoped<IRetrievalCacheMutationTracker, ScopedRetrievalCacheMutationTracker>();
         services.TryAddScoped<IPostgresBackplaneNotifier, PostgresBackplaneNotifier>();
+        services.TryAddSingleton<IRetrievalCacheEpochStore, PostgresRetrievalCacheEpochStore>();
         services.TryAddSingleton<PostgresBackplaneState>();
         services.TryAddSingleton<IPostgresBackplaneState>(sp => sp.GetRequiredService<PostgresBackplaneState>());
         var listenerAlreadyRegistered = services.Any(d => d.ServiceType == typeof(PostgresBackplaneListener));

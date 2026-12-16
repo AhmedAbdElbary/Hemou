@@ -1,3 +1,4 @@
+using Hemou.Application.Common;
 using Hemou.Application.Workflow;
 using Hemou.Domain.Workflow;
 using Hemou.Infrastructure.Backplane;
@@ -48,6 +49,14 @@ internal static class WorkflowRecoveryOperations
             if (leaseProvider is not null)
             {
                 var leaseResult = await leaseProvider.TryAcquireAsync(approvalId, cancellationToken);
+                if (leaseResult.Status == ApprovalDispatchLeaseStatus.CapacityExhausted)
+                {
+                    logger.LogWarning(
+                        "Stopping DispatchPending recovery pass early at approval {ApprovalId} because host dispatch lease capacity is exhausted; remaining candidates will be retried on the next sweep.",
+                        approvalId.Value);
+                    break;
+                }
+
                 if (!leaseResult.IsAcquired)
                 {
                     logger.LogDebug(
@@ -70,10 +79,49 @@ internal static class WorkflowRecoveryOperations
                 continue;
             }
 
+            var unitOfWork = itemScope.ServiceProvider.GetService<IUnitOfWork>();
+            var backplaneNotifier = itemScope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
+            var backplaneInstanceId = itemScope.ServiceProvider.GetService<BackplaneInstanceId>();
+            var payload = backplaneInstanceId is null
+                ? approval.Id.Value.ToString("D")
+                : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
+
             approval.PauseForReauthorization(pauseReason, now);
             try
             {
-                await repo.UpdateAsync(approval, cancellationToken);
+                if (unitOfWork is not null)
+                {
+                    await unitOfWork.BeginAsync(cancellationToken);
+                    try
+                    {
+                        await repo.UpdateAsync(approval, cancellationToken);
+                        if (backplaneNotifier is not null)
+                        {
+                            await backplaneNotifier.NotifyAsync(
+                                PostgresBackplaneChannels.ApprovalEvents,
+                                payload,
+                                cancellationToken);
+                        }
+
+                        await unitOfWork.CommitAsync(cancellationToken);
+                    }
+                    catch
+                    {
+                        await unitOfWork.RollbackAsync(CancellationToken.None);
+                        throw;
+                    }
+                }
+                else
+                {
+                    await repo.UpdateAsync(approval, cancellationToken);
+                    if (backplaneNotifier is not null)
+                    {
+                        await backplaneNotifier.NotifyAsync(
+                            PostgresBackplaneChannels.ApprovalEvents,
+                            payload,
+                            cancellationToken);
+                    }
+                }
             }
             catch (ConcurrencyConflictException ex)
             {
@@ -87,7 +135,7 @@ internal static class WorkflowRecoveryOperations
             recoveredCount++;
             var broadcaster = itemScope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
             broadcaster?.Publish(new ApprovalStatusChangedEvent(
-                $"{approval.Id.Value:N}:{approval.RowVersion}:{now.ToUnixTimeMilliseconds()}",
+                $"{approval.Id.Value:N}:{approval.RowVersion}",
                 approval.Id.Value,
                 approval.WorkflowRunId.Value,
                 approval.ToolName,
@@ -96,19 +144,6 @@ internal static class WorkflowRecoveryOperations
                 approval.RequesterPrincipal.ToString(),
                 approval.InvolvedDocumentIds,
                 now));
-
-            var backplaneNotifier = itemScope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
-            if (backplaneNotifier is not null)
-            {
-                var backplaneInstanceId = itemScope.ServiceProvider.GetService<BackplaneInstanceId>();
-                var payload = backplaneInstanceId is null
-                    ? approval.Id.Value.ToString("D")
-                    : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
-                await backplaneNotifier.NotifyAsync(
-                    PostgresBackplaneChannels.ApprovalEvents,
-                    payload,
-                    cancellationToken);
-            }
         }
 
         if (recoveredCount > 0)

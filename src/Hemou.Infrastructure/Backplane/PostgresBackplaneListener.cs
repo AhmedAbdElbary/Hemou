@@ -139,6 +139,8 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
         return true;
     }
 
+    private const int EventQueueCapacity = 256;
+
     private async Task RunLoopAsync(CancellationToken stoppingToken)
     {
         var opts = _options.Value;
@@ -155,19 +157,41 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            var queue = Channel.CreateUnbounded<PostgresBackplaneNotification>(new UnboundedChannelOptions
+            var cacheEpochQueue = Channel.CreateBounded<string>(new BoundedChannelOptions(1)
             {
                 SingleReader = true,
-                SingleWriter = false
+                SingleWriter = false,
+                FullMode = BoundedChannelFullMode.DropOldest
             });
 
+            var eventOverflowFlag = 0;
+            var eventQueue = Channel.CreateBounded<PostgresBackplaneNotification>(
+                new BoundedChannelOptions(EventQueueCapacity)
+                {
+                    SingleReader = true,
+                    SingleWriter = false,
+                    FullMode = BoundedChannelFullMode.DropOldest
+                },
+                itemDropped: _ => Interlocked.Exchange(ref eventOverflowFlag, 1));
+
             using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            var dispatchTask = Task.Run(() => DispatchLoopAsync(queue.Reader, sessionCts.Token), CancellationToken.None);
+            var cacheDispatchTask = Task.Run(
+                () => DispatchCacheEpochLoopAsync(cacheEpochQueue.Reader, sessionCts.Token),
+                CancellationToken.None);
+            var eventDispatchTask = Task.Run(
+                () => DispatchEventLoopAsync(eventQueue.Reader, () => Interlocked.Exchange(ref eventOverflowFlag, 0) == 1, sessionCts.Token),
+                CancellationToken.None);
 
             await using var connection = new NpgsqlConnection(listenConnectionString);
             void OnNotification(object sender, NpgsqlNotificationEventArgs e)
             {
-                queue.Writer.TryWrite(new PostgresBackplaneNotification(e.Channel, e.Payload));
+                if (string.Equals(e.Channel, PostgresBackplaneChannels.CacheEpoch, StringComparison.Ordinal))
+                {
+                    cacheEpochQueue.Writer.TryWrite(e.Payload);
+                    return;
+                }
+
+                eventQueue.Writer.TryWrite(new PostgresBackplaneNotification(e.Channel, e.Payload));
             }
 
             void OnStateChange(object sender, StateChangeEventArgs e)
@@ -249,12 +273,13 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
                 _state.SetConnected(false);
                 connection.Notification -= OnNotification;
                 connection.StateChange -= OnStateChange;
-                queue.Writer.TryComplete();
+                cacheEpochQueue.Writer.TryComplete();
+                eventQueue.Writer.TryComplete();
                 await sessionCts.CancelAsync();
 
                 try
                 {
-                    await dispatchTask;
+                    await Task.WhenAll(cacheDispatchTask, eventDispatchTask);
                 }
                 catch
                 {
@@ -278,12 +303,46 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
         }
     }
 
-    private async Task DispatchLoopAsync(
+    private async Task DispatchCacheEpochLoopAsync(
+        ChannelReader<string> reader,
+        CancellationToken cancellationToken)
+    {
+        if (!_handlersByChannel.TryGetValue(PostgresBackplaneChannels.CacheEpoch, out var cacheHandlers))
+            return;
+
+        await foreach (var payload in reader.ReadAllAsync(cancellationToken))
+        {
+            foreach (var handler in cacheHandlers)
+            {
+                try
+                {
+                    await handler.HandleNotificationAsync(payload, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Backplane notification handler failed for channel '{Channel}'.",
+                        handler.Channel);
+                }
+            }
+        }
+    }
+
+    private async Task DispatchEventLoopAsync(
         ChannelReader<PostgresBackplaneNotification> reader,
+        Func<bool> consumeOverflowFlag,
         CancellationToken cancellationToken)
     {
         await foreach (var notification in reader.ReadAllAsync(cancellationToken))
         {
+            if (consumeOverflowFlag())
+                await ReconcileEventHandlersAfterOverflowAsync(cancellationToken);
+
             if (!_handlersByChannel.TryGetValue(notification.Channel, out var matchingHandlers))
                 continue;
 
@@ -304,6 +363,38 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
                         "Backplane notification handler failed for channel '{Channel}'.",
                         notification.Channel);
                 }
+            }
+
+            if (consumeOverflowFlag())
+                await ReconcileEventHandlersAfterOverflowAsync(cancellationToken);
+        }
+    }
+
+    private async Task ReconcileEventHandlersAfterOverflowAsync(CancellationToken cancellationToken)
+    {
+        _logger.LogWarning(
+            "Backplane event queue exceeded capacity ({Capacity}); triggering handler resynchronization.",
+            EventQueueCapacity);
+
+        foreach (var handler in _handlers)
+        {
+            if (string.Equals(handler.Channel, PostgresBackplaneChannels.CacheEpoch, StringComparison.Ordinal))
+                continue;
+
+            try
+            {
+                await handler.OnReconnectedAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Backplane overflow resynchronization failed for channel '{Channel}'.",
+                    handler.Channel);
             }
         }
     }

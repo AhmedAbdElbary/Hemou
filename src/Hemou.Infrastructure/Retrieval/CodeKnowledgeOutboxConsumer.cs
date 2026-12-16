@@ -4,6 +4,7 @@ using Dapper;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Domain.Retrieval;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Npgsql;
@@ -15,7 +16,9 @@ namespace Hemou.Infrastructure.Retrieval;
 public sealed class CodeKnowledgeOutboxConsumer(
     IDbConnectionFactory connectionFactory,
     IBatchEmbeddingService? embeddingService = null,
-    IIndexProfileProvider? profileProvider = null) : IOutboxConsumer
+    IIndexProfileProvider? profileProvider = null,
+    IRetrievalCache? retrievalCache = null,
+    IRetrievalCacheEpochStore? cacheEpochStore = null) : IOutboxConsumer
 {
     private const string CodeSourceContext = "code";
     private const string CodeIndexProfile = "code";
@@ -225,7 +228,17 @@ public sealed class CodeKnowledgeOutboxConsumer(
             }
         }
 
+        if (cacheEpochStore is not null)
+        {
+            await cacheEpochStore.AdvanceEpochAndNotifyAsync(
+                (NpgsqlConnection)conn,
+                (NpgsqlTransaction)tx,
+                "code-knowledge",
+                cancellationToken);
+        }
+
         await tx.CommitAsync(cancellationToken);
+        retrievalCache?.InvalidateAll();
     }
 
     private static async Task<(bool Applied, string[] EffectivePrincipals)> ApplyRepositoryAclAsync(

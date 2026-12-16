@@ -21,7 +21,7 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
     IDocumentTypeRegistry documentTypeRegistry,
     IDataSubjectDeletionStepTracker? stepTracker = null,
     IRetrievalCache? retrievalCache = null,
-    IPostgresBackplaneNotifier? backplaneNotifier = null) : IOutboxConsumer
+    IRetrievalCacheEpochStore? cacheEpochStore = null) : IOutboxConsumer
 {
     private const string StepName = "knowledge_retrieval";
     private const string RedactedMarker = "[REDACTED]";
@@ -224,8 +224,14 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
 
             if (stepTracker is not null)
                 await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
-            if (backplaneNotifier is not null)
-                await backplaneNotifier.NotifyAsync(PostgresBackplaneChannels.CacheEpoch, "dsr-deletion", cancellationToken);
+            if (cacheEpochStore is not null)
+            {
+                await cacheEpochStore.AdvanceEpochAndNotifyAsync(
+                    (NpgsqlConnection)conn,
+                    (NpgsqlTransaction)tx,
+                    "dsr-deletion",
+                    cancellationToken);
+            }
             await tx.CommitAsync(cancellationToken);
 
             // Cached retrieval answers may still contain pre-redaction content.

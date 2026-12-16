@@ -217,6 +217,37 @@ public sealed class WorkflowSplitRoleRecoveryTests
         Assert.Equal(abandonedApproval.Id.Value, broadcaster.Events[0].ApprovalId);
     }
 
+    [Fact]
+    public async Task Recovery_StopsDispatchPendingPassEarly_WhenCapacityExhausted()
+    {
+        var approvalRepo = new InMemoryApprovalRequestRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
+        var runner = new StubWorkflowRunner();
+        var broadcaster = new RecordingApprovalEventBroadcaster();
+
+        for (var i = 0; i < 5; i++)
+            await approvalRepo.AddAsync(CreateDispatchPendingApproval(claimedAt: BaseTime.AddMinutes(-10 - i)));
+
+        var strandedRun = CreatePausedRun(BaseTime.AddMinutes(-20));
+        await runRepo.AddAsync(strandedRun);
+        await approvalRepo.AddAsync(CreateExecutedApproval(strandedRun.Id, BaseTime.AddMinutes(-15)));
+
+        var leaseProvider = new CountingCapacityExhaustedLeaseProvider();
+        using var provider = BuildProvider(approvalRepo, runRepo, runner, broadcaster, RuntimeRole.Worker, leaseProvider);
+        var sweepService = new ApprovalExpirySweepService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new WorkflowsOptions { StaleDispatchTimeoutSeconds = 120 }),
+            NullLogger<ApprovalExpirySweepService>.Instance,
+            new FixedTimeProvider(BaseTime));
+
+        await sweepService.SweepOnceAsync(CancellationToken.None);
+
+        // Must stop on the very first CapacityExhausted rather than paying acquire-timeout for all 5 rows
+        Assert.Equal(1, leaseProvider.AcquireCalls);
+        // Stranded-run finalization still executes promptly afterward
+        Assert.Equal(WorkflowStatus.Completed, (await runRepo.GetByIdAsync(strandedRun.Id))!.Status);
+    }
+
     private static ServiceProvider BuildProvider(
         IApprovalRequestRepository approvalRepo,
         IWorkflowRunRepository runRepo,
@@ -321,6 +352,13 @@ public sealed class WorkflowSplitRoleRecoveryTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ApprovalRequest>>(_store.Values.Where(a => a.Status == status).ToArray());
 
+        public Task<IReadOnlyList<ApprovalRequest>> ListRecentTransitionsAsync(
+            DateTimeOffset sinceUtc,
+            int maxCount,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ApprovalRequest>>(
+                _store.Values.Where(a => a.Status != ApprovalStatus.Pending).Take(Math.Max(1, maxCount)).ToArray());
+
         public Task AddAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
         {
             _store[request.Id] = request;
@@ -417,6 +455,19 @@ public sealed class WorkflowSplitRoleRecoveryTests
                 Task.FromResult(true);
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class CountingCapacityExhaustedLeaseProvider : IApprovalDispatchLeaseProvider
+    {
+        public int AcquireCalls { get; private set; }
+
+        public Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
+            ApprovalId approvalId,
+            CancellationToken cancellationToken = default)
+        {
+            AcquireCalls++;
+            return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.CapacityExhausted());
         }
     }
 

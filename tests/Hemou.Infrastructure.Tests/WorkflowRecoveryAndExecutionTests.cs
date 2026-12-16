@@ -1458,6 +1458,130 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         await acquiredB.Lease!.DisposeAsync();
     }
 
+    [Fact]
+    public async Task ClientDisconnectAfterDurableClaim_DoesNotCancelInFlightDispatch_AndCommitsExecuted()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var start = await seedScope.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Client disconnect CR","summary":"ADR-0009 post-claim disconnect must not cancel write"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+        }
+
+        var postStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), postStarted, releasePost))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var callerCts = new CancellationTokenSource();
+        using var spApi = BuildAppServices(blockingClient, approverCtx);
+
+        var decideTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return await DecideLatestAsync(scope.ServiceProvider, approvalId, ApprovalDecisionAction.Approve, ct: callerCts.Token);
+        });
+
+        await postStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Client disconnects mid-dispatch; upstream POST must NOT be cancelled
+        await callerCts.CancelAsync();
+        await Task.Delay(150);
+        Assert.False(decideTask.IsCompleted);
+
+        releasePost.SetResult();
+        var outcome = await decideTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(outcome.IsSuccess, outcome.IsFailure ? outcome.Error.Message : "");
+        Assert.Equal("Executed", outcome.Value.Approval.Status);
+    }
+
+    [Fact]
+    public async Task SuccessfulWrite_WhenRecoveryPausedApprovalConcurrently_ReconcilesExecutedInFreshScope()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        Guid runId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var start = await seedScope.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Reconcile race CR","summary":"Reconcile successful external write after concurrent pause"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+            runId = start.Value.WorkflowRunId;
+        }
+
+        var postStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), postStarted, releasePost))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var spApi = BuildAppServices(blockingClient, approverCtx);
+        var decideTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return await DecideLatestAsync(scope.ServiceProvider, approvalId, ApprovalDecisionAction.Approve, decisionNote: "Race reconcile");
+        });
+
+        await postStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Simulate recovery pausing the row to AwaitingReauthorization after lease loss while upstream write succeeds
+        await using (var raceConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await raceConn.OpenAsync();
+            await raceConn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'AwaitingReauthorization',
+                    decision_note = 'Simulated concurrent recovery pause',
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        // Upstream write succeeds -> handler must reconcile in a fresh scope and commit Executed + Completed
+        releasePost.SetResult();
+        var outcome = await decideTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(outcome.IsSuccess, outcome.IsFailure ? outcome.Error.Message : "");
+        Assert.Equal("Executed", outcome.Value.Approval.Status);
+
+        await using var verifyConn = new NpgsqlConnection(postgres.ConnectionString);
+        await verifyConn.OpenAsync();
+        var approvalStatus = await verifyConn.QuerySingleAsync<string>(
+            "SELECT status FROM workflow.approval_requests WHERE id = @Id;",
+            new { Id = approvalId });
+        var runStatus = await verifyConn.QuerySingleAsync<string>(
+            "SELECT status FROM workflow.workflow_runs WHERE id = @Id;",
+            new { Id = runId });
+        Assert.Equal("Executed", approvalStatus);
+        Assert.Equal("Completed", runStatus);
+    }
+
     private ServiceProvider BuildAppServices(
         HttpClient mockHttpClient,
         MutableUserContext userContext,

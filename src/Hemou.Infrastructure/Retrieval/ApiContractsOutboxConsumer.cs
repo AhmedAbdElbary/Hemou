@@ -7,6 +7,7 @@ using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Domain.Retrieval;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Npgsql;
@@ -24,7 +25,9 @@ public sealed partial class ApiContractsOutboxConsumer(
     IDbConnectionFactory connectionFactory,
     IBatchEmbeddingService embeddingService,
     IIndexProfileProvider profileProvider,
-    ITextTokenCounter tokenCounter) : IOutboxConsumer
+    ITextTokenCounter tokenCounter,
+    IRetrievalCache? retrievalCache = null,
+    IRetrievalCacheEpochStore? cacheEpochStore = null) : IOutboxConsumer
 {
     private const string ApiContractSourceContext = "api_contract";
     private const string ApiSpecsIndexProfile = "api_specs";
@@ -200,7 +203,17 @@ public sealed partial class ApiContractsOutboxConsumer(
             }
         }
 
+        if (cacheEpochStore is not null)
+        {
+            await cacheEpochStore.AdvanceEpochAndNotifyAsync(
+                (NpgsqlConnection)conn,
+                (NpgsqlTransaction)tx,
+                "api-contracts",
+                cancellationToken);
+        }
+
         await tx.CommitAsync(cancellationToken);
+        retrievalCache?.InvalidateAll();
     }
 
     private async Task InsertChunksAsync(
