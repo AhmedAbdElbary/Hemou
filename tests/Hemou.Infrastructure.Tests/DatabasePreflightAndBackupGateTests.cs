@@ -1,5 +1,7 @@
 using System.Diagnostics.Metrics;
 using Dapper;
+using DbUp;
+using DbUp.Engine;
 using Hemou.Application.Common.Behaviors;
 using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Observability;
@@ -436,6 +438,76 @@ public sealed class DatabasePreflightAndBackupGateTests(PostgresContainerFixture
 
         Assert.NotEmpty(scriptCounts);
         Assert.All(scriptCounts, row => Assert.Equal(1L, row.ApplyCount));
+    }
+
+    [Fact]
+    public async Task ExistingPostgresConnectionManager_FailedScriptRollsBackPartialSchemaAndJournal_WhileEarlierScriptStaysCommittedAndLockReleases()
+    {
+        var dbName = $"hemou_rollback_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = dbName }.ConnectionString;
+        var lockConnStr = new NpgsqlConnectionStringBuilder(connStr) { Pooling = false }.ConnectionString;
+
+        await using (var lockConn = new NpgsqlConnection(lockConnStr))
+        {
+            await lockConn.OpenAsync();
+            await lockConn.ExecuteAsync("SET idle_session_timeout = 0;");
+            await lockConn.ExecuteAsync(
+                "SELECT pg_advisory_lock(@LockKey);",
+                new { LockKey = AdvisoryLockKeys.DbMigrations });
+            try
+            {
+                await lockConn.ExecuteAsync("CREATE SCHEMA IF NOT EXISTS hemou_meta;");
+
+                var connectionManager = new ExistingPostgresConnectionManager(lockConn, connStr);
+                var upgrader = DeployChanges.To
+                    .PostgresqlDatabase(connectionManager)
+                    .WithScripts(
+                        new SqlScript("0001_ok.sql", "CREATE TABLE hemou_meta.rollback_test_ok (id int);"),
+                        new SqlScript("0002_fail.sql", "CREATE TABLE hemou_meta.rollback_test_bad (id int); SELECT 1 / 0;"))
+                    .JournalToPostgresqlTable("hemou_meta", "schemaversions")
+                    .WithTransactionPerScript()
+                    .LogToNowhere()
+                    .Build();
+
+                var result = upgrader.PerformUpgrade();
+                Assert.False(result.Successful);
+            }
+            finally
+            {
+                await lockConn.ExecuteAsync(
+                    "SELECT pg_advisory_unlock(@LockKey);",
+                    new { LockKey = AdvisoryLockKeys.DbMigrations });
+            }
+        }
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+
+        var lockAcquiredByOtherSession = await verifyConn.ExecuteScalarAsync<bool>(
+            "SELECT pg_try_advisory_lock(@LockKey);",
+            new { LockKey = AdvisoryLockKeys.DbMigrations });
+        Assert.True(lockAcquiredByOtherSession);
+        await verifyConn.ExecuteAsync(
+            "SELECT pg_advisory_unlock(@LockKey);",
+            new { LockKey = AdvisoryLockKeys.DbMigrations });
+
+        var okTable = await verifyConn.ExecuteScalarAsync<string?>(
+            "SELECT to_regclass('hemou_meta.rollback_test_ok')::text;");
+        var badTable = await verifyConn.ExecuteScalarAsync<string?>(
+            "SELECT to_regclass('hemou_meta.rollback_test_bad')::text;");
+        Assert.NotNull(okTable);
+        Assert.Null(badTable);
+
+        var appliedScripts = (await verifyConn.QueryAsync<string>(
+            "SELECT scriptname FROM hemou_meta.schemaversions;")).ToArray();
+        Assert.Contains("0001_ok.sql", appliedScripts);
+        Assert.DoesNotContain("0002_fail.sql", appliedScripts);
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

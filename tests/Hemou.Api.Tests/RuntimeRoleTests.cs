@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using Hemou.Api.Tests.Fakes;
+using Hemou.Application.Admin;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Audit;
 using Hemou.Infrastructure.Caching;
@@ -276,5 +278,26 @@ public sealed class RuntimeRoleTests : IDisposable
 
         using var client = factory.CreateClient();
         Assert.Null(factory.Services.GetService<IRetrievalCache>());
+    }
+
+    [Fact]
+    public async Task RoleApi_PutAdminSettings_RejectsEnablingRetrievalCache()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", "Api"));
+
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("admin-user", ["Admin"]));
+
+        using var response = await client.PutAsJsonAsync(
+            "/api/admin/settings",
+            new AdminSettingsDto(false, ["eng"], 52_428_800, 60, 512, RetrievalCacheEnabled: true, 60));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("split-role", body, StringComparison.OrdinalIgnoreCase);
     }
 }

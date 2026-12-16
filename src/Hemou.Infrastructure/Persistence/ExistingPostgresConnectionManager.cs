@@ -7,7 +7,7 @@ using Npgsql;
 
 namespace Hemou.Infrastructure.Persistence;
 
-internal sealed class ExistingPostgresConnectionManager(
+public sealed class ExistingPostgresConnectionManager(
     NpgsqlConnection connection,
     string connectionString) : IConnectionManager, IDisposable
 {

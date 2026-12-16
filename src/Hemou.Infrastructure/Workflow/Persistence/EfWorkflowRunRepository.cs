@@ -13,15 +13,21 @@ public sealed class EfWorkflowRunRepository(HemouWriteDbContext dbContext) : IWo
 
     public async Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
         int batchSize,
+        IReadOnlyCollection<WorkflowRunId>? excludeRunIds = null,
         CancellationToken cancellationToken = default)
     {
-        return await dbContext.Set<WorkflowRun>()
+        var query = dbContext.Set<WorkflowRun>()
             .Include(r => r.Steps)
             .Where(r =>
                 (r.Status == WorkflowStatus.WaitingForApproval || r.Status == WorkflowStatus.Running) &&
                 dbContext.Set<ApprovalRequest>().Any(a =>
                     a.Status == ApprovalStatus.Executed &&
-                    a.WorkflowRunId == r.Id))
+                    a.WorkflowRunId == r.Id));
+
+        if (excludeRunIds is { Count: > 0 })
+            query = query.Where(r => !excludeRunIds.Contains(r.Id));
+
+        return await query
             .OrderBy(r => r.UpdatedAtUtc)
             .Take(Math.Max(1, batchSize))
             .ToArrayAsync(cancellationToken);
@@ -38,6 +44,13 @@ public sealed class EfWorkflowRunRepository(HemouWriteDbContext dbContext) : IWo
         if (dbContext.Entry(run).State == EntityState.Detached)
             dbContext.Set<WorkflowRun>().Update(run);
 
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            throw new ConcurrencyConflictException("Workflow run was modified concurrently.", ex);
+        }
     }
 }

@@ -107,40 +107,79 @@ internal static class WorkflowRecoveryOperations
         CancellationToken cancellationToken)
     {
         var finalizedCount = 0;
+        var attemptedRunIds = new HashSet<WorkflowRunId>();
+
         while (true)
         {
-            using var scope = scopeFactory.CreateScope();
-            var runRepo = scope.ServiceProvider.GetService<IWorkflowRunRepository>();
-            var runner = scope.ServiceProvider.GetService<IWorkflowRunner>();
-            if (runRepo is null || runner is null)
-                return finalizedCount;
+            cancellationToken.ThrowIfCancellationRequested();
 
-            var strandedRuns = await runRepo.ListStrandedForExecutedApprovalsAsync(
-                StrandedRunBatchSize,
-                cancellationToken);
-            if (strandedRuns.Count == 0)
-                return finalizedCount;
-
-            var progressedInBatch = 0;
-            foreach (var run in strandedRuns)
+            WorkflowRunId[] batchIds;
+            using (var listScope = scopeFactory.CreateScope())
             {
-                if (run.Status is not (WorkflowStatus.WaitingForApproval or WorkflowStatus.Running))
-                    continue;
+                var listRepo = listScope.ServiceProvider.GetService<IWorkflowRunRepository>();
+                var listRunner = listScope.ServiceProvider.GetService<IWorkflowRunner>();
+                if (listRepo is null || listRunner is null)
+                    return finalizedCount;
 
-                var finalState = await runner.ResumeAndCompleteAsync(run, "{}", cancellationToken);
-                if (run.Status == WorkflowStatus.WaitingForApproval)
-                    run.Resume(now);
+                var strandedRuns = await listRepo.ListStrandedForExecutedApprovalsAsync(
+                    StrandedRunBatchSize,
+                    attemptedRunIds,
+                    cancellationToken);
+                if (strandedRuns.Count == 0)
+                    return finalizedCount;
 
-                run.Complete(finalState, now);
-                await runRepo.UpdateAsync(run, cancellationToken);
-                progressedInBatch++;
-                finalizedCount++;
-                logger.LogInformation(
-                    "Finalized stranded WorkflowRun {WorkflowRunId} for an already-executed approval.",
-                    run.Id.Value);
+                batchIds = strandedRuns.Select(r => r.Id).ToArray();
             }
 
-            if (strandedRuns.Count < StrandedRunBatchSize || progressedInBatch == 0)
+            foreach (var runId in batchIds)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                attemptedRunIds.Add(runId);
+
+                using var itemScope = scopeFactory.CreateScope();
+                var runRepo = itemScope.ServiceProvider.GetService<IWorkflowRunRepository>();
+                var runner = itemScope.ServiceProvider.GetService<IWorkflowRunner>();
+                if (runRepo is null || runner is null)
+                    return finalizedCount;
+
+                try
+                {
+                    var run = await runRepo.GetByIdAsync(runId, cancellationToken);
+                    if (run is null || run.Status is not (WorkflowStatus.WaitingForApproval or WorkflowStatus.Running))
+                        continue;
+
+                    var finalState = await runner.ResumeAndCompleteAsync(run, "{}", cancellationToken);
+                    if (run.Status == WorkflowStatus.WaitingForApproval)
+                        run.Resume(now);
+
+                    run.Complete(finalState, now);
+                    await runRepo.UpdateAsync(run, cancellationToken);
+                    finalizedCount++;
+                    logger.LogInformation(
+                        "Finalized stranded WorkflowRun {WorkflowRunId} for an already-executed approval.",
+                        run.Id.Value);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (ConcurrencyConflictException ex)
+                {
+                    logger.LogDebug(
+                        ex,
+                        "Skipped finalizing stranded WorkflowRun {WorkflowRunId} because it was updated concurrently.",
+                        runId.Value);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Failed to finalize stranded WorkflowRun {WorkflowRunId}; advancing past it for this recovery pass.",
+                        runId.Value);
+                }
+            }
+
+            if (batchIds.Length < StrandedRunBatchSize)
                 return finalizedCount;
         }
     }

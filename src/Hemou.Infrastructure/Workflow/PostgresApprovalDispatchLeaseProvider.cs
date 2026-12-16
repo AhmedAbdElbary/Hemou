@@ -11,8 +11,12 @@ namespace Hemou.Infrastructure.Workflow;
 
 public sealed class PostgresApprovalDispatchLeaseProvider(
     IOptions<DatabaseOptions> databaseOptions,
-    ILogger<PostgresApprovalDispatchLeaseProvider> logger) : IApprovalDispatchLeaseProvider
+    ILogger<PostgresApprovalDispatchLeaseProvider> logger,
+    IOptions<WorkflowsOptions>? workflowsOptions = null) : IApprovalDispatchLeaseProvider
 {
+    private readonly SemaphoreSlim _hostLeaseSlots = new(
+        Math.Max(1, workflowsOptions?.Value.MaxConcurrentDispatchLeases ?? 16));
+
     public async Task<IAsyncDisposable?> TryAcquireAsync(
         ApprovalId approvalId,
         CancellationToken cancellationToken = default)
@@ -22,6 +26,15 @@ public sealed class PostgresApprovalDispatchLeaseProvider(
         {
             throw new InvalidOperationException(
                 "ConnectionStrings:Hemou must be configured to acquire an approval dispatch lease.");
+        }
+
+        if (!_hostLeaseSlots.Wait(0))
+        {
+            logger.LogWarning(
+                "Skipped acquiring approval dispatch lease for {ApprovalId} because host lease concurrency cap ({Cap}) was reached.",
+                approvalId.Value,
+                Math.Max(1, workflowsOptions?.Value.MaxConcurrentDispatchLeases ?? 16));
+            return null;
         }
 
         var lockConnectionString = new NpgsqlConnectionStringBuilder(baseConnectionString)
@@ -49,14 +62,16 @@ public sealed class PostgresApprovalDispatchLeaseProvider(
             if (!acquired)
             {
                 await connection.DisposeAsync();
+                _hostLeaseSlots.Release();
                 return null;
             }
 
-            return new PostgresApprovalDispatchLease(connection, lockKey, logger);
+            return new PostgresApprovalDispatchLease(connection, lockKey, _hostLeaseSlots, logger);
         }
         catch
         {
             await connection.DisposeAsync();
+            _hostLeaseSlots.Release();
             throw;
         }
     }

@@ -126,7 +126,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
         var expiredCount = await sweepService.SweepOnceAsync(CancellationToken.None);
 
         Assert.Equal(0, expiredCount);
-        Assert.Equal(0, runRepo.GetByIdCallCount);
+        Assert.Equal(1, runRepo.GetByIdCallCount);
 
         var reloadedFresh = await approvalRepo.GetByIdAsync(freshApproval.Id);
         var reloadedStale = await approvalRepo.GetByIdAsync(staleApproval.Id);
@@ -143,6 +143,43 @@ public sealed class WorkflowSplitRoleRecoveryTests
         Assert.NotNull(reloadedRun);
         Assert.Equal(WorkflowStatus.Completed, reloadedRun.Status);
         Assert.Equal(1, runner.ResumeCallCount);
+    }
+
+    [Fact]
+    public async Task FinalizeStrandedRuns_SkipsInvalidCheckpointAndConcurrencyConflict_AndCompletesHealthyRun()
+    {
+        var approvalRepo = new InMemoryApprovalRequestRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
+        var broadcaster = new RecordingApprovalEventBroadcaster();
+
+        var badCheckpointRun = CreatePausedRun(BaseTime.AddMinutes(-30));
+        var conflictRun = CreatePausedRun(BaseTime.AddMinutes(-20));
+        var healthyRun = CreatePausedRun(BaseTime.AddMinutes(-10));
+
+        await runRepo.AddAsync(badCheckpointRun);
+        await runRepo.AddAsync(conflictRun);
+        await runRepo.AddAsync(healthyRun);
+
+        await approvalRepo.AddAsync(CreateExecutedApproval(badCheckpointRun.Id, BaseTime.AddMinutes(-29)));
+        await approvalRepo.AddAsync(CreateExecutedApproval(conflictRun.Id, BaseTime.AddMinutes(-19)));
+        await approvalRepo.AddAsync(CreateExecutedApproval(healthyRun.Id, BaseTime.AddMinutes(-9)));
+
+        runRepo.FailUpdateWithConflictFor.Add(conflictRun.Id);
+        var runner = new StubWorkflowRunner();
+        runner.FailResumeFor.Add(badCheckpointRun.Id);
+
+        using var provider = BuildProvider(approvalRepo, runRepo, runner, broadcaster, RuntimeRole.Worker);
+        var sweepService = new ApprovalExpirySweepService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new WorkflowsOptions { StaleDispatchTimeoutSeconds = 120 }),
+            NullLogger<ApprovalExpirySweepService>.Instance,
+            new FixedTimeProvider(BaseTime));
+
+        await sweepService.SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal(WorkflowStatus.WaitingForApproval, (await runRepo.GetByIdAsync(badCheckpointRun.Id))!.Status);
+        Assert.Equal(WorkflowStatus.Completed, (await runRepo.GetByIdAsync(healthyRun.Id))!.Status);
+        Assert.Equal(2, runner.ResumeCallCount);
     }
 
     [Fact]
@@ -251,6 +288,22 @@ public sealed class WorkflowSplitRoleRecoveryTests
         return approval;
     }
 
+    private static WorkflowRun CreatePausedRun(DateTimeOffset startedAt)
+    {
+        var run = WorkflowRun.Start(
+            Guid.NewGuid(),
+            new Principal(PrincipalKind.User, "engineer-1"),
+            [],
+            startedAt);
+        run.PauseForApproval(
+            ApprovalId.New(),
+            "create_change_request",
+            "P-101",
+            new SerializedAgentState("""{"checkpointId":"cp-1"}"""),
+            startedAt.AddSeconds(5));
+        return run;
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
@@ -297,6 +350,8 @@ public sealed class WorkflowSplitRoleRecoveryTests
 
         public int GetByIdCallCount { get; private set; }
 
+        public HashSet<WorkflowRunId> FailUpdateWithConflictFor { get; } = [];
+
         public Task<WorkflowRun?> GetByIdAsync(WorkflowRunId id, CancellationToken cancellationToken = default)
         {
             GetByIdCallCount++;
@@ -305,6 +360,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
 
         public async Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
             int batchSize,
+            IReadOnlyCollection<WorkflowRunId>? excludeRunIds = null,
             CancellationToken cancellationToken = default)
         {
             var executedRunIds = (await approvalRepo.ListByStatusAsync(ApprovalStatus.Executed, cancellationToken))
@@ -314,7 +370,8 @@ public sealed class WorkflowSplitRoleRecoveryTests
             return _store.Values
                 .Where(r =>
                     (r.Status == WorkflowStatus.WaitingForApproval || r.Status == WorkflowStatus.Running) &&
-                    executedRunIds.Contains(r.Id))
+                    executedRunIds.Contains(r.Id) &&
+                    (excludeRunIds is null || !excludeRunIds.Contains(r.Id)))
                 .OrderBy(r => r.UpdatedAtUtc)
                 .Take(Math.Max(1, batchSize))
                 .ToArray();
@@ -328,6 +385,9 @@ public sealed class WorkflowSplitRoleRecoveryTests
 
         public Task UpdateAsync(WorkflowRun run, CancellationToken cancellationToken = default)
         {
+            if (FailUpdateWithConflictFor.Contains(run.Id))
+                throw new ConcurrencyConflictException("Simulated concurrent update.");
+
             _store[run.Id] = run;
             return Task.CompletedTask;
         }
@@ -358,6 +418,8 @@ public sealed class WorkflowSplitRoleRecoveryTests
     {
         public int ResumeCallCount { get; private set; }
 
+        public HashSet<WorkflowRunId> FailResumeFor { get; } = [];
+
         public Task<WorkflowCheckpointResult> RunDraftStepAndCheckpointAsync(
             WorkflowRunId workflowRunId,
             string toolName,
@@ -371,6 +433,9 @@ public sealed class WorkflowSplitRoleRecoveryTests
             string executionResultJson,
             CancellationToken cancellationToken = default)
         {
+            if (FailResumeFor.Contains(run.Id))
+                throw new InvalidOperationException("Simulated corrupt workflow checkpoint.");
+
             ResumeCallCount++;
             return Task.FromResult(new SerializedAgentState("""{"completed":true}"""));
         }

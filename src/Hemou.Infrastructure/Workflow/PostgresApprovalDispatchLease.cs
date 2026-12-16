@@ -7,6 +7,7 @@ namespace Hemou.Infrastructure.Workflow;
 internal sealed class PostgresApprovalDispatchLease(
     NpgsqlConnection connection,
     long lockKey,
+    SemaphoreSlim hostLeaseSlots,
     ILogger logger) : IAsyncDisposable
 {
     private int _disposed;
@@ -32,6 +33,7 @@ internal sealed class PostgresApprovalDispatchLease(
         finally
         {
             await connection.DisposeAsync();
+            hostLeaseSlots.Release();
         }
     }
 }

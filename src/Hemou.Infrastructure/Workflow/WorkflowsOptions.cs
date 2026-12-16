@@ -22,4 +22,7 @@ public sealed class WorkflowsOptions
 
     [Range(1, 86400)]
     public int StaleDispatchTimeoutSeconds { get; init; } = 120;
+
+    [Range(1, 256)]
+    public int MaxConcurrentDispatchLeases { get; init; } = 16;
 }
