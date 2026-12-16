@@ -1,5 +1,7 @@
 using System.Diagnostics.Metrics;
 using Dapper;
+using DbUp;
+using DbUp.Engine;
 using Hemou.Application.Common.Behaviors;
 using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Observability;
@@ -266,6 +268,246 @@ public sealed class DatabasePreflightAndBackupGateTests(PostgresContainerFixture
         Assert.True(recorded.ContainsKey("hemou.outbox.pending_messages"));
         Assert.True(recorded.ContainsKey("hemou.ingestion.jobs_pending"));
         Assert.Equal(1L, recorded["hemou.ingestion.jobs_failed"]);
+    }
+
+    [Fact]
+    public async Task Migrations_ConcurrentRunnersAgainstOneDatabase_BothCompleteAndApplyEachScriptOnce()
+    {
+        var dbName = $"hemou_concurrent_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = dbName }.ConnectionString;
+        var dbOpts = Options.Create(new DatabaseOptions { Hemou = connStr });
+        var safetyOpts = Options.Create(new DatabaseSafetyOptions { PreMigrationBackupRequired = false });
+        var deployLocal = Options.Create(new DeploymentOptions { Mode = DeploymentMode.Local });
+
+        var runner1 = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+        var runner2 = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+
+        using var startGate = new Barrier(2);
+        var t1 = Task.Run(() =>
+        {
+            startGate.SignalAndWait();
+            runner1.RunMigrations();
+        });
+        var t2 = Task.Run(() =>
+        {
+            startGate.SignalAndWait();
+            runner2.RunMigrations();
+        });
+
+        await Task.WhenAll(t1, t2);
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+        var scriptCounts = (await verifyConn.QueryAsync<(string ScriptName, long ApplyCount)>(
+            """
+            SELECT scriptname AS ScriptName, COUNT(*) AS ApplyCount
+            FROM hemou_meta.schemaversions
+            GROUP BY scriptname;
+            """)).ToList();
+
+        Assert.NotEmpty(scriptCounts);
+        Assert.All(scriptCounts, row => Assert.Equal(1L, row.ApplyCount));
+    }
+
+    [Fact]
+    public async Task Migrations_MaxPoolSizeOne_SucceedsWithoutPoolStarvationOrDeadlock()
+    {
+        var dbName = $"hemou_pool1_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString)
+        {
+            Database = dbName,
+            MaxPoolSize = 1,
+            Timeout = 5
+        }.ConnectionString;
+
+        var dbOpts = Options.Create(new DatabaseOptions { Hemou = connStr });
+        var safetyOpts = Options.Create(new DatabaseSafetyOptions { PreMigrationBackupRequired = false });
+        var deployLocal = Options.Create(new DeploymentOptions { Mode = DeploymentMode.Local });
+
+        var runner = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+
+        var ex = Record.Exception(() => runner.RunMigrations());
+        Assert.Null(ex);
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+        var appliedCount = await verifyConn.ExecuteScalarAsync<long>(
+            "SELECT COUNT(*) FROM hemou_meta.schemaversions;");
+        Assert.True(appliedCount > 0);
+    }
+
+    [Fact]
+    public async Task Migrations_WhenAnotherSessionHoldsAdvisoryLock_BlocksUntilReleasedThenAppliesOnce()
+    {
+        var dbName = $"hemou_block_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = dbName }.ConnectionString;
+        var dbOpts = Options.Create(new DatabaseOptions { Hemou = connStr });
+        var safetyOpts = Options.Create(new DatabaseSafetyOptions { PreMigrationBackupRequired = false });
+        var deployLocal = Options.Create(new DeploymentOptions { Mode = DeploymentMode.Local });
+
+        var runner = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+
+        await using var holderConn = new NpgsqlConnection(connStr);
+        await holderConn.OpenAsync();
+        await holderConn.ExecuteAsync(
+            "SELECT pg_advisory_lock(@LockKey);",
+            new { LockKey = AdvisoryLockKeys.DbMigrations });
+
+        Task migrationTask;
+        try
+        {
+            migrationTask = Task.Run(() => runner.RunMigrations());
+
+            await using var observerConn = new NpgsqlConnection(connStr);
+            await observerConn.OpenAsync();
+            var waiterObserved = false;
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                var waiters = await observerConn.ExecuteScalarAsync<long>(
+                    """
+                    SELECT COUNT(*)
+                    FROM pg_locks
+                    WHERE locktype = 'advisory'
+                      AND NOT granted;
+                    """);
+                if (waiters > 0)
+                {
+                    waiterObserved = true;
+                    break;
+                }
+
+                await Task.Delay(50);
+            }
+
+            Assert.True(waiterObserved, "Expected migration runner to wait on PostgreSQL advisory lock.");
+            var completedWhileLocked = await Task.WhenAny(migrationTask, Task.Delay(300)) == migrationTask;
+            Assert.False(completedWhileLocked, "Migration runner completed while another session still held the advisory lock.");
+        }
+        finally
+        {
+            await holderConn.ExecuteAsync(
+                "SELECT pg_advisory_unlock(@LockKey);",
+                new { LockKey = AdvisoryLockKeys.DbMigrations });
+        }
+
+        await migrationTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+        var scriptCounts = (await verifyConn.QueryAsync<(string ScriptName, long ApplyCount)>(
+            """
+            SELECT scriptname AS ScriptName, COUNT(*) AS ApplyCount
+            FROM hemou_meta.schemaversions
+            GROUP BY scriptname;
+            """)).ToList();
+
+        Assert.NotEmpty(scriptCounts);
+        Assert.All(scriptCounts, row => Assert.Equal(1L, row.ApplyCount));
+    }
+
+    [Fact]
+    public async Task ExistingPostgresConnectionManager_FailedScriptRollsBackPartialSchemaAndJournal_WhileEarlierScriptStaysCommittedAndLockReleases()
+    {
+        var dbName = $"hemou_rollback_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = dbName }.ConnectionString;
+        var lockConnStr = new NpgsqlConnectionStringBuilder(connStr) { Pooling = false }.ConnectionString;
+
+        await using (var lockConn = new NpgsqlConnection(lockConnStr))
+        {
+            await lockConn.OpenAsync();
+            await lockConn.ExecuteAsync("SET idle_session_timeout = 0;");
+            await lockConn.ExecuteAsync(
+                "SELECT pg_advisory_lock(@LockKey);",
+                new { LockKey = AdvisoryLockKeys.DbMigrations });
+            try
+            {
+                await lockConn.ExecuteAsync("CREATE SCHEMA IF NOT EXISTS hemou_meta;");
+
+                var connectionManager = new ExistingPostgresConnectionManager(lockConn, connStr);
+                var upgrader = DeployChanges.To
+                    .PostgresqlDatabase(connectionManager)
+                    .WithScripts(
+                        new SqlScript("0001_ok.sql", "CREATE TABLE hemou_meta.rollback_test_ok (id int);"),
+                        new SqlScript("0002_fail.sql", "CREATE TABLE hemou_meta.rollback_test_bad (id int); SELECT 1 / 0;"))
+                    .JournalToPostgresqlTable("hemou_meta", "schemaversions")
+                    .WithTransactionPerScript()
+                    .LogToNowhere()
+                    .Build();
+
+                var result = upgrader.PerformUpgrade();
+                Assert.False(result.Successful);
+            }
+            finally
+            {
+                await lockConn.ExecuteAsync(
+                    "SELECT pg_advisory_unlock(@LockKey);",
+                    new { LockKey = AdvisoryLockKeys.DbMigrations });
+            }
+        }
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+
+        var lockAcquiredByOtherSession = await verifyConn.ExecuteScalarAsync<bool>(
+            "SELECT pg_try_advisory_lock(@LockKey);",
+            new { LockKey = AdvisoryLockKeys.DbMigrations });
+        Assert.True(lockAcquiredByOtherSession);
+        await verifyConn.ExecuteAsync(
+            "SELECT pg_advisory_unlock(@LockKey);",
+            new { LockKey = AdvisoryLockKeys.DbMigrations });
+
+        var okTable = await verifyConn.ExecuteScalarAsync<string?>(
+            "SELECT to_regclass('hemou_meta.rollback_test_ok')::text;");
+        var badTable = await verifyConn.ExecuteScalarAsync<string?>(
+            "SELECT to_regclass('hemou_meta.rollback_test_bad')::text;");
+        Assert.NotNull(okTable);
+        Assert.Null(badTable);
+
+        var appliedScripts = (await verifyConn.QueryAsync<string>(
+            "SELECT scriptname FROM hemou_meta.schemaversions;")).ToArray();
+        Assert.Contains("0001_ok.sql", appliedScripts);
+        Assert.DoesNotContain("0002_fail.sql", appliedScripts);
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider

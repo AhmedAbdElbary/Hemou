@@ -1116,6 +1116,120 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         }
     }
 
+    [Fact]
+    public async Task PostgresDispatchLease_WorkerSweepSkipsLiveApiDispatchPastStaleCutoff_AndRecoversAfterLeaseEnds()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid liveApprovalId;
+        Guid abandonedApprovalId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var sender = seedScope.ServiceProvider.GetRequiredService<ISender>();
+
+            var liveStart = await sender.Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Live slow dispatch CR","summary":"Verify Postgres dispatch lease protects live API dispatch"}""",
+                []));
+            Assert.True(liveStart.IsSuccess);
+            liveApprovalId = liveStart.Value.Id;
+
+            var abandonedStart = await sender.Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Abandoned dispatch CR","summary":"Verify worker sweep recovers once Postgres lease drops"}""",
+                []));
+            Assert.True(abandonedStart.IsSuccess);
+            abandonedApprovalId = abandonedStart.Value.Id;
+        }
+
+        // Put abandonedApprovalId in DispatchPending backdated past the stale cutoff and hold a real Postgres lease for it
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'DispatchPending',
+                    approver_principal = 'user:approver-1',
+                    decided_at = now() - interval '10 minutes',
+                    execution_intent_recorded_at = now() - interval '10 minutes',
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = abandonedApprovalId });
+        }
+
+        var dispatchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDispatch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), dispatchStarted, releaseDispatch))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var spApi = BuildAppServices(blockingClient, approverCtx);
+        using var spWorker = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx);
+
+        var apiDispatchTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return await DecideLatestAsync(scope.ServiceProvider, liveApprovalId, ApprovalDecisionAction.Approve, decisionNote: "Slow live dispatch");
+        });
+
+        await dispatchStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Backdate liveApprovalId past the stale cutoff while the real API HTTP dispatch is still in flight
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET execution_intent_recorded_at = now() - interval '10 minutes',
+                    decided_at = now() - interval '10 minutes'
+                WHERE id = @Id;
+                """,
+                new { Id = liveApprovalId });
+        }
+
+        var apiLeaseProvider = spApi.GetRequiredService<IApprovalDispatchLeaseProvider>();
+        var abandonedLease = await apiLeaseProvider.TryAcquireAsync(ApprovalId.From(abandonedApprovalId));
+        Assert.NotNull(abandonedLease);
+
+        // Worker sweep runs while both real Postgres leases are held: both approvals must remain DispatchPending
+        var workerSweep = spWorker.GetRequiredService<ApprovalExpirySweepService>();
+        await workerSweep.SweepOnceAsync(CancellationToken.None);
+
+        using (var checkScope = spWorker.CreateScope())
+        {
+            var repo = checkScope.ServiceProvider.GetRequiredService<IApprovalRequestRepository>();
+            Assert.Equal(ApprovalStatus.DispatchPending, (await repo.GetByIdAsync(ApprovalId.From(liveApprovalId)))!.Status);
+            Assert.Equal(ApprovalStatus.DispatchPending, (await repo.GetByIdAsync(ApprovalId.From(abandonedApprovalId)))!.Status);
+        }
+
+        // Release live API dispatch -> must succeed and commit Executed without row-version conflict
+        releaseDispatch.SetResult();
+        var liveResult = await apiDispatchTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(liveResult.IsSuccess, liveResult.IsFailure ? liveResult.Error.Message : "");
+        Assert.Equal("Executed", liveResult.Value.Approval.Status);
+
+        // End the abandoned dispatch session while its approval is still DispatchPending -> next sweep must recover it
+        await abandonedLease.DisposeAsync();
+        await workerSweep.SweepOnceAsync(CancellationToken.None);
+
+        using (var checkScope2 = spWorker.CreateScope())
+        {
+            var repo = checkScope2.ServiceProvider.GetRequiredService<IApprovalRequestRepository>();
+            Assert.Equal(ApprovalStatus.AwaitingReauthorization, (await repo.GetByIdAsync(ApprovalId.From(abandonedApprovalId)))!.Status);
+        }
+    }
+
     private ServiceProvider BuildAppServices(
         HttpClient mockHttpClient,
         MutableUserContext userContext,
@@ -1363,6 +1477,23 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         {
             onResolve();
             return Task.FromResult(Result.Success(token));
+        }
+    }
+
+    private sealed class BlockingPostHandler(
+        HttpMessageHandler inner,
+        TaskCompletionSource postStarted,
+        TaskCompletionSource releasePost) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                postStarted.TrySetResult();
+                await releasePost.Task.WaitAsync(cancellationToken);
+            }
+
+            return await base.SendAsync(request, cancellationToken);
         }
     }
 }

@@ -7,6 +7,7 @@ using Hemou.Application.Security;
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Caching;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Knowledge.Formats;
 using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Knowledge.Ocr;
@@ -30,7 +31,8 @@ public sealed class AdminConfigurationReadStore(
     IOptions<ParsingOptions> parsingOptions,
     IOptions<IngestionOptions> ingestionOptions,
     IOptions<CachingOptions> cachingOptions,
-    ISecretResolver? secretResolver = null) : IAdminConfigurationReadStore
+    ISecretResolver? secretResolver = null,
+    IOptions<RuntimeOptions>? runtimeOptions = null) : IAdminConfigurationReadStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -264,11 +266,13 @@ public sealed class AdminConfigurationReadStore(
             """,
             cancellationToken: ct));
 
+        var allowRetrievalCache = (runtimeOptions?.Value.Role ?? RuntimeRole.All) == RuntimeRole.All;
+
         if (row is not null)
         {
             return new AdminSettingsDto(
                 row.OcrEnabled, row.OcrLanguages, row.MaxUploadBytes, row.WorkerTimeoutSeconds,
-                row.WorkerMemoryMb, row.RetrievalCacheEnabled, row.RetrievalCacheTtlSeconds);
+                row.WorkerMemoryMb, allowRetrievalCache && row.RetrievalCacheEnabled, row.RetrievalCacheTtlSeconds);
         }
 
         return new AdminSettingsDto(
@@ -277,7 +281,7 @@ public sealed class AdminConfigurationReadStore(
             ingestionOptions.Value.MaxUploadBytes,
             parsingOptions.Value.WorkerTimeoutSeconds,
             parsingOptions.Value.WorkerMemoryMb,
-            cachingOptions.Value.RetrievalCacheEnabled,
+            allowRetrievalCache && cachingOptions.Value.RetrievalCacheEnabled,
             cachingOptions.Value.RetrievalCacheTtlSeconds);
     }
 
