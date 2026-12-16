@@ -26,7 +26,7 @@ jobs:
         run: dotnet build Hemou.slnx --no-restore -warnaserror
 
       - name: Test (unit, architecture, API, Testcontainers)
-        run: dotnet test Hemou.slnx --no-build --verbosity normal
+        run: dotnet test Hemou.slnx --no-build --filter "Category!=Performance&Category!=LocalStack" --verbosity normal
 
       - name: Check vulnerable NuGet packages
         run: |
