@@ -12,7 +12,8 @@
   "private": true,
   "packageManager": "npm@10.9.2",
   "overrides": {
-    "cross-spawn": "^7.1.0"
+    "cross-spawn": "^7.1.0",
+    "tar": "^8.1.4"
   },
   "dependencies": {
     "@angular/common": "^21.2.0",

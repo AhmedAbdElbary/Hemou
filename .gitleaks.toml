@@ -1,0 +1,59 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic secret-scrubbing and PII-redaction fixtures in ExternalAiSecurityTests"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '''^tests/Hemou\.Security\.Tests/ExternalAiSecurityTests\.cs$''',
+]
+regexes = [
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''',
+  '''^OLLAMA-SECRET-5c2b8e$''',
+  '''^OLLAMA-REASON-SECRET-9f4a1d$''',
+]
+
+[[allowlists]]
+description = "Synthetic sentinel key fixture in AdminExternalAiEndpointsTests"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '''^tests/Hemou\.Api\.Tests/AdminExternalAiEndpointsTests\.cs$''',
+]
+regexes = [
+  '''^sk-SENTINEL-TEST-KEY-NEVER-LEAK-4242$''',
+]
+
+[[allowlists]]
+description = "Synthetic SSL-mode connection string fixture password in ProductionConfigStartupValidatorTests"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '''^tests/Hemou\.Api\.Tests/ProductionConfigStartupValidatorTests\.cs$''',
+]
+regexes = [
+  '''^strong_pw_123$''',
+]
+
+[[allowlists]]
+description = "Synthetic JWT payload scrubbing fixture in WorkflowRunTests"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '''^tests/Hemou\.Domain\.Tests/WorkflowRunTests\.cs$''',
+]
+regexes = [
+  '''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ1c2VyLTEifQ\.c2lnbmF0dXJl$''',
+]
+
+[[allowlists]]
+description = "Empty HEMOU_S3_ACCESS_KEY followed by HEMOU_S3_SECRET_KEY placeholder in .env.example"
+condition = "AND"
+regexTarget = "match"
+paths = [
+  '''^\.env\.example$''',
+]
+regexes = [
+  '''^HEMOU_S3_ACCESS_KEY=\r?\nHEMOU_S3_SECRET_KEY=?$''',
+]

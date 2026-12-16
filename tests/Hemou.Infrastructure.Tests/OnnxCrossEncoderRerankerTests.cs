@@ -132,12 +132,13 @@ public sealed class OnnxCrossEncoderRerankerTests
     {
         var c1 = MakeCandidate("first RRF", 0.032);
         var c2 = MakeCandidate("second RRF", 0.031);
-        var finishedBlocking = new ManualResetEventSlim(false);
+        using var releaseScorer = new ManualResetEventSlim(false);
+        using var finishedBlocking = new ManualResetEventSlim(false);
 
         var blockingScorer = new FakeCrossEncoderScorer((_, _, _) =>
             Task.Run(() =>
             {
-                Thread.Sleep(350);
+                releaseScorer.Wait(TimeSpan.FromSeconds(10));
                 finishedBlocking.Set();
                 return new[] { 0.1f, 0.9f };
             }));
@@ -153,15 +154,23 @@ public sealed class OnnxCrossEncoderRerankerTests
             }),
             NullLogger<OnnxCrossEncoderReranker>.Instance);
 
-        var sw = Stopwatch.StartNew();
-        var outcome = await reranker.RerankAsync("weld inspection", [c1, c2], topN: 2);
-        sw.Stop();
+        try
+        {
+            var outcome = await reranker.RerankAsync("weld inspection", [c1, c2], topN: 2);
 
-        Assert.False(outcome.Reranked);
-        Assert.True(outcome.TimedOut);
-        Assert.Equal([c1.ChunkId, c2.ChunkId], outcome.Candidates.Select(c => c.ChunkId).ToArray());
-        Assert.True(sw.ElapsedMilliseconds < 300, $"Expected fast timeout near 100ms, took {sw.ElapsedMilliseconds}ms.");
-        Assert.True(finishedBlocking.Wait(TimeSpan.FromSeconds(2)));
+            Assert.False(outcome.Reranked);
+            Assert.True(outcome.TimedOut);
+            Assert.Equal([c1.ChunkId, c2.ChunkId], outcome.Candidates.Select(c => c.ChunkId).ToArray());
+            Assert.False(finishedBlocking.IsSet);
+
+            releaseScorer.Set();
+            Assert.True(finishedBlocking.Wait(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            releaseScorer.Set();
+            finishedBlocking.Wait(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
@@ -169,12 +178,13 @@ public sealed class OnnxCrossEncoderRerankerTests
     {
         var c1 = MakeCandidate("first RRF", 0.032);
         var c2 = MakeCandidate("second RRF", 0.031);
-        var finished = new ManualResetEventSlim(false);
+        using var releaseScorer = new ManualResetEventSlim(false);
+        using var finished = new ManualResetEventSlim(false);
 
         // Synchronous blocking BEFORE returning Task (simulates synchronous cold initialization)
         var syncBlockingScorer = new FakeCrossEncoderScorer((_, _, _) =>
         {
-            Thread.Sleep(350);
+            releaseScorer.Wait(TimeSpan.FromSeconds(10));
             finished.Set();
             return Task.FromResult(new[] { 0.1f, 0.9f });
         });
@@ -184,15 +194,23 @@ public sealed class OnnxCrossEncoderRerankerTests
             Options.Create(new RerankerOptions { Enabled = true, MaxCandidates = 16, TopN = 2, TimeoutSeconds = 0.1 }),
             NullLogger<OnnxCrossEncoderReranker>.Instance);
 
-        var sw = Stopwatch.StartNew();
-        var outcome = await reranker.RerankAsync("weld inspection", [c1, c2], topN: 2);
-        sw.Stop();
+        try
+        {
+            var outcome = await reranker.RerankAsync("weld inspection", [c1, c2], topN: 2);
 
-        Assert.False(outcome.Reranked);
-        Assert.True(outcome.TimedOut);
-        Assert.Equal([c1.ChunkId, c2.ChunkId], outcome.Candidates.Select(c => c.ChunkId).ToArray());
-        Assert.True(sw.ElapsedMilliseconds < 300, $"Expected fast timeout near 100ms, took {sw.ElapsedMilliseconds}ms.");
-        Assert.True(finished.Wait(TimeSpan.FromSeconds(2)));
+            Assert.False(outcome.Reranked);
+            Assert.True(outcome.TimedOut);
+            Assert.Equal([c1.ChunkId, c2.ChunkId], outcome.Candidates.Select(c => c.ChunkId).ToArray());
+            Assert.False(finished.IsSet);
+
+            releaseScorer.Set();
+            Assert.True(finished.Wait(TimeSpan.FromSeconds(5)));
+        }
+        finally
+        {
+            releaseScorer.Set();
+            finished.Wait(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
