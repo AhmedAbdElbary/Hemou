@@ -142,6 +142,7 @@ app.MapHealthEndpoints();
 
 ProductionConfigStartupValidator.EnsureValid(app.Configuration, app.Environment, app.Logger);
 _ = app.Services.GetRequiredService<IOptions<CachingOptions>>().Value;
+_ = app.Services.GetRequiredService<IOptions<BlobStoreOptions>>().Value;
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
     app.Services.GetRequiredService<DbMigrationRunner>().RunMigrations();

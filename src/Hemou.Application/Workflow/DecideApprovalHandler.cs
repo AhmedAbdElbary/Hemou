@@ -310,14 +310,35 @@ public sealed class DecideApprovalHandler(
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
         }
 
-        await using var dispatchLease = dispatchLeaseProvider is null
-            ? null
-            : await dispatchLeaseProvider.TryAcquireAsync(approval.Id, cancellationToken);
-        if (dispatchLeaseProvider is not null && dispatchLease is null)
+        IApprovalDispatchLease? dispatchLease = null;
+        if (dispatchLeaseProvider is not null)
+        {
+            var leaseResult = await dispatchLeaseProvider.TryAcquireAsync(approval.Id, cancellationToken);
+            if (leaseResult.Status == ApprovalDispatchLeaseStatus.CapacityExhausted)
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.dispatch_capacity_exhausted",
+                    "Approval dispatch capacity is temporarily exhausted. Retry shortly."));
+            }
+
+            if (!leaseResult.IsAcquired)
+            {
+                return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                    "workflow.dispatch_in_progress",
+                    "Approval request is already being dispatched concurrently."));
+            }
+
+            dispatchLease = leaseResult.Lease;
+        }
+
+        await using var ownedLease = dispatchLease;
+        if (ownedLease is not null &&
+            (ownedLease.LeaseLostToken.IsCancellationRequested ||
+             !await ownedLease.VerifyStillHeldAsync(cancellationToken)))
         {
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
-                "workflow.concurrent_claim_conflict",
-                "Approval request is already being dispatched concurrently."));
+                "workflow.dispatch_lease_lost",
+                "Approval dispatch lease was lost before execution could begin. Retry shortly."));
         }
 
         var claimed = await approvalRequestRepository.TryClaimAsync(approval, expectedRowVersion, cancellationToken);
@@ -336,6 +357,7 @@ public sealed class DecideApprovalHandler(
             wfSettings,
             approverPrincipal,
             resolvedToken,
+            ownedLease,
             cancellationToken);
     }
 
@@ -345,9 +367,9 @@ public sealed class DecideApprovalHandler(
         WorkflowsSettings wfSettings,
         Principal executorPrincipal,
         string resolvedToken,
+        IApprovalDispatchLease? dispatchLease,
         CancellationToken cancellationToken)
     {
-        _ = cancellationToken;
         var now = Clock.GetUtcNow();
 
         if (approval.DispatchAttemptedAtUtc is null && now >= approval.ExpiresAtUtc)
@@ -379,19 +401,42 @@ public sealed class DecideApprovalHandler(
                 ReauthorizationRequired: true));
         }
 
-        approval.MarkDispatchAttempted(now);
-        await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+        if (dispatchLease is not null &&
+            (dispatchLease.LeaseLostToken.IsCancellationRequested ||
+             !await dispatchLease.VerifyStillHeldAsync(CancellationToken.None)))
+        {
+            return await PauseForReauthorizationHandlingRaceAsync(
+                approval,
+                wfSettings,
+                executorPrincipal,
+                "Approval dispatch lease was lost before upstream execution; reauthorization required.",
+                now);
+        }
 
-        Result<WriteToolExecutionResult> execResult;
+        approval.MarkDispatchAttempted(now);
         try
         {
-            execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedToken, CancellationToken.None);
+            await approvalRequestRepository.UpdateAsync(approval, CancellationToken.None);
+        }
+        catch (ConcurrencyConflictException) when (dispatchLease is { LeaseLostToken.IsCancellationRequested: true })
+        {
+            return await ReturnExistingPausedApprovalAsync(approval, wfSettings);
+        }
+
+        Result<WriteToolExecutionResult> execResult;
+        using var dispatchCts = dispatchLease is null
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, dispatchLease.LeaseLostToken);
+        try
+        {
+            execResult = await writeToolExecutor.ExecuteApprovedAsync(approval, resolvedToken, dispatchCts.Token);
         }
         catch (OperationCanceledException)
         {
-            execResult = Result.Failure<WriteToolExecutionResult>(new DomainError(
-                "workflow.timeout",
-                "Write tool dispatch was cancelled or timed out; reauthorization required."));
+            var reason = dispatchLease is { LeaseLostToken.IsCancellationRequested: true }
+                ? "Approval dispatch lease was lost during execution; dispatch was cancelled and reauthorization is required."
+                : "Write tool dispatch was cancelled or timed out; reauthorization required.";
+            execResult = Result.Failure<WriteToolExecutionResult>(new DomainError("workflow.timeout", reason));
         }
 
         now = DateTimeOffset.UtcNow;
@@ -476,14 +521,12 @@ public sealed class DecideApprovalHandler(
 
         if (errorCode is "workflow.upstream_unauthorized" or "workflow.upstream_error" or "workflow.timeout")
         {
-            approval.PauseForReauthorization(execResult.Error.Message, now);
-            await PersistStateAndEnqueueAuditAsync(approval, null, "AwaitingReauthorization", now, CancellationToken.None, executorPrincipal.ToString());
-            await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
-            await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", now, CancellationToken.None);
-            broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, now));
-            return Result.Success(new DecideApprovalOutcomeDto(
-                ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
-                ReauthorizationRequired: true));
+            return await PauseForReauthorizationHandlingRaceAsync(
+                approval,
+                wfSettings,
+                executorPrincipal,
+                execResult.Error.Message,
+                now);
         }
 
         var failedRun = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, CancellationToken.None);
@@ -534,6 +577,54 @@ public sealed class DecideApprovalHandler(
             await unitOfWork.RollbackAsync(CancellationToken.None);
             throw;
         }
+    }
+
+    private async Task<Result<DecideApprovalOutcomeDto>> PauseForReauthorizationHandlingRaceAsync(
+        ApprovalRequest approval,
+        WorkflowsSettings wfSettings,
+        Principal executorPrincipal,
+        string reason,
+        DateTimeOffset occurredAtUtc)
+    {
+        approval.PauseForReauthorization(reason, occurredAtUtc);
+        try
+        {
+            await PersistStateAndEnqueueAuditAsync(
+                approval,
+                null,
+                "AwaitingReauthorization",
+                occurredAtUtc,
+                CancellationToken.None,
+                executorPrincipal.ToString());
+        }
+        catch (ConcurrencyConflictException)
+        {
+            return await ReturnExistingPausedApprovalAsync(approval, wfSettings);
+        }
+
+        await WorkflowEventPublisher.PublishPendingEventsAsync(publisher, approval, null, CancellationToken.None);
+        await WorkflowEventPublisher.PublishAuditAsync(publisher, approval, "AwaitingReauthorization", occurredAtUtc, CancellationToken.None);
+        broadcaster.Publish(ApprovalDtoMapper.ToStatusChangedEvent(approval, occurredAtUtc));
+        return Result.Success(new DecideApprovalOutcomeDto(
+            ApprovalDtoMapper.ToDetailDto(approval, wfSettings.EnforceSeparationOfDuties),
+            ReauthorizationRequired: true));
+    }
+
+    private async Task<Result<DecideApprovalOutcomeDto>> ReturnExistingPausedApprovalAsync(
+        ApprovalRequest fallbackApproval,
+        WorkflowsSettings wfSettings)
+    {
+        var latest = await approvalRequestRepository.GetByIdAsync(fallbackApproval.Id, CancellationToken.None);
+        if (latest is { Status: ApprovalStatus.AwaitingReauthorization })
+        {
+            return Result.Success(new DecideApprovalOutcomeDto(
+                ApprovalDtoMapper.ToDetailDto(latest, wfSettings.EnforceSeparationOfDuties),
+                ReauthorizationRequired: true));
+        }
+
+        return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+            "workflow.concurrent_claim_conflict",
+            "Approval request was modified concurrently while pausing for reauthorization."));
     }
 
     private static bool HasAllRequiredScopes(string bearerToken, IReadOnlyList<string> requiredScopes)

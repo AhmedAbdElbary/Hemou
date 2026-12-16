@@ -22,6 +22,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
@@ -307,7 +309,7 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         var results = await Task.WhenAll(t1, t2);
         Assert.Single(results, r => r.IsSuccess);
         var failure = Assert.Single(results, r => r.IsFailure);
-        Assert.Contains(failure.Error.Code, new[] { "workflow.concurrent_claim_conflict", "workflow.invalid_state" });
+        Assert.Contains(failure.Error.Code, new[] { "workflow.dispatch_in_progress", "workflow.concurrent_claim_conflict", "workflow.invalid_state" });
 
         // Verify exactly 1 CR was created in Mock API (CR-503 created, CR-504 does not exist)
         using var verifyClient = _mockFactory.CreateClient();
@@ -1199,8 +1201,9 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         }
 
         var apiLeaseProvider = spApi.GetRequiredService<IApprovalDispatchLeaseProvider>();
-        var abandonedLease = await apiLeaseProvider.TryAcquireAsync(ApprovalId.From(abandonedApprovalId));
-        Assert.NotNull(abandonedLease);
+        var abandonedLeaseResult = await apiLeaseProvider.TryAcquireAsync(ApprovalId.From(abandonedApprovalId));
+        Assert.True(abandonedLeaseResult.IsAcquired);
+        var abandonedLease = abandonedLeaseResult.Lease!;
 
         // Worker sweep runs while both real Postgres leases are held: both approvals must remain DispatchPending
         var workerSweep = spWorker.GetRequiredService<ApprovalExpirySweepService>();
@@ -1230,13 +1233,238 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         }
     }
 
+    [Fact]
+    public async Task StrandedRecovery_WithCorruptCheckpointRow_SkipsCorruptRunAndFinalizesHealthyRun_AndPartialIndexExists()
+    {
+        // Verify migration 0022 partial index exists on workflow.workflow_runs
+        await using (var idxConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await idxConn.OpenAsync();
+            var indexDef = await idxConn.QuerySingleOrDefaultAsync<string>(
+                """
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'workflow'
+                  AND tablename = 'workflow_runs'
+                  AND indexname = 'ix_workflow_runs_active_updated_at';
+                """);
+            Assert.NotNull(indexDef);
+            Assert.Contains("updated_at", indexDef, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Running", indexDef, StringComparison.Ordinal);
+            Assert.Contains("WaitingForApproval", indexDef, StringComparison.Ordinal);
+        }
+
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        Guid corruptRunId = Guid.NewGuid();
+        Guid healthyRunId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var sender = seedScope.ServiceProvider.GetRequiredService<ISender>();
+            var start = await sender.Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Healthy stranded CR","summary":"Should finalize despite corrupt peer"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            healthyRunId = start.Value.WorkflowRunId;
+
+            await using var conn = new NpgsqlConnection(postgres.ConnectionString);
+            await conn.OpenAsync();
+
+            // Mark healthy run's approval Executed while run remains WaitingForApproval
+            await conn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'Executed',
+                    approver_principal = 'user:approver-1',
+                    executor_principal = 'user:approver-1',
+                    decided_at = now(),
+                    executed_at = now(),
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = start.Value.Id });
+
+            // Insert an older corrupt workflow_run containing a forbidden 'token' property in serialized_agent_state + Executed approval
+            var corruptApprovalId = Guid.NewGuid();
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO workflow.workflow_runs
+                    (id, conversation_id, requester_principal, involved_document_ids, status, serialized_agent_state, created_at, updated_at, row_version)
+                VALUES
+                    (@RunId, @ConvId, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{"token":"forbidden-secret"}'::jsonb, now() - interval '30 minutes', now() - interval '30 minutes', 1);
+
+                INSERT INTO workflow.approval_requests
+                    (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, approver_principal, executor_principal, status, idempotency_key, payload_hash, expires_at, decided_at, executed_at, created_at, row_version)
+                VALUES
+                    (@ApprovalId, @RunId, 'create_change_request', 'P-101', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'user:approver-1', 'user:approver-1', 'Executed', @IdemKey, @PayloadHash, now() + interval '1 hour', now(), now(), now() - interval '30 minutes', 2);
+                """,
+                new
+                {
+                    RunId = corruptRunId,
+                    ConvId = Guid.NewGuid(),
+                    ApprovalId = corruptApprovalId,
+                    IdemKey = Guid.NewGuid().ToString("N"),
+                    PayloadHash = new string('c', 64)
+                });
+        }
+
+        using var spWorker = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx);
+        foreach (var svc in spWorker.GetServices<Microsoft.Extensions.Hosting.IHostedService>())
+        {
+            if (svc is WorkflowStartupRecoveryHostedService)
+                await svc.StartAsync(CancellationToken.None);
+        }
+
+        await using (var verifyConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await verifyConn.OpenAsync();
+            var healthyStatus = await verifyConn.QuerySingleAsync<string>(
+                "SELECT status FROM workflow.workflow_runs WHERE id = @Id;",
+                new { Id = healthyRunId });
+            var corruptStatus = await verifyConn.QuerySingleAsync<string>(
+                "SELECT status FROM workflow.workflow_runs WHERE id = @Id;",
+                new { Id = corruptRunId });
+
+            Assert.Equal("Completed", healthyStatus);
+            Assert.Equal("WaitingForApproval", corruptStatus);
+
+            // Clean up corrupt row so other tests in the shared fixture aren't affected
+            await verifyConn.ExecuteAsync("DELETE FROM workflow.workflow_runs WHERE id = @Id;", new { Id = corruptRunId });
+        }
+    }
+
+    [Fact]
+    public async Task PostgresDispatchLease_PgTerminateBackend_TriggersLeaseLostToken_AndCancelsInFlightDispatch()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var start = await seedScope.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Lease drop CR","summary":"Terminating backend cancels in-flight dispatch"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+        }
+
+        var dispatchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), dispatchStarted, neverRelease))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var spApi = BuildAppServices(
+            blockingClient,
+            approverCtx,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["Hemou:Workflows:DispatchLeaseHeartbeatIntervalSeconds"] = "1"
+            });
+
+        var decideTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return await DecideLatestAsync(scope.ServiceProvider, approvalId, ApprovalDecisionAction.Approve, decisionNote: "Kill lease test");
+        });
+
+        await dispatchStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Terminate the PostgreSQL backend holding the advisory lock for this approval
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            var terminated = await adminConn.ExecuteScalarAsync<int>(
+                """
+                SELECT count(*)::int
+                FROM (
+                    SELECT pg_terminate_backend(pid)
+                    FROM pg_locks
+                    WHERE locktype = 'advisory'
+                      AND granted = true
+                      AND pid <> pg_backend_pid()
+                ) t;
+                """);
+            Assert.True(terminated >= 1, "Expected at least one advisory-lock backend session to be terminated.");
+        }
+
+        // Dispatch MUST be cancelled promptly via LeaseLostToken (neverRelease is never completed)
+        var outcome = await decideTask.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(outcome.IsSuccess, outcome.IsFailure ? outcome.Error.Message : "");
+        Assert.True(outcome.Value.ReauthorizationRequired);
+        Assert.Equal("AwaitingReauthorization", outcome.Value.Approval.Status);
+    }
+
+    [Fact]
+    public async Task PostgresDispatchLeaseProvider_DistinguishesCapacityExhausted_FromAlreadyDispatched()
+    {
+        var dbOpts = Options.Create(new DatabaseOptions { Hemou = postgres.ConnectionString });
+        var cappedProvider = new PostgresApprovalDispatchLeaseProvider(
+            dbOpts,
+            NullLogger<PostgresApprovalDispatchLeaseProvider>.Instance,
+            Options.Create(new WorkflowsOptions
+            {
+                MaxConcurrentDispatchLeases = 1,
+                DispatchLeaseAcquireTimeoutSeconds = 0,
+                DispatchLeaseHeartbeatIntervalSeconds = 5
+            }));
+
+        var secondHostProvider = new PostgresApprovalDispatchLeaseProvider(
+            dbOpts,
+            NullLogger<PostgresApprovalDispatchLeaseProvider>.Instance,
+            Options.Create(new WorkflowsOptions
+            {
+                MaxConcurrentDispatchLeases = 2,
+                DispatchLeaseAcquireTimeoutSeconds = 0,
+                DispatchLeaseHeartbeatIntervalSeconds = 5
+            }));
+
+        var approvalA = ApprovalId.New();
+        var approvalB = ApprovalId.New();
+
+        var acquiredA = await cappedProvider.TryAcquireAsync(approvalA);
+        Assert.Equal(ApprovalDispatchLeaseStatus.Acquired, acquiredA.Status);
+        Assert.NotNull(acquiredA.Lease);
+
+        await using (acquiredA.Lease!)
+        {
+            // Different approval on the same cap=1 host -> CapacityExhausted (NOT AlreadyDispatched)
+            var exhaustedB = await cappedProvider.TryAcquireAsync(approvalB);
+            Assert.Equal(ApprovalDispatchLeaseStatus.CapacityExhausted, exhaustedB.Status);
+            Assert.Null(exhaustedB.Lease);
+
+            // Same approval on a separate host with free capacity -> AlreadyDispatched (real PG advisory lock contention)
+            var contendedA = await secondHostProvider.TryAcquireAsync(approvalA);
+            Assert.Equal(ApprovalDispatchLeaseStatus.AlreadyDispatched, contendedA.Status);
+            Assert.Null(contendedA.Lease);
+        }
+
+        // Once lease A is released, approvalB acquires cleanly
+        var acquiredB = await cappedProvider.TryAcquireAsync(approvalB);
+        Assert.Equal(ApprovalDispatchLeaseStatus.Acquired, acquiredB.Status);
+        Assert.NotNull(acquiredB.Lease);
+        await acquiredB.Lease!.DisposeAsync();
+    }
+
     private ServiceProvider BuildAppServices(
         HttpClient mockHttpClient,
         MutableUserContext userContext,
-        Action<IServiceCollection>? configureExtraServices = null)
+        Action<IServiceCollection>? configureExtraServices = null,
+        IDictionary<string, string?>? extraConfig = null)
     {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        var configValues = new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Hemou"] = postgres.ConnectionString,
                 ["Hemou:Persistence:RunMigrationsOnStartup"] = "false",
@@ -1258,7 +1486,16 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
                 ["Hemou:Tools:EnabledTools:1"] = "update_work_order",
                 ["Hemou:Workflows:EnforceSeparationOfDuties"] = "true",
                 ["Hemou:Workflows:MinRemainingTokenLifetimeSeconds"] = "60"
-            })
+            };
+
+        if (extraConfig is not null)
+        {
+            foreach (var kv in extraConfig)
+                configValues[kv.Key] = kv.Value;
+        }
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(configValues)
             .Build();
 
         var services = new ServiceCollection();

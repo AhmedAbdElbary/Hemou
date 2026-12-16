@@ -1,5 +1,6 @@
 using Hemou.Application.Workflow;
 using Hemou.Domain.Workflow;
+using Hemou.Infrastructure.Backplane;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -43,16 +44,23 @@ internal static class WorkflowRecoveryOperations
                 return recoveredCount;
 
             var leaseProvider = itemScope.ServiceProvider.GetService<IApprovalDispatchLeaseProvider>();
-            await using var lease = leaseProvider is null
-                ? null
-                : await leaseProvider.TryAcquireAsync(approvalId, cancellationToken);
-            if (leaseProvider is not null && lease is null)
+            IApprovalDispatchLease? acquiredLease = null;
+            if (leaseProvider is not null)
             {
-                logger.LogDebug(
-                    "Skipped recovering DispatchPending approval {ApprovalId} because an active dispatch holds its lease.",
-                    approvalId.Value);
-                continue;
+                var leaseResult = await leaseProvider.TryAcquireAsync(approvalId, cancellationToken);
+                if (!leaseResult.IsAcquired)
+                {
+                    logger.LogDebug(
+                        "Skipped recovering DispatchPending approval {ApprovalId} because lease was not acquired ({Status}).",
+                        approvalId.Value,
+                        leaseResult.Status);
+                    continue;
+                }
+
+                acquiredLease = leaseResult.Lease;
             }
+
+            await using var lease = acquiredLease;
 
             var approval = await repo.GetByIdAsync(approvalId, cancellationToken);
             if (approval is null ||
@@ -88,6 +96,19 @@ internal static class WorkflowRecoveryOperations
                 approval.RequesterPrincipal.ToString(),
                 approval.InvolvedDocumentIds,
                 now));
+
+            var backplaneNotifier = itemScope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
+            if (backplaneNotifier is not null)
+            {
+                var backplaneInstanceId = itemScope.ServiceProvider.GetService<BackplaneInstanceId>();
+                var payload = backplaneInstanceId is null
+                    ? approval.Id.Value.ToString("D")
+                    : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
+                await backplaneNotifier.NotifyAsync(
+                    PostgresBackplaneChannels.ApprovalEvents,
+                    payload,
+                    cancellationToken);
+            }
         }
 
         if (recoveredCount > 0)
@@ -121,14 +142,14 @@ internal static class WorkflowRecoveryOperations
                 if (listRepo is null || listRunner is null)
                     return finalizedCount;
 
-                var strandedRuns = await listRepo.ListStrandedForExecutedApprovalsAsync(
+                var strandedRunIds = await listRepo.ListStrandedRunIdsForExecutedApprovalsAsync(
                     StrandedRunBatchSize,
                     attemptedRunIds,
                     cancellationToken);
-                if (strandedRuns.Count == 0)
+                if (strandedRunIds.Count == 0)
                     return finalizedCount;
 
-                batchIds = strandedRuns.Select(r => r.Id).ToArray();
+                batchIds = strandedRunIds.ToArray();
             }
 
             foreach (var runId in batchIds)

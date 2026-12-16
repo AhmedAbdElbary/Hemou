@@ -25,4 +25,10 @@ public sealed class WorkflowsOptions
 
     [Range(1, 256)]
     public int MaxConcurrentDispatchLeases { get; init; } = 16;
+
+    [Range(0, 60)]
+    public int DispatchLeaseAcquireTimeoutSeconds { get; init; } = 2;
+
+    [Range(1, 60)]
+    public int DispatchLeaseHeartbeatIntervalSeconds { get; init; } = 5;
 }

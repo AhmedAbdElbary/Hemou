@@ -11,13 +11,13 @@ public sealed class EfWorkflowRunRepository(HemouWriteDbContext dbContext) : IWo
             .Include(r => r.Steps)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
-    public async Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
+    public async Task<IReadOnlyList<WorkflowRunId>> ListStrandedRunIdsForExecutedApprovalsAsync(
         int batchSize,
         IReadOnlyCollection<WorkflowRunId>? excludeRunIds = null,
         CancellationToken cancellationToken = default)
     {
         var query = dbContext.Set<WorkflowRun>()
-            .Include(r => r.Steps)
+            .AsNoTracking()
             .Where(r =>
                 (r.Status == WorkflowStatus.WaitingForApproval || r.Status == WorkflowStatus.Running) &&
                 dbContext.Set<ApprovalRequest>().Any(a =>
@@ -29,6 +29,7 @@ public sealed class EfWorkflowRunRepository(HemouWriteDbContext dbContext) : IWo
 
         return await query
             .OrderBy(r => r.UpdatedAtUtc)
+            .Select(r => r.Id)
             .Take(Math.Max(1, batchSize))
             .ToArrayAsync(cancellationToken);
     }

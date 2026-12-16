@@ -2,6 +2,7 @@ using System.Text.Json;
 using Dapper;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Persistence;
 using Hemou.SharedKernel;
 
@@ -11,7 +12,8 @@ public sealed class OutboxUnitOfWorkDecorator(
     IUnitOfWork inner,
     IIntegrationEventOutbox outbox,
     IDbSession dbSession,
-    IRetrievalCache? retrievalCache = null) : IUnitOfWork, IDisposable, IAsyncDisposable
+    IRetrievalCache? retrievalCache = null,
+    IPostgresBackplaneNotifier? backplaneNotifier = null) : IUnitOfWork, IDisposable, IAsyncDisposable
 {
     private const string InsertOutboxSql = """
         INSERT INTO hemou_meta.outbox_messages (
@@ -66,6 +68,9 @@ public sealed class OutboxUnitOfWorkDecorator(
                     cancellationToken: cancellationToken));
             }
         }
+
+        if (backplaneNotifier is not null && dbSession.Transaction is not null)
+            await backplaneNotifier.NotifyAsync(PostgresBackplaneChannels.CacheEpoch, "uow-commit", cancellationToken);
 
         await inner.CommitAsync(cancellationToken);
         retrievalCache?.InvalidateAll();

@@ -36,6 +36,7 @@ public sealed class RuntimeRolePostgresTests(ApiPostgresFixture postgres) : IDis
             b.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
             b.UseSetting("Hemou:BlobStore:Provider", "LocalFileSystem");
             b.UseSetting("Hemou:BlobStore:LocalRootPath", blobDir);
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
             b.UseSetting("Hemou:Runtime:Role", "Api");
         });
 
@@ -66,6 +67,7 @@ public sealed class RuntimeRolePostgresTests(ApiPostgresFixture postgres) : IDis
             b.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
             b.UseSetting("Hemou:BlobStore:Provider", "LocalFileSystem");
             b.UseSetting("Hemou:BlobStore:LocalRootPath", blobDir);
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
             b.UseSetting("Hemou:Runtime:Role", "Api");
         });
 

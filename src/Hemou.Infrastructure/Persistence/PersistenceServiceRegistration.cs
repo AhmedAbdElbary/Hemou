@@ -1,4 +1,5 @@
 using Hemou.Application.Common;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Deployment;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -57,6 +58,7 @@ public static class PersistenceServiceRegistration
         services.AddScoped<IUnitOfWork, EfCoreUnitOfWork>();
         services.AddSingleton<IDbConnectionFactory, NpgsqlConnectionFactory>();
         services.AddSingleton<DbMigrationRunner>();
+        services.AddHemouBackplane(configuration);
 
         return services;
     }

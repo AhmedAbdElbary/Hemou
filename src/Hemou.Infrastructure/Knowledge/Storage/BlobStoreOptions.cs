@@ -15,4 +15,6 @@ public sealed class BlobStoreOptions
 
     [Range(1, 10_000)]
     public int GcBatchSize { get; init; } = 100;
+
+    public bool AllowSharedLocalVolumeInSplitRole { get; init; }
 }

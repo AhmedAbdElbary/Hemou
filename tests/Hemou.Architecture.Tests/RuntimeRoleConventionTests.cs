@@ -7,6 +7,7 @@ using Hemou.Application.Conversation;
 using Hemou.Infrastructure.Admin;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Conversation;
 using Hemou.Infrastructure.Deployment;
@@ -78,6 +79,10 @@ public sealed class RuntimeRoleConventionTests
         Assert.Contains(typeof(RerankerStartupValidator), apiHostedTypes);
         Assert.DoesNotContain(typeof(RerankerStartupValidator), workerHostedTypes);
         Assert.Contains(typeof(RerankerStartupValidator), allHostedTypes);
+
+        Assert.Contains(typeof(PostgresBackplaneListener), apiHostedTypes);
+        Assert.DoesNotContain(typeof(PostgresBackplaneListener), workerHostedTypes);
+        Assert.Contains(typeof(PostgresBackplaneListener), allHostedTypes);
 
         Assert.Contains(typeof(ProductionConfigStartupValidator), apiHostedTypes);
         Assert.Contains(typeof(ProductionConfigStartupValidator), workerHostedTypes);

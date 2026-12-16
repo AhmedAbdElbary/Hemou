@@ -53,6 +53,7 @@ public sealed class UpdateAdminSettingsHandler(
 
             await unitOfWork.CommitAsync(cancellationToken);
             await snapshotProvider.RefreshAsync(cancellationToken);
+            retrievalCache?.InvalidateAll();
             return Result.Success(dto);
         }
         catch

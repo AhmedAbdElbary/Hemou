@@ -1,5 +1,6 @@
 using Hemou.Application.Workflow;
 using Hemou.Domain.Workflow;
+using Hemou.Infrastructure.Backplane;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -52,6 +53,8 @@ public sealed class ApprovalExpirySweepService(
                 return 0;
 
             var broadcaster = scope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
+            var backplaneNotifier = scope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
+            var backplaneInstanceId = scope.ServiceProvider.GetService<BackplaneInstanceId>();
 
             var candidates = new List<ApprovalRequest>();
             candidates.AddRange(await repo.ListByStatusAsync(ApprovalStatus.Pending, cancellationToken));
@@ -78,6 +81,17 @@ public sealed class ApprovalExpirySweepService(
                     approval.RequesterPrincipal.ToString(),
                     approval.InvolvedDocumentIds,
                     now));
+
+                if (backplaneNotifier is not null)
+                {
+                    var payload = backplaneInstanceId is null
+                        ? approval.Id.Value.ToString("D")
+                        : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
+                    await backplaneNotifier.NotifyAsync(
+                        PostgresBackplaneChannels.ApprovalEvents,
+                        payload,
+                        cancellationToken);
+                }
             }
         }
 

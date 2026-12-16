@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Hemou.Application.Admin;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Options;
 
@@ -12,7 +13,8 @@ public sealed class AclAwareRetrievalCache(
     IOptions<CachingOptions> options,
     TimeProvider? timeProvider = null,
     IAdminConfigurationSnapshotProvider? snapshotProvider = null,
-    IOptions<RuntimeOptions>? runtimeOptions = null) : IRetrievalCache
+    IOptions<RuntimeOptions>? runtimeOptions = null,
+    IPostgresBackplaneState? backplaneState = null) : IRetrievalCache
 {
     private const int MaxEntries = 2_000;
     private readonly ConcurrentDictionary<string, RetrievalCacheEntry> _entries = new(StringComparer.Ordinal);
@@ -41,6 +43,9 @@ public sealed class AclAwareRetrievalCache(
     {
         result = null;
         if (runtimeOptions is not null && runtimeOptions.Value.Role != RuntimeRole.All)
+            return false;
+
+        if (backplaneState is { IsEnabled: true, IsConnected: false })
             return false;
 
         var enabled = snapshotProvider?.Current.Settings?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
@@ -73,6 +78,9 @@ public sealed class AclAwareRetrievalCache(
         HybridSearchResult result)
     {
         if (runtimeOptions is not null && runtimeOptions.Value.Role != RuntimeRole.All)
+            return false;
+
+        if (backplaneState is { IsEnabled: true, IsConnected: false })
             return false;
 
         var live = snapshotProvider?.Current.Settings;

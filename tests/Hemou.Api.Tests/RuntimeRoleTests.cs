@@ -4,12 +4,16 @@ using System.Net.Http.Json;
 using Hemou.Api.Tests.Fakes;
 using Hemou.Application.Admin;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Application.Workflow;
+using Hemou.Domain.Workflow;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Identity;
 using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Knowledge.Storage;
 using Hemou.Infrastructure.Observability;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Retrieval.Reranking;
@@ -17,6 +21,7 @@ using Hemou.Infrastructure.Workflow;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
@@ -39,7 +44,10 @@ public sealed class RuntimeRoleTests : IDisposable
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = baseFactory.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Runtime:Role", "Api"));
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Api");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
+        });
 
         var hostedTypes = factory.Services.GetServices<IHostedService>()
             .Select(s => s.GetType())
@@ -56,6 +64,7 @@ public sealed class RuntimeRoleTests : IDisposable
         Assert.Contains(typeof(ProductionConfigStartupValidator), hostedTypes);
         Assert.Contains(typeof(ToolSchemaStartupValidator), hostedTypes);
         Assert.Contains(typeof(RerankerStartupValidator), hostedTypes);
+        Assert.Contains(typeof(PostgresBackplaneListener), hostedTypes);
     }
 
     [Fact]
@@ -63,7 +72,10 @@ public sealed class RuntimeRoleTests : IDisposable
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = baseFactory.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Runtime:Role", "Worker"));
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Worker");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
+        });
 
         using var client = factory.CreateClient();
         using var authedClient = factory.CreateClient();
@@ -107,6 +119,7 @@ public sealed class RuntimeRoleTests : IDisposable
         using (var workerFactory = workerBase.WithWebHostBuilder(b =>
         {
             b.UseSetting("Hemou:Runtime:Role", "Worker");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
             b.UseSetting("Hemou:Retrieval:Reranker:Enabled", "true");
             b.UseSetting("Hemou:Retrieval:Reranker:ModelPath", missingModelPath);
         }))
@@ -120,6 +133,7 @@ public sealed class RuntimeRoleTests : IDisposable
         using var apiFactory = apiBase.WithWebHostBuilder(b =>
         {
             b.UseSetting("Hemou:Runtime:Role", "Api");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
             b.UseSetting("Hemou:Retrieval:Reranker:Enabled", "true");
             b.UseSetting("Hemou:Retrieval:Reranker:ModelPath", missingModelPath);
         });
@@ -208,7 +222,10 @@ public sealed class RuntimeRoleTests : IDisposable
     {
         using (var workerBase = new HemouApiFactory())
         using (var workerFactory = workerBase.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Runtime:Role", "Worker")))
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Worker");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
+        }))
         {
             var opts = workerFactory.Services.GetRequiredService<IOptions<ObservabilityOptions>>().Value;
             Assert.Equal("hemou-worker", opts.ServiceName);
@@ -216,7 +233,10 @@ public sealed class RuntimeRoleTests : IDisposable
 
         using (var apiBase = new HemouApiFactory())
         using (var apiFactory = apiBase.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Runtime:Role", "Api")))
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Api");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
+        }))
         {
             var opts = apiFactory.Services.GetRequiredService<IOptions<ObservabilityOptions>>().Value;
             Assert.Equal("hemou-api", opts.ServiceName);
@@ -226,6 +246,7 @@ public sealed class RuntimeRoleTests : IDisposable
         using (var customFactory = customBase.WithWebHostBuilder(b =>
         {
             b.UseSetting("Hemou:Runtime:Role", "Worker");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
             b.UseSetting("Hemou:Observability:ServiceName", "custom-worker-svc");
         }))
         {
@@ -243,6 +264,7 @@ public sealed class RuntimeRoleTests : IDisposable
         using var factory = baseFactory.WithWebHostBuilder(b =>
         {
             b.UseSetting("Hemou:Runtime:Role", role);
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
             b.UseSetting("Hemou:Caching:RetrievalCacheEnabled", "true");
         });
 
@@ -274,7 +296,10 @@ public sealed class RuntimeRoleTests : IDisposable
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = baseFactory.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Runtime:Role", role));
+        {
+            b.UseSetting("Hemou:Runtime:Role", role);
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
+        });
 
         using var client = factory.CreateClient();
         Assert.Null(factory.Services.GetService<IRetrievalCache>());
@@ -285,7 +310,10 @@ public sealed class RuntimeRoleTests : IDisposable
     {
         using var baseFactory = new HemouApiFactory();
         using var factory = baseFactory.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Runtime:Role", "Api"));
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Api");
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
+        });
 
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
@@ -299,5 +327,64 @@ public sealed class RuntimeRoleTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
         Assert.Contains("split-role", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("Worker")]
+    public void SplitRole_WithLocalFileSystemBlobStore_FailsFastByDefault(string role)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", role);
+            b.UseSetting("Hemou:BlobStore:Provider", "LocalFileSystem");
+            b.UseSetting("Hemou:BlobStore:LocalRootPath", Path.Combine(_tempRoot, "blobs"));
+        });
+
+        var ex = Assert.Throws<OptionsValidationException>(() => factory.CreateClient());
+        Assert.Contains("LocalFileSystem", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("AllowSharedLocalVolumeInSplitRole", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("S3", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("Worker")]
+    public void SplitRole_WithLocalFileSystemBlobStore_SucceedsWhenSharedLocalVolumeOptedIn(string role)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", role);
+            b.UseSetting("Hemou:BlobStore:Provider", "LocalFileSystem");
+            b.UseSetting("Hemou:BlobStore:LocalRootPath", Path.Combine(_tempRoot, "shared-blobs"));
+            b.UseSetting("Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole", "true");
+        });
+
+        using var client = factory.CreateClient();
+        var blobOptions = factory.Services.GetRequiredService<IOptions<BlobStoreOptions>>().Value;
+        Assert.True(blobOptions.AllowSharedLocalVolumeInSplitRole);
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("Worker")]
+    public void SplitRole_WithS3BlobStore_StartsCleanly(string role)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", role);
+            b.UseSetting("Hemou:BlobStore:Provider", "S3");
+            b.UseSetting("Hemou:BlobStore:S3:ServiceUrl", "http://127.0.0.1:8333");
+            b.UseSetting("Hemou:BlobStore:S3:BucketName", "hemou-blobs");
+            b.UseSetting("Hemou:BlobStore:S3:AccessKey", "s3_access_key_nonweak");
+            b.UseSetting("Hemou:BlobStore:S3:SecretKey", "s3_secret_key_nonweak");
+        });
+
+        using var client = factory.CreateClient();
+        var blobOptions = factory.Services.GetRequiredService<IOptions<BlobStoreOptions>>().Value;
+        Assert.Equal("S3", blobOptions.Provider);
     }
 }

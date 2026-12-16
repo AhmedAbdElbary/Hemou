@@ -358,7 +358,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
             return Task.FromResult(_store.GetValueOrDefault(id));
         }
 
-        public async Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
+        public async Task<IReadOnlyList<WorkflowRunId>> ListStrandedRunIdsForExecutedApprovalsAsync(
             int batchSize,
             IReadOnlyCollection<WorkflowRunId>? excludeRunIds = null,
             CancellationToken cancellationToken = default)
@@ -373,6 +373,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
                     executedRunIds.Contains(r.Id) &&
                     (excludeRunIds is null || !excludeRunIds.Contains(r.Id)))
                 .OrderBy(r => r.UpdatedAtUtc)
+                .Select(r => r.Id)
                 .Take(Math.Max(1, batchSize))
                 .ToArray();
         }
@@ -398,18 +399,23 @@ public sealed class WorkflowSplitRoleRecoveryTests
     {
         private readonly HashSet<ApprovalId> _locked = lockedIds.ToHashSet();
 
-        public Task<IAsyncDisposable?> TryAcquireAsync(
+        public Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
             ApprovalId approvalId,
             CancellationToken cancellationToken = default)
         {
             if (_locked.Contains(approvalId))
-                return Task.FromResult<IAsyncDisposable?>(null);
+                return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.AlreadyDispatched());
 
-            return Task.FromResult<IAsyncDisposable?>(new NoOpAsyncDisposable());
+            return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.Acquired(new NoOpDispatchLease()));
         }
 
-        private sealed class NoOpAsyncDisposable : IAsyncDisposable
+        private sealed class NoOpDispatchLease : IApprovalDispatchLease
         {
+            public CancellationToken LeaseLostToken => CancellationToken.None;
+
+            public Task<bool> VerifyStillHeldAsync(CancellationToken cancellationToken = default) =>
+                Task.FromResult(true);
+
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }

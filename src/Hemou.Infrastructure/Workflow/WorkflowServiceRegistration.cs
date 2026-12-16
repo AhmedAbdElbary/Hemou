@@ -1,6 +1,7 @@
 using Hemou.Application.Workflow;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Workflow;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Workflow.Persistence;
@@ -42,6 +43,9 @@ public static class WorkflowServiceRegistration
         services.AddSingleton<IApprovalEventBroadcaster, InMemoryApprovalEventBroadcaster>();
         services.AddSingleton<IApprovalDispatchLeaseProvider, PostgresApprovalDispatchLeaseProvider>();
         services.AddSingleton<IWorkflowRunner, AgentFrameworkWorkflowRunner>();
+
+        if (runtime.RunsApi)
+            services.AddSingleton<IPostgresBackplaneChannelHandler, ApprovalEventsBackplaneHandler>();
 
         if (runtime.RunsWorker)
         {

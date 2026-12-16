@@ -1,4 +1,5 @@
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +23,10 @@ public static class CachingServiceRegistration
             .ValidateOnStart();
 
         if (role == RuntimeRole.All)
+        {
             services.AddSingleton<IRetrievalCache, AclAwareRetrievalCache>();
+            services.AddSingleton<IPostgresBackplaneChannelHandler, RetrievalCacheBackplaneHandler>();
+        }
 
         return services;
     }

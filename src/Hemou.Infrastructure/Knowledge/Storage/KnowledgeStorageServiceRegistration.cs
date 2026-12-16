@@ -2,6 +2,7 @@ using Amazon.Runtime;
 using Amazon.S3;
 using Hemou.Application.Knowledge;
 using Hemou.Domain.Knowledge;
+using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -14,6 +15,8 @@ public static class KnowledgeStorageServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        _ = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
+
         services.AddOptions<BlobStoreOptions>()
             .Bind(configuration.GetSection(BlobStoreOptions.SectionName))
             .ValidateDataAnnotations()

@@ -4,7 +4,7 @@ namespace Hemou.Application.Workflow;
 
 public interface IApprovalDispatchLeaseProvider
 {
-    Task<IAsyncDisposable?> TryAcquireAsync(
+    Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
         ApprovalId approvalId,
         CancellationToken cancellationToken = default);
 }
