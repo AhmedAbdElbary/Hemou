@@ -445,6 +445,18 @@ public sealed class DecideApprovalHandler(
         if (execResult.IsSuccess)
         {
             var run = await workflowRunRepository.GetByIdAsync(approval.WorkflowRunId, CancellationToken.None);
+            if (run is not null && run.Status is not (WorkflowStatus.WaitingForApproval or WorkflowStatus.Running))
+            {
+                return await ReconcileSuccessfulWriteInFreshScopeAsync(
+                    approval.Id,
+                    wfSettings,
+                    executorPrincipal,
+                    originalExecutionIntentRecordedAtUtc,
+                    dispatchLease,
+                    execResult.Value.ResponseJson,
+                    now);
+            }
+
             SerializedAgentState? finalState = null;
             if (run is not null)
                 finalState = await workflowRunner.ResumeAndCompleteAsync(run, execResult.Value.ResponseJson, CancellationToken.None);

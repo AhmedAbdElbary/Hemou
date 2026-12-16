@@ -1810,6 +1810,100 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             new { Id = runId }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SuccessfulWrite_WhenWorkflowRunAlreadyCompletedConcurrently_SkipsResumeAndReconcilesCleanly(
+        bool viaReauthorize)
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        Guid runId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var start = await seedScope.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Terminal run race CR","summary":"Already completed run must skip ResumeAndCompleteAsync"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+            runId = start.Value.WorkflowRunId;
+        }
+
+        if (viaReauthorize)
+        {
+            await using var prepConn = new NpgsqlConnection(postgres.ConnectionString);
+            await prepConn.OpenAsync();
+            await prepConn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'AwaitingReauthorization',
+                    approver_principal = 'user:approver-1',
+                    decided_at = now(),
+                    execution_intent_recorded_at = now(),
+                    status_updated_at = now(),
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        var postStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), postStarted, releasePost))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var spApi = BuildAppServices(blockingClient, approverCtx);
+        var handlerTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return viaReauthorize
+                ? await ReauthorizeLatestAsync(scope.ServiceProvider, approvalId)
+                : await DecideLatestAsync(scope.ServiceProvider, approvalId, ApprovalDecisionAction.Approve, decisionNote: "Terminal run test");
+        });
+
+        await postStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Simulate a newer attempt completing BOTH the approval and the workflow run (replacing checkpointId JSON with completed JSON!)
+        await using (var raceConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await raceConn.OpenAsync();
+            await raceConn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'Executed',
+                    executor_principal = 'user:approver-2',
+                    executed_at = now(),
+                    status_updated_at = now(),
+                    row_version = row_version + 2
+                WHERE id = @ApprovalId;
+
+                UPDATE workflow.workflow_runs
+                SET status = 'Completed',
+                    serialized_agent_state = '{"completed":true}'::jsonb,
+                    updated_at = now(),
+                    row_version = row_version + 1
+                WHERE id = @RunId;
+                """,
+                new { ApprovalId = approvalId, RunId = runId });
+        }
+
+        // Release upstream write -> handler must detect terminal WorkflowRun, skip ResumeAndCompleteAsync, and reconcile cleanly!
+        releasePost.SetResult();
+        var outcome = await handlerTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(outcome.IsSuccess, outcome.IsFailure ? outcome.Error.Message : "");
+        Assert.Equal("Executed", outcome.Value.Approval.Status);
+    }
+
     private ServiceProvider BuildAppServices(
         HttpClient mockHttpClient,
         MutableUserContext userContext,

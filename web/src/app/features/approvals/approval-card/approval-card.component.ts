@@ -296,10 +296,27 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
 
     if (this.realtime) {
       this.unsubscribeRealtime = this.realtime.subscribe((evt) => {
-        if (evt.approvalId === this.approvalId()) {
+        const currentId = this.approvalId();
+        if (!currentId) {
+          return;
+        }
+        if (evt.status === 'ResyncRequired') {
+          this.approvalsService.getDetail(currentId).subscribe({
+            next: (d) => {
+              this.liveDetail.set(d);
+              this.liveStatus.set(d.status);
+            },
+            error: () => undefined,
+          });
+          return;
+        }
+        if (evt.approvalId === currentId) {
           this.liveStatus.set(evt.status);
           this.approvalsService.getDetail(evt.approvalId).subscribe({
-            next: (d) => this.liveDetail.set(d),
+            next: (d) => {
+              this.liveDetail.set(d);
+              this.liveStatus.set(d.status);
+            },
             error: () => undefined,
           });
         }
