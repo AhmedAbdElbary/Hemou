@@ -331,4 +331,81 @@ describe('ApprovalCardComponent', () => {
     expect(el.textContent).toContain('Executed');
     expect(el.querySelectorAll('button').length).toBe(0);
   });
+
+  it('allows a strictly higher rowVersion response to supersede a newer failed refresh or older conflict outcome', () => {
+    let realtimeListener = null as ((evt: ApprovalStatusChangedEvent) => void) | null;
+    const mockRealtime = {
+      subscribe: vi.fn((cb: (evt: ApprovalStatusChangedEvent) => void) => {
+        realtimeListener = cb;
+        return () => {
+          realtimeListener = null;
+        };
+      }),
+    };
+    const mockAuth = {
+      subject: () => 'approver-1',
+      hasAnyRole: () => true,
+      forceRefreshToken: vi.fn().mockResolvedValue('tok'),
+    };
+    const earlierInFlight$ = new Subject<ApprovalDetailDto>();
+    const mockApprovals = {
+      getDetail: vi.fn()
+        .mockReturnValueOnce(earlierInFlight$)
+        .mockReturnValueOnce(throwError(() => new Error('transient network error'))),
+      decide: vi.fn(),
+      reauthorize: vi.fn(),
+    };
+
+    TestBed.configureTestingModule({
+      imports: [ApprovalCardComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: mockAuth },
+        { provide: ApprovalsService, useValue: mockApprovals },
+        { provide: ApprovalRealtimeService, useValue: mockRealtime },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(ApprovalCardComponent);
+    fixture.componentRef.setInput('detail', makeDetail({ status: 'Pending', rowVersion: 1 }));
+    fixture.detectChanges();
+
+    const emitEvent = realtimeListener;
+    expect(emitEvent).toBeTruthy();
+
+    // Refresh #1 starts (seq 1)
+    emitEvent!({
+      eventId: 'resync:1',
+      approvalId: '00000000-0000-0000-0000-000000000000',
+      workflowRunId: '00000000-0000-0000-0000-000000000000',
+      toolName: '',
+      targetResource: '',
+      status: 'ResyncRequired',
+      requesterPrincipal: '',
+      involvedDocumentIds: [],
+      occurredAtUtc: new Date().toISOString(),
+    });
+
+    // Refresh #2 starts (seq 2) and fails, leaving detailLoadSeq = 2
+    emitEvent!({
+      eventId: 'resync:2',
+      approvalId: '00000000-0000-0000-0000-000000000000',
+      workflowRunId: '00000000-0000-0000-0000-000000000000',
+      toolName: '',
+      targetResource: '',
+      status: 'ResyncRequired',
+      requesterPrincipal: '',
+      involvedDocumentIds: [],
+      occurredAtUtc: new Date().toISOString(),
+    });
+
+    // Refresh #1 resolves with strictly higher rowVersion (3 > 1) -> MUST still be applied!
+    earlierInFlight$.next(makeDetail({ status: 'Executed', rowVersion: 3 }));
+    earlierInFlight$.complete();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Executed');
+    expect(el.querySelectorAll('button').length).toBe(0);
+  });
 });

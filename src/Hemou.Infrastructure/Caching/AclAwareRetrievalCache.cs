@@ -86,7 +86,6 @@ public sealed class AclAwareRetrievalCache(
         var ttlSeconds = live?.RetrievalCacheTtlSeconds ?? options.Value.RetrievalCacheTtlSeconds;
         var ttl = TimeSpan.FromSeconds(Math.Max(1, ttlSeconds));
         var key = BuildKey(query, callerPrincipals, filterKey, profileName, embeddingModel, indexVersion, expectedEpoch);
-        var entry = new RetrievalCacheEntry(result, _time.GetUtcNow().Add(ttl));
 
         lock (_epochLock)
         {
@@ -96,6 +95,7 @@ public sealed class AclAwareRetrievalCache(
             if (effectiveEpoch != expectedEpoch)
                 return false;
 
+            var entry = new RetrievalCacheEntry(result, _time.GetUtcNow().Add(ttl), _knownDbEpoch);
             if (_entries.TryAdd(key, entry))
             {
                 _fifo.Enqueue(key);
@@ -117,6 +117,28 @@ public sealed class AclAwareRetrievalCache(
         {
             Interlocked.Increment(ref _localEpoch);
             _entries.Clear();
+        }
+    }
+
+    public void InvalidateOlderThan(long dbEpoch)
+    {
+        if (dbEpoch <= 0)
+        {
+            InvalidateAll();
+            return;
+        }
+
+        lock (_epochLock)
+        {
+            if (dbEpoch <= _knownDbEpoch)
+                return;
+
+            _knownDbEpoch = dbEpoch;
+            foreach (var kv in _entries)
+            {
+                if (kv.Value.DbEpoch < dbEpoch)
+                    _entries.TryRemove(kv.Key, out _);
+            }
         }
     }
 

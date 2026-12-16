@@ -383,11 +383,15 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
   }
 
   private applyRefreshedDetail(refreshed: ApprovalDetailDto, seq: number): void {
-    if (seq !== this.detailLoadSeq) {
-      return;
-    }
     const current = this.liveDetail() ?? this.detail();
-    if (current && refreshed.rowVersion < current.rowVersion) {
+    if (current) {
+      if (refreshed.rowVersion < current.rowVersion) {
+        return;
+      }
+      if (refreshed.rowVersion === current.rowVersion && seq !== this.detailLoadSeq) {
+        return;
+      }
+    } else if (seq !== this.detailLoadSeq) {
       return;
     }
     this.liveDetail.set(refreshed);
