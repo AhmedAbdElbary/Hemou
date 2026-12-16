@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
 using Hemou.Api.Tests.Fakes;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Audit;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Deployment;
+using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Identity;
 using Hemou.Infrastructure.Knowledge.Ingestion;
 using Hemou.Infrastructure.Observability;
@@ -146,13 +148,19 @@ public sealed class RuntimeRoleTests : IDisposable
         Assert.Equal(RuntimeRole.All, options.Role);
     }
 
-    [Fact]
-    public void InvalidRuntimeRole_FailsFast_InResolverAndValidator()
+    [Theory]
+    [InlineData("InvalidRole")]
+    [InlineData("0")]
+    [InlineData("1")]
+    [InlineData("2")]
+    [InlineData("All, Worker")]
+    [InlineData("Api,Worker")]
+    public void InvalidRuntimeRole_FailsFast_InResolverAndValidator(string invalidRole)
     {
         var invalidConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Hemou:Runtime:Role"] = "InvalidRole"
+                ["Hemou:Runtime:Role"] = invalidRole
             })
             .Build();
 
@@ -160,13 +168,37 @@ public sealed class RuntimeRoleTests : IDisposable
 
         using var baseFactory = new HemouApiFactory();
         using var factory = baseFactory.WithWebHostBuilder(b =>
-            b.UseSetting("Hemou:Runtime:Role", "InvalidRole"));
+            b.UseSetting("Hemou:Runtime:Role", invalidRole));
 
         Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
 
         var validator = new RuntimeOptionsValidator();
         var result = validator.Validate(null, new RuntimeOptions { Role = (RuntimeRole)99 });
         Assert.True(result.Failed);
+    }
+
+    [Fact]
+    public void RuntimeRole_CapturedOnceAtRegistration_IgnoresLaterConfigurationMutation()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:Runtime:Role"] = "Api"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddHemouDeployment(config);
+
+        config["Hemou:Runtime:Role"] = "Worker";
+
+        services.AddHemouHealth(config);
+
+        using var provider = services.BuildServiceProvider();
+        var resolvedOptions = provider.GetRequiredService<IOptions<RuntimeOptions>>().Value;
+        Assert.Equal(RuntimeRole.Api, resolvedOptions.Role);
+        Assert.False(resolvedOptions.RunsWorker);
     }
 
     [Fact]
@@ -230,5 +262,19 @@ public sealed class RuntimeRoleTests : IDisposable
         using var client = factory.CreateClient();
         var cachingOptions = factory.Services.GetRequiredService<IOptions<CachingOptions>>().Value;
         Assert.True(cachingOptions.RetrievalCacheEnabled);
+        Assert.NotNull(factory.Services.GetService<IRetrievalCache>());
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("Worker")]
+    public void SplitRole_DoesNotRegisterRetrievalCache_ToBlockDbAdminOverrides(string role)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", role));
+
+        using var client = factory.CreateClient();
+        Assert.Null(factory.Services.GetService<IRetrievalCache>());
     }
 }

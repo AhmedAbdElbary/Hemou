@@ -358,6 +358,86 @@ public sealed class DatabasePreflightAndBackupGateTests(PostgresContainerFixture
         Assert.True(appliedCount > 0);
     }
 
+    [Fact]
+    public async Task Migrations_WhenAnotherSessionHoldsAdvisoryLock_BlocksUntilReleasedThenAppliesOnce()
+    {
+        var dbName = $"hemou_block_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = dbName }.ConnectionString;
+        var dbOpts = Options.Create(new DatabaseOptions { Hemou = connStr });
+        var safetyOpts = Options.Create(new DatabaseSafetyOptions { PreMigrationBackupRequired = false });
+        var deployLocal = Options.Create(new DeploymentOptions { Mode = DeploymentMode.Local });
+
+        var runner = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+
+        await using var holderConn = new NpgsqlConnection(connStr);
+        await holderConn.OpenAsync();
+        await holderConn.ExecuteAsync(
+            "SELECT pg_advisory_lock(@LockKey);",
+            new { LockKey = AdvisoryLockKeys.DbMigrations });
+
+        Task migrationTask;
+        try
+        {
+            migrationTask = Task.Run(() => runner.RunMigrations());
+
+            await using var observerConn = new NpgsqlConnection(connStr);
+            await observerConn.OpenAsync();
+            var waiterObserved = false;
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            while (DateTimeOffset.UtcNow < deadline)
+            {
+                var waiters = await observerConn.ExecuteScalarAsync<long>(
+                    """
+                    SELECT COUNT(*)
+                    FROM pg_locks
+                    WHERE locktype = 'advisory'
+                      AND NOT granted;
+                    """);
+                if (waiters > 0)
+                {
+                    waiterObserved = true;
+                    break;
+                }
+
+                await Task.Delay(50);
+            }
+
+            Assert.True(waiterObserved, "Expected migration runner to wait on PostgreSQL advisory lock.");
+            var completedWhileLocked = await Task.WhenAny(migrationTask, Task.Delay(300)) == migrationTask;
+            Assert.False(completedWhileLocked, "Migration runner completed while another session still held the advisory lock.");
+        }
+        finally
+        {
+            await holderConn.ExecuteAsync(
+                "SELECT pg_advisory_unlock(@LockKey);",
+                new { LockKey = AdvisoryLockKeys.DbMigrations });
+        }
+
+        await migrationTask.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+        var scriptCounts = (await verifyConn.QueryAsync<(string ScriptName, long ApplyCount)>(
+            """
+            SELECT scriptname AS ScriptName, COUNT(*) AS ApplyCount
+            FROM hemou_meta.schemaversions
+            GROUP BY scriptname;
+            """)).ToList();
+
+        Assert.NotEmpty(scriptCounts);
+        Assert.All(scriptCounts, row => Assert.Equal(1L, row.ApplyCount));
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;

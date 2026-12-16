@@ -17,7 +17,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
     public async Task RoleWorker_StartupRecovery_LeavesFreshDispatchPendingUntouched_AndRecoversStaleDispatchPending()
     {
         var approvalRepo = new InMemoryApprovalRequestRepository();
-        var runRepo = new InMemoryWorkflowRunRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
         var runner = new StubWorkflowRunner();
         var broadcaster = new RecordingApprovalEventBroadcaster();
 
@@ -52,7 +52,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
     public async Task RoleAll_StartupRecovery_ImmediatelyRecoversFreshDispatchPending()
     {
         var approvalRepo = new InMemoryApprovalRequestRepository();
-        var runRepo = new InMemoryWorkflowRunRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
         var runner = new StubWorkflowRunner();
         var broadcaster = new RecordingApprovalEventBroadcaster();
 
@@ -82,7 +82,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
         RuntimeRole role)
     {
         var approvalRepo = new InMemoryApprovalRequestRepository();
-        var runRepo = new InMemoryWorkflowRunRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
         var runner = new StubWorkflowRunner();
         var broadcaster = new RecordingApprovalEventBroadcaster();
 
@@ -90,6 +90,16 @@ public sealed class WorkflowSplitRoleRecoveryTests
         var staleApproval = CreateDispatchPendingApproval(claimedAt: BaseTime.AddSeconds(-125));
         await approvalRepo.AddAsync(freshApproval);
         await approvalRepo.AddAsync(staleApproval);
+
+        var alreadyCompletedRun = WorkflowRun.Start(
+            Guid.NewGuid(),
+            new Principal(PrincipalKind.User, "engineer-1"),
+            [],
+            BaseTime.AddMinutes(-20));
+        alreadyCompletedRun.Complete(new SerializedAgentState("""{"done":true}"""), BaseTime.AddMinutes(-19));
+        var completedApproval = CreateExecutedApproval(alreadyCompletedRun.Id, executedAt: BaseTime.AddMinutes(-19));
+        await runRepo.AddAsync(alreadyCompletedRun);
+        await approvalRepo.AddAsync(completedApproval);
 
         var strandedRun = WorkflowRun.Start(
             Guid.NewGuid(),
@@ -116,6 +126,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
         var expiredCount = await sweepService.SweepOnceAsync(CancellationToken.None);
 
         Assert.Equal(0, expiredCount);
+        Assert.Equal(0, runRepo.GetByIdCallCount);
 
         var reloadedFresh = await approvalRepo.GetByIdAsync(freshApproval.Id);
         var reloadedStale = await approvalRepo.GetByIdAsync(staleApproval.Id);
@@ -134,12 +145,48 @@ public sealed class WorkflowSplitRoleRecoveryTests
         Assert.Equal(1, runner.ResumeCallCount);
     }
 
+    [Fact]
+    public async Task Recovery_SkipsStaleDispatchPending_WhenActiveDispatchHoldsLease()
+    {
+        var approvalRepo = new InMemoryApprovalRequestRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
+        var runner = new StubWorkflowRunner();
+        var broadcaster = new RecordingApprovalEventBroadcaster();
+
+        var activeButSlowApproval = CreateDispatchPendingApproval(claimedAt: BaseTime.AddMinutes(-10));
+        var abandonedApproval = CreateDispatchPendingApproval(claimedAt: BaseTime.AddMinutes(-10));
+        await approvalRepo.AddAsync(activeButSlowApproval);
+        await approvalRepo.AddAsync(abandonedApproval);
+
+        var leaseProvider = new FakeApprovalDispatchLeaseProvider([activeButSlowApproval.Id]);
+        using var provider = BuildProvider(approvalRepo, runRepo, runner, broadcaster, RuntimeRole.Worker, leaseProvider);
+        var sweepService = new ApprovalExpirySweepService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new WorkflowsOptions { StaleDispatchTimeoutSeconds = 120 }),
+            NullLogger<ApprovalExpirySweepService>.Instance,
+            new FixedTimeProvider(BaseTime));
+
+        await sweepService.SweepOnceAsync(CancellationToken.None);
+
+        var reloadedActive = await approvalRepo.GetByIdAsync(activeButSlowApproval.Id);
+        var reloadedAbandoned = await approvalRepo.GetByIdAsync(abandonedApproval.Id);
+
+        Assert.NotNull(reloadedActive);
+        Assert.Equal(ApprovalStatus.DispatchPending, reloadedActive.Status);
+
+        Assert.NotNull(reloadedAbandoned);
+        Assert.Equal(ApprovalStatus.AwaitingReauthorization, reloadedAbandoned.Status);
+        Assert.Single(broadcaster.Events);
+        Assert.Equal(abandonedApproval.Id.Value, broadcaster.Events[0].ApprovalId);
+    }
+
     private static ServiceProvider BuildProvider(
         IApprovalRequestRepository approvalRepo,
         IWorkflowRunRepository runRepo,
         IWorkflowRunner runner,
         IApprovalEventBroadcaster broadcaster,
-        RuntimeRole role = RuntimeRole.Worker)
+        RuntimeRole role = RuntimeRole.Worker,
+        IApprovalDispatchLeaseProvider? leaseProvider = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(Options.Create(new RuntimeOptions { Role = role }));
@@ -147,6 +194,8 @@ public sealed class WorkflowSplitRoleRecoveryTests
         services.AddSingleton(runRepo);
         services.AddSingleton(runner);
         services.AddSingleton(broadcaster);
+        if (leaseProvider is not null)
+            services.AddSingleton(leaseProvider);
         return services.BuildServiceProvider();
     }
 
@@ -241,12 +290,35 @@ public sealed class WorkflowSplitRoleRecoveryTests
         }
     }
 
-    private sealed class InMemoryWorkflowRunRepository : IWorkflowRunRepository
+    private sealed class InMemoryWorkflowRunRepository(
+        InMemoryApprovalRequestRepository approvalRepo) : IWorkflowRunRepository
     {
         private readonly Dictionary<WorkflowRunId, WorkflowRun> _store = [];
 
-        public Task<WorkflowRun?> GetByIdAsync(WorkflowRunId id, CancellationToken cancellationToken = default) =>
-            Task.FromResult(_store.GetValueOrDefault(id));
+        public int GetByIdCallCount { get; private set; }
+
+        public Task<WorkflowRun?> GetByIdAsync(WorkflowRunId id, CancellationToken cancellationToken = default)
+        {
+            GetByIdCallCount++;
+            return Task.FromResult(_store.GetValueOrDefault(id));
+        }
+
+        public async Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
+            int batchSize,
+            CancellationToken cancellationToken = default)
+        {
+            var executedRunIds = (await approvalRepo.ListByStatusAsync(ApprovalStatus.Executed, cancellationToken))
+                .Select(a => a.WorkflowRunId)
+                .ToHashSet();
+
+            return _store.Values
+                .Where(r =>
+                    (r.Status == WorkflowStatus.WaitingForApproval || r.Status == WorkflowStatus.Running) &&
+                    executedRunIds.Contains(r.Id))
+                .OrderBy(r => r.UpdatedAtUtc)
+                .Take(Math.Max(1, batchSize))
+                .ToArray();
+        }
 
         public Task AddAsync(WorkflowRun run, CancellationToken cancellationToken = default)
         {
@@ -258,6 +330,27 @@ public sealed class WorkflowSplitRoleRecoveryTests
         {
             _store[run.Id] = run;
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeApprovalDispatchLeaseProvider(
+        IEnumerable<ApprovalId> lockedIds) : IApprovalDispatchLeaseProvider
+    {
+        private readonly HashSet<ApprovalId> _locked = lockedIds.ToHashSet();
+
+        public Task<IAsyncDisposable?> TryAcquireAsync(
+            ApprovalId approvalId,
+            CancellationToken cancellationToken = default)
+        {
+            if (_locked.Contains(approvalId))
+                return Task.FromResult<IAsyncDisposable?>(null);
+
+            return Task.FromResult<IAsyncDisposable?>(new NoOpAsyncDisposable());
+        }
+
+        private sealed class NoOpAsyncDisposable : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 

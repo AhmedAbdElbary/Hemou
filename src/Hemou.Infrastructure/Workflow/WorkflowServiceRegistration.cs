@@ -16,7 +16,7 @@ public static class WorkflowServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.FromConfiguration(configuration);
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
 
         services.AddOptions<ToolsOptions>()
             .Bind(configuration.GetSection(ToolsOptions.SectionName))
@@ -40,6 +40,7 @@ public static class WorkflowServiceRegistration
         services.AddSingleton<IUserToolRateLimiter, SlidingWindowUserToolRateLimiter>();
         services.AddSingleton<ITokenLifetimeInspector, JwtTokenLifetimeInspector>();
         services.AddSingleton<IApprovalEventBroadcaster, InMemoryApprovalEventBroadcaster>();
+        services.AddSingleton<IApprovalDispatchLeaseProvider, PostgresApprovalDispatchLeaseProvider>();
         services.AddSingleton<IWorkflowRunner, AgentFrameworkWorkflowRunner>();
 
         if (runtime.RunsWorker)

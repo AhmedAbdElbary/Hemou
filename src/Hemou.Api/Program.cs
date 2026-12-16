@@ -120,7 +120,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-var runtimeOptions = RuntimeOptions.FromConfiguration(app.Configuration);
+var runtimeOptions = app.Services.GetRequiredService<IOptions<RuntimeOptions>>().Value;
 if (runtimeOptions.RunsApi)
 {
     app.MapIdentityEndpoints();
@@ -141,6 +141,7 @@ if (runtimeOptions.RunsApi)
 app.MapHealthEndpoints();
 
 ProductionConfigStartupValidator.EnsureValid(app.Configuration, app.Environment, app.Logger);
+_ = app.Services.GetRequiredService<IOptions<CachingOptions>>().Value;
 
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
     app.Services.GetRequiredService<DbMigrationRunner>().RunMigrations();

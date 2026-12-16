@@ -7,6 +7,8 @@ namespace Hemou.Infrastructure.Workflow;
 
 internal static class WorkflowRecoveryOperations
 {
+    private const int StrandedRunBatchSize = 50;
+
     public static async Task<int> RecoverDispatchPendingAsync(
         IServiceScopeFactory scopeFactory,
         DateTimeOffset now,
@@ -39,6 +41,18 @@ internal static class WorkflowRecoveryOperations
             var repo = itemScope.ServiceProvider.GetService<IApprovalRequestRepository>();
             if (repo is null)
                 return recoveredCount;
+
+            var leaseProvider = itemScope.ServiceProvider.GetService<IApprovalDispatchLeaseProvider>();
+            await using var lease = leaseProvider is null
+                ? null
+                : await leaseProvider.TryAcquireAsync(approvalId, cancellationToken);
+            if (leaseProvider is not null && lease is null)
+            {
+                logger.LogDebug(
+                    "Skipped recovering DispatchPending approval {ApprovalId} because an active dispatch holds its lease.",
+                    approvalId.Value);
+                continue;
+            }
 
             var approval = await repo.GetByIdAsync(approvalId, cancellationToken);
             if (approval is null ||
@@ -92,35 +106,43 @@ internal static class WorkflowRecoveryOperations
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        using var scope = scopeFactory.CreateScope();
-        var repo = scope.ServiceProvider.GetService<IApprovalRequestRepository>();
-        var runRepo = scope.ServiceProvider.GetService<IWorkflowRunRepository>();
-        var runner = scope.ServiceProvider.GetService<IWorkflowRunner>();
-        if (repo is null || runRepo is null || runner is null)
-            return 0;
-
         var finalizedCount = 0;
-        var executed = await repo.ListByStatusAsync(ApprovalStatus.Executed, cancellationToken);
-        foreach (var approval in executed)
+        while (true)
         {
-            var run = await runRepo.GetByIdAsync(approval.WorkflowRunId, cancellationToken);
-            if (run is null || run.Status is not (WorkflowStatus.WaitingForApproval or WorkflowStatus.Running))
-                continue;
+            using var scope = scopeFactory.CreateScope();
+            var runRepo = scope.ServiceProvider.GetService<IWorkflowRunRepository>();
+            var runner = scope.ServiceProvider.GetService<IWorkflowRunner>();
+            if (runRepo is null || runner is null)
+                return finalizedCount;
 
-            var finalState = await runner.ResumeAndCompleteAsync(run, "{}", cancellationToken);
-            if (run.Status == WorkflowStatus.WaitingForApproval)
-                run.Resume(now);
+            var strandedRuns = await runRepo.ListStrandedForExecutedApprovalsAsync(
+                StrandedRunBatchSize,
+                cancellationToken);
+            if (strandedRuns.Count == 0)
+                return finalizedCount;
 
-            run.Complete(finalState, now);
-            await runRepo.UpdateAsync(run, cancellationToken);
-            finalizedCount++;
-            logger.LogInformation(
-                "Finalized stranded WorkflowRun {WorkflowRunId} for already-executed Approval {ApprovalId}.",
-                run.Id.Value,
-                approval.Id.Value);
+            var progressedInBatch = 0;
+            foreach (var run in strandedRuns)
+            {
+                if (run.Status is not (WorkflowStatus.WaitingForApproval or WorkflowStatus.Running))
+                    continue;
+
+                var finalState = await runner.ResumeAndCompleteAsync(run, "{}", cancellationToken);
+                if (run.Status == WorkflowStatus.WaitingForApproval)
+                    run.Resume(now);
+
+                run.Complete(finalState, now);
+                await runRepo.UpdateAsync(run, cancellationToken);
+                progressedInBatch++;
+                finalizedCount++;
+                logger.LogInformation(
+                    "Finalized stranded WorkflowRun {WorkflowRunId} for an already-executed approval.",
+                    run.Id.Value);
+            }
+
+            if (strandedRuns.Count < StrandedRunBatchSize || progressedInBatch == 0)
+                return finalizedCount;
         }
-
-        return finalizedCount;
     }
 
     private static bool IsEligibleForRecovery(

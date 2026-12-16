@@ -15,7 +15,7 @@ public static class KnowledgeIngestionServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.FromConfiguration(configuration);
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
 
         services.AddOptions<IngestionOptions>()
             .Bind(configuration.GetSection(IngestionOptions.SectionName))

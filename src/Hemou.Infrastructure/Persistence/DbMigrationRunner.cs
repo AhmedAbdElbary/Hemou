@@ -24,6 +24,11 @@ public sealed class DbMigrationRunner(
         using var lockConn = new NpgsqlConnection(lockConnectionString);
         lockConn.Open();
 
+        using (var timeoutCmd = new NpgsqlCommand("SET idle_session_timeout = 0;", lockConn))
+        {
+            timeoutCmd.ExecuteNonQuery();
+        }
+
         using (var lockCmd = new NpgsqlCommand("SELECT pg_advisory_lock(@LockKey);", lockConn))
         {
             lockCmd.CommandTimeout = 0;
@@ -38,8 +43,9 @@ public sealed class DbMigrationRunner(
                 cmd.ExecuteNonQuery();
             }
 
+            var connectionManager = new ExistingPostgresConnectionManager(lockConn, connectionString);
             var upgrader = DeployChanges.To
-                .PostgresqlDatabase(connectionString)
+                .PostgresqlDatabase(connectionManager)
                 .WithScriptsEmbeddedInAssembly(
                     typeof(DbMigrationRunner).Assembly,
                     name => name.Contains(".Persistence.Migrations.", StringComparison.Ordinal))

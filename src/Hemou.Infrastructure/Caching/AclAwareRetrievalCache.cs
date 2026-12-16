@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Hemou.Application.Admin;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Caching;
@@ -10,7 +11,8 @@ namespace Hemou.Infrastructure.Caching;
 public sealed class AclAwareRetrievalCache(
     IOptions<CachingOptions> options,
     TimeProvider? timeProvider = null,
-    IAdminConfigurationSnapshotProvider? snapshotProvider = null) : IRetrievalCache
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null,
+    IOptions<RuntimeOptions>? runtimeOptions = null) : IRetrievalCache
 {
     private const int MaxEntries = 2_000;
     private readonly ConcurrentDictionary<string, RetrievalCacheEntry> _entries = new(StringComparer.Ordinal);
@@ -38,6 +40,9 @@ public sealed class AclAwareRetrievalCache(
         out HybridSearchResult? result)
     {
         result = null;
+        if (runtimeOptions is not null && runtimeOptions.Value.Role != RuntimeRole.All)
+            return false;
+
         var enabled = snapshotProvider?.Current.Settings?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
         if (!enabled || callerPrincipals.Count == 0)
             return false;
@@ -67,6 +72,9 @@ public sealed class AclAwareRetrievalCache(
         long expectedEpoch,
         HybridSearchResult result)
     {
+        if (runtimeOptions is not null && runtimeOptions.Value.Role != RuntimeRole.All)
+            return false;
+
         var live = snapshotProvider?.Current.Settings;
         var enabled = live?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
         if (!enabled || callerPrincipals.Count == 0)

@@ -12,13 +12,7 @@ public static class DeploymentServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.FromConfiguration(configuration);
-
-        services.AddOptions<RuntimeOptions>()
-            .Configure(options => options.Role = RuntimeOptions.ResolveRole(configuration))
-            .ValidateOnStart();
-
-        services.TryAddSingleton<IValidateOptions<RuntimeOptions>, RuntimeOptionsValidator>();
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
 
         services.AddOptions<DeploymentOptions>()
             .Bind(configuration.GetSection(DeploymentOptions.SectionName))
