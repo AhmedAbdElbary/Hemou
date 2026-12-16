@@ -23,9 +23,18 @@ using Npgsql;
 namespace Hemou.Infrastructure.Tests;
 
 [Collection(PostgresCollection.Name)]
-public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
+public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres) : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
+    public Task InitializeAsync()
+    {
+        using var sp = BuildHost("All", retrievalCacheEnabled: false);
+        sp.GetRequiredService<DbMigrationRunner>().RunMigrations();
+        return Task.CompletedTask;
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
     public async Task CacheEpochBackplane_AuthoritativeDbEpochFencesImmediately_DoesNotEvictOnUnrelatedCommits_AndCoversCodeAndApiConsumers()
@@ -207,10 +216,10 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
                         (@StaleRunId, @Conv2, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{}'::jsonb, now() - interval '20 minutes', now() - interval '20 minutes', 1);
 
                     INSERT INTO workflow.approval_requests
-                        (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, approver_principal, status, idempotency_key, payload_hash, execution_intent_recorded_at, expires_at, decided_at, created_at, row_version)
+                        (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, approver_principal, status, idempotency_key, payload_hash, execution_intent_recorded_at, expires_at, decided_at, created_at, status_updated_at, row_version)
                     VALUES
-                        (@ExpiredApprovalId, @ExpiredRunId, 'create_change_request', 'P-101', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', NULL, 'Pending', @Idem1, @Hash1, NULL, now() - interval '5 minutes', NULL, now() - interval '2 hours', 1),
-                        (@StaleApprovalId, @StaleRunId, 'create_change_request', 'P-102', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'user:approver-1', 'DispatchPending', @Idem2, @Hash2, now() - interval '10 minutes', now() + interval '1 hour', now() - interval '10 minutes', now() - interval '20 minutes', 2);
+                        (@ExpiredApprovalId, @ExpiredRunId, 'create_change_request', 'P-101', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', NULL, 'Pending', @Idem1, @Hash1, NULL, now() - interval '5 minutes', NULL, now() - interval '2 hours', now() - interval '2 hours', 1),
+                        (@StaleApprovalId, @StaleRunId, 'create_change_request', 'P-102', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'user:approver-1', 'DispatchPending', @Idem2, @Hash2, now() - interval '10 minutes', now() + interval '1 hour', now() - interval '10 minutes', now() - interval '20 minutes', now() - interval '10 minutes', 2);
                     """,
                     new
                     {
@@ -310,9 +319,9 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
                     (@RunId, @ConvId, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{}'::jsonb, now() - interval '20 minutes', now() - interval '20 minutes', 1);
 
                 INSERT INTO workflow.approval_requests
-                    (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, approver_principal, status, idempotency_key, payload_hash, execution_intent_recorded_at, expires_at, decided_at, created_at, row_version)
+                    (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, approver_principal, status, idempotency_key, payload_hash, execution_intent_recorded_at, expires_at, decided_at, created_at, status_updated_at, row_version)
                 VALUES
-                    (@ApprovalId, @RunId, 'create_change_request', 'P-303', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'user:approver-1', 'DispatchPending', @Idem, @Hash, now() - interval '10 minutes', now() + interval '1 hour', now() - interval '10 minutes', now() - interval '20 minutes', 2);
+                    (@ApprovalId, @RunId, 'create_change_request', 'P-303', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'user:approver-1', 'DispatchPending', @Idem, @Hash, now() - interval '10 minutes', now() + interval '1 hour', now() - interval '10 minutes', now() - interval '20 minutes', now() - interval '10 minutes', 2);
                 """,
                 new
                 {
@@ -369,6 +378,156 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
             await cleanupConn.ExecuteAsync(
                 "DELETE FROM workflow.workflow_runs WHERE id = @Id;",
                 new { Id = missedRunId });
+        }
+    }
+
+    [Fact]
+    public void AclAwareRetrievalCache_WhenDisabled_CurrentEpochMakesZeroDatabaseCalls()
+    {
+        var countingStore = new CountingEpochStore();
+        var cache = new AclAwareRetrievalCache(
+            Microsoft.Extensions.Options.Options.Create(new CachingOptions
+            {
+                RetrievalCacheEnabled = false,
+                RetrievalCacheTtlSeconds = 60
+            }),
+            epochStore: countingStore);
+
+        _ = cache.CurrentEpoch;
+        Assert.False(cache.TryGet("q", ["group:eng"], "f", "docs", "embed", "1024:1", out _));
+        Assert.False(cache.TrySet("q", ["group:eng"], "f", "docs", "embed", "1024:1", 0, new HybridSearchResult([], false, false, false)));
+
+        Assert.Equal(0, countingStore.ReadCalls);
+    }
+
+    [Fact]
+    public async Task ApprovalEventsBackplane_KeysetPaginatesMultipleBatches_AndPublishesPreListenTransitions()
+    {
+        await using var apiHost = BuildHost("Api", retrievalCacheEnabled: false);
+        var broadcaster = new InMemoryApprovalEventBroadcaster();
+        var handler = new ApprovalEventsBackplaneHandler(
+            apiHost.GetRequiredService<IServiceScopeFactory>(),
+            broadcaster,
+            new BackplaneInstanceId(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ApprovalEventsBackplaneHandler>.Instance,
+            reconcileBatchSize: 2);
+
+        // Commit 5 transitions AFTER handler construction (hostStartedUtc) and BEFORE initial LISTEN/OnReconnectedAsync
+        var baseTransitionUtc = DateTimeOffset.UtcNow.AddSeconds(1);
+        var runIds = new List<Guid>();
+        var approvalIds = new List<Guid>();
+
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            for (var i = 0; i < 5; i++)
+            {
+                var runId = Guid.NewGuid();
+                var approvalId = Guid.NewGuid();
+                runIds.Add(runId);
+                approvalIds.Add(approvalId);
+
+                await conn.ExecuteAsync(
+                    """
+                    INSERT INTO workflow.workflow_runs
+                        (id, conversation_id, requester_principal, involved_document_ids, status, serialized_agent_state, created_at, updated_at, row_version)
+                    VALUES
+                        (@RunId, @ConvId, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{}'::jsonb, now(), now(), 1);
+
+                    INSERT INTO workflow.approval_requests
+                        (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, status, idempotency_key, payload_hash, expires_at, created_at, status_updated_at, row_version)
+                    VALUES
+                        (@ApprovalId, @RunId, 'create_change_request', @Target, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'Expired', @Idem, @Hash, now() - interval '1 minute', now(), @StatusUpdatedAt, 2);
+                    """,
+                    new
+                    {
+                        RunId = runId,
+                        ConvId = Guid.NewGuid(),
+                        ApprovalId = approvalId,
+                        Target = $"P-PAGE-{i}",
+                        Idem = Guid.NewGuid().ToString("N"),
+                        Hash = new string('e', 64),
+                        // Deliberately give items 1 & 2 identical timestamps to exercise (status_updated_at, id) tie-breaking
+                        StatusUpdatedAt = baseTransitionUtc.AddMilliseconds(i == 2 ? 100 : i * 100)
+                    });
+            }
+        }
+
+        try
+        {
+            using var subCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var received = new List<Guid>();
+            var allFive = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var subTask = Task.Run(async () =>
+            {
+                await foreach (var evt in broadcaster.SubscribeAsync(null, subCts.Token))
+                {
+                    if (approvalIds.Contains(evt.ApprovalId))
+                    {
+                        received.Add(evt.ApprovalId);
+                        if (received.Count == 5)
+                        {
+                            allFive.TrySetResult();
+                            break;
+                        }
+                    }
+                }
+            }, CancellationToken.None);
+
+            await Task.Delay(50);
+
+            // Initial OnReconnectedAsync must paginate 5 rows across 3 batches (2 + 2 + 1) and publish ALL 5
+            await handler.OnReconnectedAsync(CancellationToken.None);
+            await allFive.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            await subCts.CancelAsync();
+            try { await subTask; } catch (OperationCanceledException) { }
+
+            Assert.Equal(5, received.Distinct().Count());
+        }
+        finally
+        {
+            await using var cleanupConn = new NpgsqlConnection(postgres.ConnectionString);
+            await cleanupConn.OpenAsync();
+            await cleanupConn.ExecuteAsync(
+                "DELETE FROM workflow.workflow_runs WHERE id = ANY(@Ids);",
+                new { Ids = runIds.ToArray() });
+        }
+    }
+
+    [Fact]
+    public async Task PostgresBackplaneListener_RetriesReconciliationWithBackoff_AfterTransientHandlerFailure()
+    {
+        var flakyHandler = new FlakyApprovalChannelHandler(failCount: 2);
+        var state = new PostgresBackplaneState(Microsoft.Extensions.Options.Options.Create(new PostgresBackplaneOptions
+        {
+            Enabled = true,
+            ReconnectInitialDelaySeconds = 1,
+            KeepaliveIntervalSeconds = 5
+        }));
+
+        await using var listener = new PostgresBackplaneListener(
+            Microsoft.Extensions.Options.Options.Create(new DatabaseOptions { Hemou = postgres.ConnectionString }),
+            Microsoft.Extensions.Options.Options.Create(new PostgresBackplaneOptions
+            {
+                Enabled = true,
+                ReconnectInitialDelaySeconds = 1,
+                KeepaliveIntervalSeconds = 5
+            }),
+            state,
+            [flakyHandler],
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresBackplaneListener>.Instance);
+
+        await listener.StartAsync(CancellationToken.None);
+        try
+        {
+            await WaitUntilAsync(() => flakyHandler.Succeeded, TimeSpan.FromSeconds(10));
+            Assert.Equal(3, flakyHandler.ReconcileAttempts);
+        }
+        finally
+        {
+            await listener.StopAsync(CancellationToken.None);
         }
     }
 
@@ -432,5 +591,52 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres)
     {
         public int CountTokens(string text) =>
             string.IsNullOrWhiteSpace(text) ? 0 : text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+    }
+
+    private sealed class CountingEpochStore : IRetrievalCacheEpochStore
+    {
+        public int ReadCalls { get; private set; }
+
+        public long? ReadCommittedEpoch()
+        {
+            ReadCalls++;
+            return 1;
+        }
+
+        public Task<long?> ReadCommittedEpochAsync(CancellationToken cancellationToken = default)
+        {
+            ReadCalls++;
+            return Task.FromResult<long?>(1);
+        }
+
+        public Task<long?> AdvanceEpochAndNotifyAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string reason, CancellationToken cancellationToken = default) =>
+            Task.FromResult<long?>(2);
+
+        public Task<long?> AdvanceEpochAndNotifyAsync(string reason, CancellationToken cancellationToken = default) =>
+            Task.FromResult<long?>(2);
+    }
+
+    private sealed class FlakyApprovalChannelHandler(int failCount) : IPostgresBackplaneChannelHandler
+    {
+        private int _attempts;
+
+        public string Channel => PostgresBackplaneChannels.ApprovalEvents;
+
+        public int ReconcileAttempts => Volatile.Read(ref _attempts);
+
+        public bool Succeeded { get; private set; }
+
+        public Task HandleNotificationAsync(string payload, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task OnReconnectedAsync(CancellationToken cancellationToken)
+        {
+            var attempt = Interlocked.Increment(ref _attempts);
+            if (attempt <= failCount)
+                throw new InvalidOperationException($"Simulated transient DB failure #{attempt}.");
+
+            Succeeded = true;
+            return Task.CompletedTask;
+        }
     }
 }

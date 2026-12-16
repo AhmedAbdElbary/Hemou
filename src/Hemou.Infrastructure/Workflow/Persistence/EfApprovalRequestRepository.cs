@@ -1,3 +1,4 @@
+using Dapper;
 using Hemou.Domain.Workflow;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -20,23 +21,45 @@ public sealed class EfApprovalRequestRepository(
             .Where(r => r.Status == status)
             .ToArrayAsync(cancellationToken);
 
-    public async Task<IReadOnlyList<ApprovalRequest>> ListRecentTransitionsAsync(
-        DateTimeOffset sinceUtc,
-        int maxCount,
+    public async Task<IReadOnlyList<ApprovalRequest>> ListTransitionedSinceAsync(
+        DateTimeOffset cursorUtc,
+        Guid cursorId,
+        int batchSize,
         CancellationToken cancellationToken = default)
     {
-        var lookback = sinceUtc.AddDays(-1);
-        return await dbContext.Set<ApprovalRequest>()
+        var limit = Math.Max(1, batchSize);
+        await using var conn = await dataSource.OpenConnectionAsync(cancellationToken);
+        var ids = (await conn.QueryAsync<Guid>(new CommandDefinition(
+            """
+            SELECT id
+            FROM workflow.approval_requests
+            WHERE status <> 'Pending'
+              AND (status_updated_at > @CursorUtc
+                   OR (status_updated_at = @CursorUtc AND id > @CursorId))
+            ORDER BY status_updated_at ASC, id ASC
+            LIMIT @Limit;
+            """,
+            new { CursorUtc = cursorUtc, CursorId = cursorId, Limit = limit },
+            cancellationToken: cancellationToken))).ToArray();
+
+        if (ids.Length == 0)
+            return [];
+
+        var approvalIds = ids.Select(ApprovalId.From).ToArray();
+        var rows = await dbContext.Set<ApprovalRequest>()
             .AsNoTracking()
-            .Where(r => r.Status != ApprovalStatus.Pending &&
-                        (r.ExecutedAtUtc >= sinceUtc ||
-                         r.DecidedAtUtc >= sinceUtc ||
-                         r.ExecutionIntentRecordedAtUtc >= sinceUtc ||
-                         r.ExpiresAtUtc >= lookback ||
-                         r.CreatedAtUtc >= lookback))
-            .OrderByDescending(r => r.ExecutedAtUtc ?? r.DecidedAtUtc ?? r.ExecutionIntentRecordedAtUtc ?? r.CreatedAtUtc)
-            .Take(Math.Max(1, maxCount))
+            .Where(r => approvalIds.Contains(r.Id))
             .ToArrayAsync(cancellationToken);
+
+        var byId = rows.ToDictionary(r => r.Id.Value);
+        var ordered = new List<ApprovalRequest>(ids.Length);
+        foreach (var id in ids)
+        {
+            if (byId.TryGetValue(id, out var row))
+                ordered.Add(row);
+        }
+
+        return ordered;
     }
 
     public Task AddAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
@@ -59,6 +82,7 @@ public sealed class EfApprovalRequestRepository(
                 decided_at = @decided_at,
                 execution_intent_recorded_at = @intent_at,
                 decision_note = @note,
+                status_updated_at = @status_updated_at,
                 row_version = @new_row_version
             WHERE id = @id
               AND status IN ('Pending', 'ReconfirmationRequired', 'AwaitingReauthorization')
@@ -72,6 +96,7 @@ public sealed class EfApprovalRequestRepository(
         cmd.Parameters.AddWithValue("decided_at", (object?)request.DecidedAtUtc ?? DBNull.Value);
         cmd.Parameters.AddWithValue("intent_at", (object?)request.ExecutionIntentRecordedAtUtc ?? DBNull.Value);
         cmd.Parameters.AddWithValue("note", (object?)request.DecisionNote ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("status_updated_at", request.StatusUpdatedAtUtc);
         cmd.Parameters.AddWithValue("new_row_version", request.RowVersion);
         cmd.Parameters.AddWithValue("id", request.Id.Value);
         cmd.Parameters.AddWithValue("expected_row_version", expectedRowVersion);

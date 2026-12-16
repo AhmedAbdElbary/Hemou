@@ -1,15 +1,12 @@
-using System.Data;
+using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
-using Hemou.Infrastructure.Backplane;
-using Hemou.Infrastructure.Persistence;
 
 namespace Hemou.Infrastructure.Caching;
 
 public sealed class CacheInvalidatingRetrievalProjectionWriter(
     IRetrievalProjectionWriter inner,
     IRetrievalCache? retrievalCache = null,
-    IDbSession? dbSession = null,
-    IRetrievalCacheEpochStore? cacheEpochStore = null) : IRetrievalProjectionWriter
+    IRetrievalCacheMutationTracker? cacheMutationTracker = null) : IRetrievalProjectionWriter
 {
     public async Task ReplaceDocumentChunksAsync(
         Guid documentId,
@@ -20,7 +17,7 @@ public sealed class CacheInvalidatingRetrievalProjectionWriter(
     {
         retrievalCache?.InvalidateAll();
         await inner.ReplaceDocumentChunksAsync(documentId, chunks, allowedPrincipals, profileName, cancellationToken);
-        await AdvanceEpochAsync("replace-chunks", cancellationToken);
+        cacheMutationTracker?.MarkDirty("replace-chunks");
     }
 
     public async Task UpdateDocumentAclAsync(
@@ -30,7 +27,7 @@ public sealed class CacheInvalidatingRetrievalProjectionWriter(
     {
         retrievalCache?.InvalidateAll();
         await inner.UpdateDocumentAclAsync(documentId, allowedPrincipals, cancellationToken);
-        await AdvanceEpochAsync("update-acl", cancellationToken);
+        cacheMutationTracker?.MarkDirty("update-acl");
     }
 
     public async Task UpdateRevisionStatusAsync(
@@ -41,7 +38,7 @@ public sealed class CacheInvalidatingRetrievalProjectionWriter(
     {
         retrievalCache?.InvalidateAll();
         await inner.UpdateRevisionStatusAsync(documentIds, isCurrentRevision, documentType, cancellationToken);
-        await AdvanceEpochAsync("update-revision", cancellationToken);
+        cacheMutationTracker?.MarkDirty("update-revision");
     }
 
     public async Task DeleteDocumentChunksAsync(
@@ -50,7 +47,7 @@ public sealed class CacheInvalidatingRetrievalProjectionWriter(
     {
         retrievalCache?.InvalidateAll();
         await inner.DeleteDocumentChunksAsync(documentId, cancellationToken);
-        await AdvanceEpochAsync("delete-chunks", cancellationToken);
+        cacheMutationTracker?.MarkDirty("delete-chunks");
     }
 
     public async Task UpsertDocumentMetadataAsync(
@@ -59,7 +56,7 @@ public sealed class CacheInvalidatingRetrievalProjectionWriter(
     {
         retrievalCache?.InvalidateAll();
         await inner.UpsertDocumentMetadataAsync(metadata, cancellationToken);
-        await AdvanceEpochAsync("upsert-metadata", cancellationToken);
+        cacheMutationTracker?.MarkDirty("upsert-metadata");
     }
 
     public async Task DeleteDocumentMetadataAsync(
@@ -68,24 +65,6 @@ public sealed class CacheInvalidatingRetrievalProjectionWriter(
     {
         retrievalCache?.InvalidateAll();
         await inner.DeleteDocumentMetadataAsync(documentId, cancellationToken);
-        await AdvanceEpochAsync("delete-metadata", cancellationToken);
-    }
-
-    private Task AdvanceEpochAsync(string reason, CancellationToken cancellationToken)
-    {
-        if (cacheEpochStore is null)
-            return Task.CompletedTask;
-
-        if (dbSession?.Connection is { State: ConnectionState.Open } activeConnection &&
-            dbSession.Transaction is { } activeTransaction)
-        {
-            return cacheEpochStore.AdvanceEpochAndNotifyAsync(
-                activeConnection,
-                activeTransaction,
-                reason,
-                cancellationToken);
-        }
-
-        return cacheEpochStore.AdvanceEpochAndNotifyAsync(reason, cancellationToken);
+        cacheMutationTracker?.MarkDirty("delete-metadata");
     }
 }

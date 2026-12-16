@@ -182,9 +182,10 @@ public sealed class ApprovalLeaseStatusMappingTests
         public Task<IReadOnlyList<ApprovalRequest>> ListByStatusAsync(ApprovalStatus status, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ApprovalRequest>>(approval.Status == status ? [approval] : []);
 
-        public Task<IReadOnlyList<ApprovalRequest>> ListRecentTransitionsAsync(
-            DateTimeOffset sinceUtc,
-            int maxCount,
+        public Task<IReadOnlyList<ApprovalRequest>> ListTransitionedSinceAsync(
+            DateTimeOffset cursorUtc,
+            Guid cursorId,
+            int batchSize,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ApprovalRequest>>([]);
 

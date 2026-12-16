@@ -11,18 +11,17 @@ public sealed class ApprovalEventsBackplaneHandler(
     IApprovalEventBroadcaster broadcaster,
     BackplaneInstanceId instanceId,
     ILogger<ApprovalEventsBackplaneHandler> logger,
-    TimeProvider? timeProvider = null) : IPostgresBackplaneChannelHandler
+    TimeProvider? timeProvider = null,
+    int reconcileBatchSize = 100) : IPostgresBackplaneChannelHandler
 {
-    private const int MaxReconcileBatchSize = 256;
     private const int MaxSeenEventIds = 2_048;
 
+    private readonly int _reconcileBatchSize = Math.Max(1, reconcileBatchSize);
     private readonly object _stateGate = new();
     private readonly HashSet<string> _seenEventIds = new(StringComparer.Ordinal);
     private readonly Queue<string> _seenOrder = new();
-    private bool _hasConnectedOnce;
-    private DateTimeOffset _lastReconciledUtc = (timeProvider ?? TimeProvider.System).GetUtcNow();
-
-    private TimeProvider Clock => timeProvider ?? TimeProvider.System;
+    private DateTimeOffset _cursorUtc = (timeProvider ?? TimeProvider.System).GetUtcNow();
+    private Guid _cursorId = Guid.Empty;
 
     public string Channel => PostgresBackplaneChannels.ApprovalEvents;
 
@@ -49,23 +48,21 @@ public sealed class ApprovalEventsBackplaneHandler(
         if (approval is null)
             return;
 
-        var occurredAt = Clock.GetUtcNow();
         var eventId = BuildDeterministicEventId(approval);
         if (!TryMarkSeen(eventId))
             return;
 
-        broadcaster.Publish(ToStatusChangedEvent(approval, eventId, occurredAt));
+        broadcaster.Publish(ToStatusChangedEvent(approval, eventId, approval.StatusUpdatedAtUtc));
     }
 
     public async Task OnReconnectedAsync(CancellationToken cancellationToken)
     {
-        var now = Clock.GetUtcNow();
-        bool isInitialConnect;
-        DateTimeOffset watermark;
+        DateTimeOffset cursorUtc;
+        Guid cursorId;
         lock (_stateGate)
         {
-            isInitialConnect = !_hasConnectedOnce;
-            watermark = _lastReconciledUtc;
+            cursorUtc = _cursorUtc;
+            cursorId = _cursorId;
         }
 
         using var scope = scopeFactory.CreateScope();
@@ -73,37 +70,38 @@ public sealed class ApprovalEventsBackplaneHandler(
         if (repo is null)
             return;
 
-        var querySince = isInitialConnect ? now.AddHours(-24) : watermark;
-        var recent = await repo.ListRecentTransitionsAsync(querySince, MaxReconcileBatchSize, cancellationToken);
-
-        if (isInitialConnect)
+        while (true)
         {
-            foreach (var approval in recent)
-                TryMarkSeen(BuildDeterministicEventId(approval));
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var batch = await repo.ListTransitionedSinceAsync(
+                cursorUtc,
+                cursorId,
+                _reconcileBatchSize,
+                cancellationToken);
+
+            foreach (var approval in batch)
+            {
+                var eventId = BuildDeterministicEventId(approval);
+                if (TryMarkSeen(eventId))
+                    broadcaster.Publish(ToStatusChangedEvent(approval, eventId, approval.StatusUpdatedAtUtc));
+
+                cursorUtc = approval.StatusUpdatedAtUtc;
+                cursorId = approval.Id.Value;
+            }
 
             lock (_stateGate)
             {
-                _hasConnectedOnce = true;
-                _lastReconciledUtc = now;
+                if (cursorUtc > _cursorUtc || (cursorUtc == _cursorUtc && cursorId.CompareTo(_cursorId) > 0))
+                {
+                    _cursorUtc = cursorUtc;
+                    _cursorId = cursorId;
+                }
             }
 
-            return;
+            if (batch.Count < _reconcileBatchSize)
+                break;
         }
-
-        // Publish missed transitions oldest-first so SSE subscribers observe consistent ordering.
-        for (var i = recent.Count - 1; i >= 0; i--)
-        {
-            var approval = recent[i];
-            var eventId = BuildDeterministicEventId(approval);
-            if (!TryMarkSeen(eventId))
-                continue;
-
-            var occurredAt = approval.ExecutedAtUtc ?? approval.DecidedAtUtc ?? now;
-            broadcaster.Publish(ToStatusChangedEvent(approval, eventId, occurredAt));
-        }
-
-        lock (_stateGate)
-            _lastReconciledUtc = now;
     }
 
     private static string BuildDeterministicEventId(ApprovalRequest approval) =>

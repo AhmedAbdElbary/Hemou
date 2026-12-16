@@ -248,6 +248,37 @@ public sealed class WorkflowSplitRoleRecoveryTests
         Assert.Equal(WorkflowStatus.Completed, (await runRepo.GetByIdAsync(strandedRun.Id))!.Status);
     }
 
+    [Fact]
+    public async Task InMemoryApprovalEventBroadcaster_DisconnectsLaggingSubscriber_WhenChannelFills()
+    {
+        var broadcaster = new InMemoryApprovalEventBroadcaster(subscriberChannelCapacity: 2);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        var enumerator = broadcaster.SubscribeAsync(null, cts.Token).GetAsyncEnumerator(cts.Token);
+        var firstRead = enumerator.MoveNextAsync();
+
+        var e1 = new ApprovalStatusChangedEvent("evt:1", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-1", "Pending", "user:eng", [], BaseTime);
+        var e2 = new ApprovalStatusChangedEvent("evt:2", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-2", "Expired", "user:eng", [], BaseTime);
+        var e3 = new ApprovalStatusChangedEvent("evt:3", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-3", "Executed", "user:eng", [], BaseTime);
+        var e4 = new ApprovalStatusChangedEvent("evt:4", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-4", "Failed", "user:eng", [], BaseTime);
+
+        broadcaster.Publish(e1);
+        Assert.True(await firstRead);
+        Assert.Equal("evt:1", enumerator.Current.EventId);
+
+        // Fill the 2-slot buffer without reading, then overflow with e4 -> channel closes cleanly
+        broadcaster.Publish(e2);
+        broadcaster.Publish(e3);
+        broadcaster.Publish(e4);
+
+        var drained = new List<string>();
+        while (await enumerator.MoveNextAsync())
+            drained.Add(enumerator.Current.EventId);
+
+        Assert.Equal(["evt:2", "evt:3"], drained);
+        await enumerator.DisposeAsync();
+    }
+
     private static ServiceProvider BuildProvider(
         IApprovalRequestRepository approvalRepo,
         IWorkflowRunRepository runRepo,
@@ -352,12 +383,20 @@ public sealed class WorkflowSplitRoleRecoveryTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ApprovalRequest>>(_store.Values.Where(a => a.Status == status).ToArray());
 
-        public Task<IReadOnlyList<ApprovalRequest>> ListRecentTransitionsAsync(
-            DateTimeOffset sinceUtc,
-            int maxCount,
+        public Task<IReadOnlyList<ApprovalRequest>> ListTransitionedSinceAsync(
+            DateTimeOffset cursorUtc,
+            Guid cursorId,
+            int batchSize,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ApprovalRequest>>(
-                _store.Values.Where(a => a.Status != ApprovalStatus.Pending).Take(Math.Max(1, maxCount)).ToArray());
+                _store.Values
+                    .Where(a => a.Status != ApprovalStatus.Pending &&
+                                (a.StatusUpdatedAtUtc > cursorUtc ||
+                                 (a.StatusUpdatedAtUtc == cursorUtc && a.Id.Value.CompareTo(cursorId) > 0)))
+                    .OrderBy(a => a.StatusUpdatedAtUtc)
+                    .ThenBy(a => a.Id.Value)
+                    .Take(Math.Max(1, batchSize))
+                    .ToArray());
 
         public Task AddAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
         {

@@ -25,8 +25,16 @@ public sealed class AclAwareRetrievalCache(
     private long _localEpoch;
     private long _knownDbEpoch;
 
-    public long CurrentEpoch =>
-        TrySyncAuthoritativeEpoch(out var epoch) ? epoch : -1;
+    public long CurrentEpoch
+    {
+        get
+        {
+            if (!IsEffectivelyActive())
+                return Volatile.Read(ref _localEpoch);
+
+            return TrySyncAuthoritativeEpoch(out var epoch) ? epoch : -1;
+        }
+    }
 
     public bool TryGet(
         string query,
@@ -38,14 +46,7 @@ public sealed class AclAwareRetrievalCache(
         out HybridSearchResult? result)
     {
         result = null;
-        if (runtimeOptions is not null && runtimeOptions.Value.Role != RuntimeRole.All)
-            return false;
-
-        if (backplaneState is { IsEnabled: true, IsConnected: false })
-            return false;
-
-        var enabled = snapshotProvider?.Current.Settings?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
-        if (!enabled || callerPrincipals.Count == 0)
+        if (!IsEffectivelyActive() || callerPrincipals.Count == 0)
             return false;
 
         if (!TrySyncAuthoritativeEpoch(out var epoch))
@@ -75,20 +76,10 @@ public sealed class AclAwareRetrievalCache(
         long expectedEpoch,
         HybridSearchResult result)
     {
-        if (expectedEpoch < 0)
-            return false;
-
-        if (runtimeOptions is not null && runtimeOptions.Value.Role != RuntimeRole.All)
-            return false;
-
-        if (backplaneState is { IsEnabled: true, IsConnected: false })
+        if (expectedEpoch < 0 || !IsEffectivelyActive() || callerPrincipals.Count == 0)
             return false;
 
         var live = snapshotProvider?.Current.Settings;
-        var enabled = live?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
-        if (!enabled || callerPrincipals.Count == 0)
-            return false;
-
         if (!TrySyncAuthoritativeEpoch(out var currentEpoch) || currentEpoch != expectedEpoch)
             return false;
 
@@ -100,8 +91,8 @@ public sealed class AclAwareRetrievalCache(
         lock (_epochLock)
         {
             var effectiveEpoch = epochStore is null
-                ? _localEpoch
-                : CombineEpochs(_knownDbEpoch, _localEpoch);
+                ? Volatile.Read(ref _localEpoch)
+                : CombineEpochs(_knownDbEpoch, Volatile.Read(ref _localEpoch));
             if (effectiveEpoch != expectedEpoch)
                 return false;
 
@@ -124,7 +115,7 @@ public sealed class AclAwareRetrievalCache(
     {
         lock (_epochLock)
         {
-            _localEpoch++;
+            Interlocked.Increment(ref _localEpoch);
             _entries.Clear();
         }
     }
@@ -146,13 +137,24 @@ public sealed class AclAwareRetrievalCache(
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 
+    private bool IsEffectivelyActive()
+    {
+        if (runtimeOptions is not null && runtimeOptions.Value.Role != RuntimeRole.All)
+            return false;
+
+        if (backplaneState is { IsEnabled: true, IsConnected: false })
+            return false;
+
+        return snapshotProvider?.Current.Settings?.RetrievalCacheEnabled ?? options.Value.RetrievalCacheEnabled;
+    }
+
     private bool TrySyncAuthoritativeEpoch(out long effectiveEpoch)
     {
         if (epochStore is null)
         {
             lock (_epochLock)
             {
-                effectiveEpoch = _localEpoch;
+                effectiveEpoch = Volatile.Read(ref _localEpoch);
                 return true;
             }
         }
@@ -178,7 +180,7 @@ public sealed class AclAwareRetrievalCache(
                 _entries.Clear();
             }
 
-            effectiveEpoch = CombineEpochs(_knownDbEpoch, _localEpoch);
+            effectiveEpoch = CombineEpochs(_knownDbEpoch, Volatile.Read(ref _localEpoch));
             return true;
         }
     }

@@ -1,10 +1,9 @@
+using Hemou.Application.Common;
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
-using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Outbox;
-using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Resilience;
 using Hemou.Infrastructure.Retrieval.Reranking;
 using Microsoft.Extensions.AI;
@@ -78,14 +77,10 @@ public static class RetrievalServiceRegistration
         {
             var writer = sp.GetRequiredService<PostgresRetrievalProjectionWriter>();
             var cache = sp.GetService<IRetrievalCache>();
-            var epochStore = sp.GetService<IRetrievalCacheEpochStore>();
-            return cache is null && epochStore is null
+            var mutationTracker = sp.GetService<IRetrievalCacheMutationTracker>();
+            return cache is null && mutationTracker is null
                 ? writer
-                : new CacheInvalidatingRetrievalProjectionWriter(
-                    writer,
-                    cache,
-                    sp.GetService<IDbSession>(),
-                    epochStore);
+                : new CacheInvalidatingRetrievalProjectionWriter(writer, cache, mutationTracker);
         });
         services.AddScoped<ICodeProjectionWriter, PostgresCodeProjectionWriter>();
         services.AddScoped<IRetrievalDsrRedactor, PostgresRetrievalDsrRedactor>();

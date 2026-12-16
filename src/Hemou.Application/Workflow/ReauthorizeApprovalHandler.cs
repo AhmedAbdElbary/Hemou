@@ -266,6 +266,7 @@ public sealed class ReauthorizeApprovalHandler(
         }
 
         var execNow = DateTimeOffset.UtcNow;
+        var originalExecutionIntentRecordedAtUtc = approval.ExecutionIntentRecordedAtUtc;
 
         if (execResult.IsSuccess)
         {
@@ -301,6 +302,8 @@ public sealed class ReauthorizeApprovalHandler(
                     approval.Id,
                     wfSettings,
                     approverPrincipal,
+                    originalExecutionIntentRecordedAtUtc,
+                    ownedLease,
                     execResult.Value.ResponseJson,
                     execNow);
             }
@@ -487,6 +490,8 @@ public sealed class ReauthorizeApprovalHandler(
         ApprovalId approvalId,
         WorkflowsSettings wfSettings,
         Principal approverPrincipal,
+        DateTimeOffset? originalExecutionIntentRecordedAtUtc,
+        IApprovalDispatchLease? existingLease,
         string executionResponseJson,
         DateTimeOffset occurredAtUtc)
     {
@@ -497,6 +502,37 @@ public sealed class ReauthorizeApprovalHandler(
                 "Approval request was modified concurrently during execution finalization."));
         }
 
+        IApprovalDispatchLease? acquiredFreshLease = null;
+        if (dispatchLeaseProvider is not null)
+        {
+            var holdsExistingLease = existingLease is not null &&
+                                     !existingLease.LeaseLostToken.IsCancellationRequested &&
+                                     await existingLease.VerifyStillHeldAsync(CancellationToken.None);
+            if (!holdsExistingLease)
+            {
+                var leaseResult = await dispatchLeaseProvider.TryAcquireAsync(approvalId, CancellationToken.None);
+                if (!leaseResult.IsAcquired)
+                {
+                    using var inspectScope = scopeFactory.CreateScope();
+                    var inspectRepo = inspectScope.ServiceProvider.GetRequiredService<IApprovalRequestRepository>();
+                    var observed = await inspectRepo.GetByIdAsync(approvalId, CancellationToken.None);
+                    if (observed is { Status: ApprovalStatus.Executed })
+                    {
+                        return Result.Success(new DecideApprovalOutcomeDto(
+                            ApprovalDtoMapper.ToDetailDto(observed, wfSettings.EnforceSeparationOfDuties),
+                            ExecutionResponseJson: executionResponseJson));
+                    }
+
+                    return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                        "workflow.concurrent_claim_conflict",
+                        "Approval request is currently held by another dispatch or recovery operation."));
+                }
+
+                acquiredFreshLease = leaseResult.Lease;
+            }
+        }
+
+        await using var reconciliationLease = acquiredFreshLease;
         using var freshScope = scopeFactory.CreateScope();
         var freshApprovalRepo = freshScope.ServiceProvider.GetRequiredService<IApprovalRequestRepository>();
         var freshRunRepo = freshScope.ServiceProvider.GetRequiredService<IWorkflowRunRepository>();
@@ -516,6 +552,24 @@ public sealed class ReauthorizeApprovalHandler(
             return Result.Success(new DecideApprovalOutcomeDto(
                 ApprovalDtoMapper.ToDetailDto(committedApproval, wfSettings.EnforceSeparationOfDuties),
                 ExecutionResponseJson: executionResponseJson));
+        }
+
+        var matchesOriginalAttempt =
+            TimestampsMatchToMicrosecond(committedApproval.ExecutionIntentRecordedAtUtc, originalExecutionIntentRecordedAtUtc) &&
+            committedApproval.ApproverPrincipal == approverPrincipal;
+
+        if (!matchesOriginalAttempt)
+        {
+            if (committedApproval.Status == ApprovalStatus.AwaitingReauthorization)
+            {
+                return Result.Success(new DecideApprovalOutcomeDto(
+                    ApprovalDtoMapper.ToDetailDto(committedApproval, wfSettings.EnforceSeparationOfDuties),
+                    ReauthorizationRequired: true));
+            }
+
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.concurrent_claim_conflict",
+                "Approval request was reclaimed by a newer dispatch attempt; refusing to overwrite newer state."));
         }
 
         if (committedApproval.Status is not (ApprovalStatus.AwaitingReauthorization or ApprovalStatus.DispatchPending))
@@ -573,5 +627,13 @@ public sealed class ReauthorizeApprovalHandler(
         return Result.Success(new DecideApprovalOutcomeDto(
             ApprovalDtoMapper.ToDetailDto(committedApproval, wfSettings.EnforceSeparationOfDuties),
             ExecutionResponseJson: executionResponseJson));
+    }
+
+    private static bool TimestampsMatchToMicrosecond(DateTimeOffset? left, DateTimeOffset? right)
+    {
+        if (!left.HasValue || !right.HasValue)
+            return !left.HasValue && !right.HasValue;
+
+        return Math.Abs((left.Value.UtcDateTime - right.Value.UtcDateTime).Ticks) <= TimeSpan.TicksPerMicrosecond;
     }
 }

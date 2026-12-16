@@ -1582,6 +1582,156 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         Assert.Equal("Completed", runStatus);
     }
 
+    [Fact]
+    public async Task SuccessfulWrite_WithMaxPoolSize1_ReleasesConnectionBeforeFreshScopeReconciliation()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        Guid runId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var start = await seedScope.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Pool=1 reconcile CR","summary":"Verify rollback closes pooled connection before fresh-scope reload"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+            runId = start.Value.WorkflowRunId;
+        }
+
+        var postStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), postStarted, releasePost))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        var pool1ConnStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString)
+        {
+            MaxPoolSize = 1,
+            Timeout = 5
+        }.ConnectionString;
+
+        using var spApi = BuildAppServices(
+            blockingClient,
+            approverCtx,
+            extraConfig: new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Hemou"] = pool1ConnStr
+            });
+
+        var decideTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return await DecideLatestAsync(scope.ServiceProvider, approvalId, ApprovalDecisionAction.Approve, decisionNote: "Pool=1 test");
+        });
+
+        await postStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        await using (var raceConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await raceConn.OpenAsync();
+            await raceConn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'AwaitingReauthorization',
+                    decision_note = 'Concurrent pause under pool=1',
+                    status_updated_at = now(),
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        releasePost.SetResult();
+        var outcome = await decideTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(outcome.IsSuccess, outcome.IsFailure ? outcome.Error.Message : "");
+        Assert.Equal("Executed", outcome.Value.Approval.Status);
+
+        await using var verifyConn = new NpgsqlConnection(postgres.ConnectionString);
+        await verifyConn.OpenAsync();
+        Assert.Equal("Completed", await verifyConn.QuerySingleAsync<string>(
+            "SELECT status FROM workflow.workflow_runs WHERE id = @Id;",
+            new { Id = runId }));
+    }
+
+    [Fact]
+    public async Task SuccessfulWrite_WhenNewerAttemptReclaimedApproval_RefusesToOverwriteNewerDispatch()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var start = await seedScope.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Fenced reconcile CR","summary":"Do not overwrite newer dispatch attempt"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+        }
+
+        var postStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), postStarted, releasePost))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        using var spApi = BuildAppServices(blockingClient, approverCtx);
+        var decideTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return await DecideLatestAsync(scope.ServiceProvider, approvalId, ApprovalDecisionAction.Approve, decisionNote: "Attempt 1");
+        });
+
+        await postStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Simulate a newer claim by approver-2 with a newer execution_intent_recorded_at
+        await using (var raceConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await raceConn.OpenAsync();
+            await raceConn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'DispatchPending',
+                    approver_principal = 'user:approver-2',
+                    execution_intent_recorded_at = now() + interval '10 seconds',
+                    status_updated_at = now(),
+                    row_version = row_version + 2
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        releasePost.SetResult();
+        var outcome = await decideTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(outcome.IsFailure);
+        Assert.Equal("workflow.concurrent_claim_conflict", outcome.Error.Code);
+
+        // Newer attempt's row must remain untouched
+        await using var verifyConn = new NpgsqlConnection(postgres.ConnectionString);
+        await verifyConn.OpenAsync();
+        var row = await verifyConn.QuerySingleAsync<(string Status, string Approver)>(
+            "SELECT status, approver_principal FROM workflow.approval_requests WHERE id = @Id;",
+            new { Id = approvalId });
+        Assert.Equal("DispatchPending", row.Status);
+        Assert.Equal("user:approver-2", row.Approver);
+    }
+
     private ServiceProvider BuildAppServices(
         HttpClient mockHttpClient,
         MutableUserContext userContext,

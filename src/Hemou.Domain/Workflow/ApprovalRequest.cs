@@ -47,6 +47,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         Status = ApprovalStatus.Pending;
         ExpiresAtUtc = expiresAtUtc;
         CreatedAtUtc = createdAtUtc;
+        StatusUpdatedAtUtc = createdAtUtc;
         RowVersion = 1;
     }
 
@@ -69,6 +70,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
     public DateTimeOffset? ExecutedAtUtc { get; private set; }
     public string? DecisionNote { get; private set; }
     public DateTimeOffset CreatedAtUtc { get; private set; }
+    public DateTimeOffset StatusUpdatedAtUtc { get; private set; }
     public int RowVersion { get; private set; }
 
     public static ApprovalRequest Create(
@@ -118,6 +120,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         DecidedAtUtc = utcNow;
         ExecutionIntentRecordedAtUtc = utcNow;
         DecisionNote = decisionNote;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new ApprovalGranted(Id, WorkflowRunId, approverPrincipal, IdempotencyKey, utcNow));
@@ -147,6 +150,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
 
         Status = ApprovalStatus.ReconfirmationRequired;
         DecisionNote = reason;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new ApprovalReconfirmationRequired(
@@ -178,6 +182,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         DecidedAtUtc = utcNow;
         ExecutionIntentRecordedAtUtc = utcNow;
         DecisionNote = decisionNote;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new ApprovalGranted(Id, WorkflowRunId, approverPrincipal, IdempotencyKey, utcNow));
@@ -190,6 +195,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
 
         Status = ApprovalStatus.AwaitingReauthorization;
         DecisionNote = reason;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new ApprovalPausedForReauthorization(Id, WorkflowRunId, reason, utcNow));
@@ -204,6 +210,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
             EnsureNotExpired(utcNow);
 
         DispatchAttemptedAtUtc ??= utcNow;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
     }
 
@@ -225,6 +232,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         Status = ApprovalStatus.DispatchPending;
         ApproverPrincipal = approverPrincipal;
         ExecutionIntentRecordedAtUtc = utcNow;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
     }
 
@@ -238,6 +246,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         Status = ApprovalStatus.Executed;
         ExecutorPrincipal = executorPrincipal;
         ExecutedAtUtc = utcNow;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new WriteToolExecuted(
@@ -269,6 +278,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         Status = ApprovalStatus.Executed;
         ExecutorPrincipal = executorPrincipal;
         ExecutedAtUtc = utcNow;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new WriteToolExecuted(
@@ -299,6 +309,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
         ApproverPrincipal = approverPrincipal;
         DecidedAtUtc = utcNow;
         DecisionNote = decisionNote;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new ApprovalRejected(Id, WorkflowRunId, approverPrincipal, decisionNote, utcNow));
@@ -316,6 +327,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
             throw new InvalidOperationException("Cannot mark approval request expired before ExpiresAtUtc.");
 
         Status = ApprovalStatus.Expired;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new ApprovalExpired(Id, WorkflowRunId, utcNow));
@@ -328,6 +340,7 @@ public sealed class ApprovalRequest : AggregateRoot<ApprovalId>
 
         Status = ApprovalStatus.Failed;
         DecisionNote = reason;
+        StatusUpdatedAtUtc = utcNow;
         RowVersion++;
 
         RaiseDomainEvent(new ApprovalExecutionFailed(Id, WorkflowRunId, reason, utcNow));

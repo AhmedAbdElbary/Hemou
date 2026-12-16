@@ -140,6 +140,10 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
     }
 
     private const int EventQueueCapacity = 256;
+    private static readonly TimeSpan ReconcileInitialBackoff = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan ReconcileMaxBackoff = TimeSpan.FromSeconds(5);
+
+    private int _reconcilePending;
 
     private async Task RunLoopAsync(CancellationToken stoppingToken)
     {
@@ -164,7 +168,6 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
                 FullMode = BoundedChannelFullMode.DropOldest
             });
 
-            var eventOverflowFlag = 0;
             var eventQueue = Channel.CreateBounded<PostgresBackplaneNotification>(
                 new BoundedChannelOptions(EventQueueCapacity)
                 {
@@ -172,15 +175,19 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
                     SingleWriter = false,
                     FullMode = BoundedChannelFullMode.DropOldest
                 },
-                itemDropped: _ => Interlocked.Exchange(ref eventOverflowFlag, 1));
+                itemDropped: _ =>
+                {
+                    _logger.LogWarning(
+                        "Backplane event queue exceeded capacity ({Capacity}); scheduling handler resynchronization.",
+                        EventQueueCapacity);
+                    Interlocked.Exchange(ref _reconcilePending, 1);
+                });
 
             using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var cacheDispatchTask = Task.Run(
                 () => DispatchCacheEpochLoopAsync(cacheEpochQueue.Reader, sessionCts.Token),
                 CancellationToken.None);
-            var eventDispatchTask = Task.Run(
-                () => DispatchEventLoopAsync(eventQueue.Reader, () => Interlocked.Exchange(ref eventOverflowFlag, 0) == 1, sessionCts.Token),
-                CancellationToken.None);
+            Task? eventDispatchTask = null;
 
             await using var connection = new NpgsqlConnection(listenConnectionString);
             void OnNotification(object sender, NpgsqlNotificationEventArgs e)
@@ -218,24 +225,17 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
                     await listenCmd.ExecuteNonQueryAsync(stoppingToken);
                 }
 
-                foreach (var handler in _handlers)
+                // Invalidate cache handlers immediately before marking connected; schedule non-cache reconciliation.
+                if (_handlersByChannel.TryGetValue(PostgresBackplaneChannels.CacheEpoch, out var cacheHandlers))
                 {
-                    try
-                    {
+                    foreach (var handler in cacheHandlers)
                         await handler.OnReconnectedAsync(stoppingToken);
-                    }
-                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(
-                            ex,
-                            "Backplane reconnect handler failed for channel '{Channel}'.",
-                            handler.Channel);
-                    }
                 }
+
+                Interlocked.Exchange(ref _reconcilePending, 1);
+                eventDispatchTask = Task.Run(
+                    () => DispatchEventLoopAsync(eventQueue.Reader, sessionCts.Token),
+                    CancellationToken.None);
 
                 _state.SetConnected(true);
                 currentDelay = initialDelay;
@@ -279,7 +279,10 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
 
                 try
                 {
-                    await Task.WhenAll(cacheDispatchTask, eventDispatchTask);
+                    if (eventDispatchTask is not null)
+                        await Task.WhenAll(cacheDispatchTask, eventDispatchTask);
+                    else
+                        await cacheDispatchTask;
                 }
                 catch
                 {
@@ -335,46 +338,87 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
 
     private async Task DispatchEventLoopAsync(
         ChannelReader<PostgresBackplaneNotification> reader,
-        Func<bool> consumeOverflowFlag,
         CancellationToken cancellationToken)
     {
-        await foreach (var notification in reader.ReadAllAsync(cancellationToken))
+        var retryDelay = ReconcileInitialBackoff;
+
+        while (!cancellationToken.IsCancellationRequested)
         {
-            if (consumeOverflowFlag())
-                await ReconcileEventHandlersAfterOverflowAsync(cancellationToken);
-
-            if (!_handlersByChannel.TryGetValue(notification.Channel, out var matchingHandlers))
-                continue;
-
-            foreach (var handler in matchingHandlers)
+            if (Volatile.Read(ref _reconcilePending) == 1)
             {
-                try
+                var reconciled = await TryReconcileEventHandlersAsync(cancellationToken);
+                if (reconciled)
                 {
-                    await handler.HandleNotificationAsync(notification.Payload, cancellationToken);
+                    retryDelay = ReconcileInitialBackoff;
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                else
                 {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(
-                        ex,
-                        "Backplane notification handler failed for channel '{Channel}'.",
-                        notification.Channel);
+                    try
+                    {
+                        await Task.Delay(retryDelay, cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+
+                    var nextMs = Math.Min(ReconcileMaxBackoff.TotalMilliseconds, retryDelay.TotalMilliseconds * 2);
+                    retryDelay = TimeSpan.FromMilliseconds(nextMs);
+                    continue;
                 }
             }
 
-            if (consumeOverflowFlag())
-                await ReconcileEventHandlersAfterOverflowAsync(cancellationToken);
+            while (reader.TryRead(out var notification))
+            {
+                if (_handlersByChannel.TryGetValue(notification.Channel, out var matchingHandlers))
+                {
+                    foreach (var handler in matchingHandlers)
+                    {
+                        try
+                        {
+                            await handler.HandleNotificationAsync(notification.Payload, cancellationToken);
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(
+                                ex,
+                                "Backplane notification handler failed for channel '{Channel}'; scheduling reconciliation retry.",
+                                handler.Channel);
+                            Interlocked.Exchange(ref _reconcilePending, 1);
+                        }
+                    }
+                }
+
+                if (Volatile.Read(ref _reconcilePending) == 1)
+                    break;
+            }
+
+            if (Volatile.Read(ref _reconcilePending) == 1)
+                continue;
+
+            bool hasMore;
+            try
+            {
+                hasMore = await reader.WaitToReadAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (!hasMore)
+                return;
         }
     }
 
-    private async Task ReconcileEventHandlersAfterOverflowAsync(CancellationToken cancellationToken)
+    private async Task<bool> TryReconcileEventHandlersAsync(CancellationToken cancellationToken)
     {
-        _logger.LogWarning(
-            "Backplane event queue exceeded capacity ({Capacity}); triggering handler resynchronization.",
-            EventQueueCapacity);
+        Interlocked.Exchange(ref _reconcilePending, 0);
+        var allSucceeded = true;
 
         foreach (var handler in _handlers)
         {
@@ -387,15 +431,20 @@ public sealed class PostgresBackplaneListener : IHostedService, IPostgresBackpla
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return;
+                Interlocked.Exchange(ref _reconcilePending, 1);
+                throw;
             }
             catch (Exception ex)
             {
+                allSucceeded = false;
+                Interlocked.Exchange(ref _reconcilePending, 1);
                 _logger.LogWarning(
                     ex,
-                    "Backplane overflow resynchronization failed for channel '{Channel}'.",
+                    "Backplane reconciliation failed for channel '{Channel}'; will retry with backoff.",
                     handler.Channel);
             }
         }
+
+        return allSucceeded;
     }
 }
