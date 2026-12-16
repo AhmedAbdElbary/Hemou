@@ -1,8 +1,6 @@
 using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Health;
 
@@ -17,11 +15,7 @@ public static class HealthServiceRegistration
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddOptions<RuntimeOptions>()
-            .Configure(options => options.Role = RuntimeOptions.ResolveRole(configuration))
-            .ValidateOnStart();
-
-        services.TryAddSingleton<IValidateOptions<RuntimeOptions>, RuntimeOptionsValidator>();
+        RuntimeOptions.ResolveOrGetRegistered(services, configuration);
 
         services.AddScoped<SystemHealthService>();
         return services;

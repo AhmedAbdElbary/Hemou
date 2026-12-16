@@ -15,7 +15,7 @@ public static class ObservabilityServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtimeRole = RuntimeOptions.ResolveRole(configuration);
+        var runtimeRole = RuntimeOptions.ResolveOrGetRegistered(services, configuration).Role;
         var roleTag = runtimeRole.ToString().ToLowerInvariant();
         var configuredServiceName = configuration[$"{ObservabilityOptions.SectionName}:{nameof(ObservabilityOptions.ServiceName)}"];
         var defaultServiceName = runtimeRole == RuntimeRole.Worker ? "hemou-worker" : "hemou-api";

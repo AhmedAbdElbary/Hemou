@@ -18,7 +18,7 @@ public static class RetrievalServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.FromConfiguration(configuration);
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
         services.AddOptions<IndexProfileOptions>()
             .Bind(configuration.GetSection(IndexProfileOptions.SectionName))
             .ValidateOnStart();

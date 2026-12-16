@@ -16,7 +16,7 @@ public static class AuditServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.FromConfiguration(configuration);
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
 
         services.AddOptions<AuditOptions>()
             .Bind(configuration.GetSection(AuditOptions.SectionName))

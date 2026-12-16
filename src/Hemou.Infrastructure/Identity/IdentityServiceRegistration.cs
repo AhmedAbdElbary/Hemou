@@ -16,7 +16,7 @@ public static class IdentityServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.FromConfiguration(configuration);
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
 
         services.AddOptions<AuthOptions>()
             .Bind(configuration.GetSection(AuthOptions.SectionName))
