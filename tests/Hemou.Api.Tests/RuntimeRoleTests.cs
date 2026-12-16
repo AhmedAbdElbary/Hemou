@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using Hemou.Api.Tests.Fakes;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Identity;
 using Hemou.Infrastructure.Knowledge.Ingestion;
@@ -197,5 +198,37 @@ public sealed class RuntimeRoleTests : IDisposable
             var opts = customFactory.Services.GetRequiredService<IOptions<ObservabilityOptions>>().Value;
             Assert.Equal("custom-worker-svc", opts.ServiceName);
         }
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("Worker")]
+    public void SplitRole_WithRetrievalCacheEnabled_FailsFastOnStartup(string role)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", role);
+            b.UseSetting("Hemou:Caching:RetrievalCacheEnabled", "true");
+        });
+
+        var ex = Assert.Throws<OptionsValidationException>(() => factory.CreateClient());
+        Assert.Contains("Hemou:Caching:RetrievalCacheEnabled", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("A2", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RoleAll_WithRetrievalCacheEnabled_StartsCleanly()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", "All");
+            b.UseSetting("Hemou:Caching:RetrievalCacheEnabled", "true");
+        });
+
+        using var client = factory.CreateClient();
+        var cachingOptions = factory.Services.GetRequiredService<IOptions<CachingOptions>>().Value;
+        Assert.True(cachingOptions.RetrievalCacheEnabled);
     }
 }

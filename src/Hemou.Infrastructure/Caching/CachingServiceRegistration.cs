@@ -1,4 +1,5 @@
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -10,9 +11,14 @@ public static class CachingServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var role = RuntimeOptions.ResolveRole(configuration);
+
         services.AddOptions<CachingOptions>()
             .Bind(configuration.GetSection(CachingOptions.SectionName))
             .ValidateDataAnnotations()
+            .Validate(
+                options => !options.RetrievalCacheEnabled || role == RuntimeRole.All,
+                "Hemou:Caching:RetrievalCacheEnabled cannot be enabled when Hemou:Runtime:Role is set to split-role mode (Api or Worker) until cross-process cache invalidation (Work Item A2) is implemented.")
             .ValidateOnStart();
 
         services.AddSingleton<IRetrievalCache, AclAwareRetrievalCache>();

@@ -321,6 +321,43 @@ public sealed class DatabasePreflightAndBackupGateTests(PostgresContainerFixture
         Assert.All(scriptCounts, row => Assert.Equal(1L, row.ApplyCount));
     }
 
+    [Fact]
+    public async Task Migrations_MaxPoolSizeOne_SucceedsWithoutPoolStarvationOrDeadlock()
+    {
+        var dbName = $"hemou_pool1_mig_{Guid.NewGuid():N}";
+        await using (var adminConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await adminConn.ExecuteAsync($"CREATE DATABASE \"{dbName}\";");
+        }
+
+        var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString)
+        {
+            Database = dbName,
+            MaxPoolSize = 1,
+            Timeout = 5
+        }.ConnectionString;
+
+        var dbOpts = Options.Create(new DatabaseOptions { Hemou = connStr });
+        var safetyOpts = Options.Create(new DatabaseSafetyOptions { PreMigrationBackupRequired = false });
+        var deployLocal = Options.Create(new DeploymentOptions { Mode = DeploymentMode.Local });
+
+        var runner = new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployLocal),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System));
+
+        var ex = Record.Exception(() => runner.RunMigrations());
+        Assert.Null(ex);
+
+        await using var verifyConn = new NpgsqlConnection(connStr);
+        await verifyConn.OpenAsync();
+        var appliedCount = await verifyConn.ExecuteScalarAsync<long>(
+            "SELECT COUNT(*) FROM hemou_meta.schemaversions;");
+        Assert.True(appliedCount > 0);
+    }
+
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
