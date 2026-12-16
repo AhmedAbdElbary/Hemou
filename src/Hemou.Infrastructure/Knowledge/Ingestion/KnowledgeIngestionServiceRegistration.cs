@@ -1,5 +1,6 @@
 using Hemou.Application.Knowledge;
 using Hemou.Domain.Knowledge;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Observability;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,6 +15,8 @@ public static class KnowledgeIngestionServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
+
         services.AddOptions<IngestionOptions>()
             .Bind(configuration.GetSection(IngestionOptions.SectionName))
             .ValidateDataAnnotations()
@@ -32,8 +35,12 @@ public static class KnowledgeIngestionServiceRegistration
         services.AddSingleton<IIngestionWakeupSignal>(sp => sp.GetRequiredService<IngestionWakeupChannel>());
         services.AddSingleton<IngestionWorkerStatus>();
         services.TryAddSingleton<OpsMetrics>();
-        services.AddSingleton<IngestionWorker>();
-        services.AddHostedService(sp => sp.GetRequiredService<IngestionWorker>());
+
+        if (runtime.RunsWorker)
+        {
+            services.AddSingleton<IngestionWorker>();
+            services.AddHostedService(sp => sp.GetRequiredService<IngestionWorker>());
+        }
 
         return services;
     }

@@ -1,6 +1,7 @@
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Caching;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Resilience;
 using Hemou.Infrastructure.Retrieval.Reranking;
@@ -17,6 +18,7 @@ public static class RetrievalServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
         services.AddOptions<IndexProfileOptions>()
             .Bind(configuration.GetSection(IndexProfileOptions.SectionName))
             .ValidateOnStart();
@@ -65,7 +67,8 @@ public static class RetrievalServiceRegistration
             sp.GetService<HemouResiliencePipelines>()));
         services.AddSingleton<ICrossEncoderScorer, OnnxCrossEncoderScorer>();
         services.AddSingleton<IReranker, OnnxCrossEncoderReranker>();
-        services.AddHostedService<RerankerStartupValidator>();
+        if (runtime.RunsApi)
+            services.AddHostedService<RerankerStartupValidator>();
         services.AddScoped<IQueryRouter, RuleAndLlmQueryRouter>();
         services.AddScoped<IGraphRagExpander, GraphRagExpander>();
         services.AddScoped<PostgresRetrievalProjectionWriter>();

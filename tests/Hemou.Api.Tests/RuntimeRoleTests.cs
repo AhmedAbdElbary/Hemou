@@ -1,0 +1,280 @@
+using System.Net;
+using System.Net.Http.Headers;
+using Hemou.Api.Tests.Fakes;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Caching;
+using Hemou.Infrastructure.Deployment;
+using Hemou.Infrastructure.Health;
+using Hemou.Infrastructure.Identity;
+using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Observability;
+using Hemou.Infrastructure.Outbox;
+using Hemou.Infrastructure.Retrieval.Reranking;
+using Hemou.Infrastructure.Workflow;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+
+namespace Hemou.Api.Tests;
+
+public sealed class RuntimeRoleTests : IDisposable
+{
+    private readonly string _tempRoot = Path.Combine(Path.GetTempPath(), $"hemou-role-tests-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_tempRoot))
+        {
+            try { Directory.Delete(_tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void RoleApi_RegistersNoF7BackgroundServices_AndKeepsCoreValidators()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", "Api"));
+
+        var hostedTypes = factory.Services.GetServices<IHostedService>()
+            .Select(s => s.GetType())
+            .ToHashSet();
+
+        Assert.DoesNotContain(typeof(OutboxDispatcherService), hostedTypes);
+        Assert.DoesNotContain(typeof(AuditRetentionWorker), hostedTypes);
+        Assert.DoesNotContain(typeof(IngestionWorker), hostedTypes);
+        Assert.DoesNotContain(typeof(ApprovalExpirySweepService), hostedTypes);
+        Assert.DoesNotContain(typeof(WorkflowStartupRecoveryHostedService), hostedTypes);
+        Assert.DoesNotContain(typeof(DsrRetentionWorker), hostedTypes);
+        Assert.DoesNotContain(typeof(OpsMetrics), hostedTypes);
+
+        Assert.Contains(typeof(ProductionConfigStartupValidator), hostedTypes);
+        Assert.Contains(typeof(ToolSchemaStartupValidator), hostedTypes);
+        Assert.Contains(typeof(RerankerStartupValidator), hostedTypes);
+    }
+
+    [Fact]
+    public async Task RoleWorker_MapsNoBusinessApiEndpoints_WhileHealthRemainsMapped()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", "Worker"));
+
+        using var client = factory.CreateClient();
+        using var authedClient = factory.CreateClient();
+        authedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken("admin-user", ["Admin"]));
+
+        using var healthResp = await client.GetAsync("/api/health");
+        Assert.NotEqual(HttpStatusCode.NotFound, healthResp.StatusCode);
+
+        string[] businessGetRoutes =
+        [
+            "/api/me",
+            "/api/ingestion/jobs",
+            "/api/knowledge/documents",
+            "/api/code/repositories",
+            "/api/contracts",
+            "/api/graph",
+            "/api/review/items",
+            "/api/chat/conversations",
+            "/api/approvals",
+            "/api/audit/events",
+            "/api/evaluation/runs",
+            "/api/admin/sources",
+            "/api/privacy/dsr"
+        ];
+
+        foreach (var route in businessGetRoutes)
+        {
+            using var resp = await authedClient.GetAsync(route);
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task RoleWorker_WithRerankerEnabledAndMissingModel_StartsSuccessfully_WhileRoleApiFailsFast()
+    {
+        var missingModelPath = Path.Combine(_tempRoot, "missing-reranker-model");
+
+        using (var workerBase = new HemouApiFactory())
+        using (var workerFactory = workerBase.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Worker");
+            b.UseSetting("Hemou:Retrieval:Reranker:Enabled", "true");
+            b.UseSetting("Hemou:Retrieval:Reranker:ModelPath", missingModelPath);
+        }))
+        {
+            using var client = workerFactory.CreateClient();
+            using var healthResp = await client.GetAsync("/api/health");
+            Assert.NotEqual(HttpStatusCode.NotFound, healthResp.StatusCode);
+        }
+
+        using var apiBase = new HemouApiFactory();
+        using var apiFactory = apiBase.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Api");
+            b.UseSetting("Hemou:Retrieval:Reranker:Enabled", "true");
+            b.UseSetting("Hemou:Retrieval:Reranker:ModelPath", missingModelPath);
+        });
+
+        Assert.Throws<DirectoryNotFoundException>(() => apiFactory.CreateClient());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void EmptyOrWhitespaceRuntimeRole_DefaultsToAll_WithoutThrowingOnStartup(string rawRole)
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:Runtime:Role"] = rawRole
+            })
+            .Build();
+
+        Assert.Equal(RuntimeRole.All, RuntimeOptions.ResolveRole(config));
+
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", rawRole));
+
+        using var client = factory.CreateClient();
+        var options = factory.Services.GetRequiredService<IOptions<RuntimeOptions>>().Value;
+        Assert.Equal(RuntimeRole.All, options.Role);
+    }
+
+    [Theory]
+    [InlineData("InvalidRole")]
+    [InlineData("0")]
+    [InlineData("1")]
+    [InlineData("2")]
+    [InlineData("All, Worker")]
+    [InlineData("Api,Worker")]
+    public void InvalidRuntimeRole_FailsFast_InResolverAndValidator(string invalidRole)
+    {
+        var invalidConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:Runtime:Role"] = invalidRole
+            })
+            .Build();
+
+        Assert.Throws<InvalidOperationException>(() => RuntimeOptions.ResolveRole(invalidConfig));
+
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", invalidRole));
+
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+
+        var validator = new RuntimeOptionsValidator();
+        var result = validator.Validate(null, new RuntimeOptions { Role = (RuntimeRole)99 });
+        Assert.True(result.Failed);
+    }
+
+    [Fact]
+    public void RuntimeRole_CapturedOnceAtRegistration_IgnoresLaterConfigurationMutation()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Hemou:Runtime:Role"] = "Api"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddHemouDeployment(config);
+
+        config["Hemou:Runtime:Role"] = "Worker";
+
+        services.AddHemouHealth(config);
+
+        using var provider = services.BuildServiceProvider();
+        var resolvedOptions = provider.GetRequiredService<IOptions<RuntimeOptions>>().Value;
+        Assert.Equal(RuntimeRole.Api, resolvedOptions.Role);
+        Assert.False(resolvedOptions.RunsWorker);
+    }
+
+    [Fact]
+    public void ObservabilityServiceName_DefaultsByRole_UnlessExplicitlyConfigured()
+    {
+        using (var workerBase = new HemouApiFactory())
+        using (var workerFactory = workerBase.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", "Worker")))
+        {
+            var opts = workerFactory.Services.GetRequiredService<IOptions<ObservabilityOptions>>().Value;
+            Assert.Equal("hemou-worker", opts.ServiceName);
+        }
+
+        using (var apiBase = new HemouApiFactory())
+        using (var apiFactory = apiBase.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", "Api")))
+        {
+            var opts = apiFactory.Services.GetRequiredService<IOptions<ObservabilityOptions>>().Value;
+            Assert.Equal("hemou-api", opts.ServiceName);
+        }
+
+        using (var customBase = new HemouApiFactory())
+        using (var customFactory = customBase.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", "Worker");
+            b.UseSetting("Hemou:Observability:ServiceName", "custom-worker-svc");
+        }))
+        {
+            var opts = customFactory.Services.GetRequiredService<IOptions<ObservabilityOptions>>().Value;
+            Assert.Equal("custom-worker-svc", opts.ServiceName);
+        }
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("Worker")]
+    public void SplitRole_WithRetrievalCacheEnabled_FailsFastOnStartup(string role)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", role);
+            b.UseSetting("Hemou:Caching:RetrievalCacheEnabled", "true");
+        });
+
+        var ex = Assert.Throws<OptionsValidationException>(() => factory.CreateClient());
+        Assert.Contains("Hemou:Caching:RetrievalCacheEnabled", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("A2", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RoleAll_WithRetrievalCacheEnabled_StartsCleanly()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Hemou:Runtime:Role", "All");
+            b.UseSetting("Hemou:Caching:RetrievalCacheEnabled", "true");
+        });
+
+        using var client = factory.CreateClient();
+        var cachingOptions = factory.Services.GetRequiredService<IOptions<CachingOptions>>().Value;
+        Assert.True(cachingOptions.RetrievalCacheEnabled);
+        Assert.NotNull(factory.Services.GetService<IRetrievalCache>());
+    }
+
+    [Theory]
+    [InlineData("Api")]
+    [InlineData("Worker")]
+    public void SplitRole_DoesNotRegisterRetrievalCache_ToBlockDbAdminOverrides(string role)
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+            b.UseSetting("Hemou:Runtime:Role", role));
+
+        using var client = factory.CreateClient();
+        Assert.Null(factory.Services.GetService<IRetrievalCache>());
+    }
+}
