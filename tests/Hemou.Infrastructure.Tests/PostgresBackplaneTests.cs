@@ -404,7 +404,7 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres) : 
     public async Task ApprovalEventsBackplane_KeysetPaginatesMultipleBatches_AndPublishesPreListenTransitions()
     {
         await using var apiHost = BuildHost("Api", retrievalCacheEnabled: false);
-        var broadcaster = new InMemoryApprovalEventBroadcaster();
+        var broadcaster = new RecordingApprovalEventBroadcaster();
         var handler = new ApprovalEventsBackplaneHandler(
             apiHost.GetRequiredService<IServiceScopeFactory>(),
             broadcaster,
@@ -455,36 +455,15 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres) : 
 
         try
         {
-            using var subCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var received = new List<Guid>();
-            var allFive = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            var subTask = Task.Run(async () =>
-            {
-                await foreach (var evt in broadcaster.SubscribeAsync(null, subCts.Token))
-                {
-                    if (approvalIds.Contains(evt.ApprovalId))
-                    {
-                        received.Add(evt.ApprovalId);
-                        if (received.Count == 5)
-                        {
-                            allFive.TrySetResult();
-                            break;
-                        }
-                    }
-                }
-            }, CancellationToken.None);
-
-            await Task.Delay(50);
-
             // Initial OnReconnectedAsync must paginate 5 rows across 3 batches (2 + 2 + 1) and publish ALL 5
             await handler.OnReconnectedAsync(CancellationToken.None);
-            await allFive.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            await subCts.CancelAsync();
-            try { await subTask; } catch (OperationCanceledException) { }
-
-            Assert.Equal(5, received.Distinct().Count());
+            var received = broadcaster.Events
+                .Where(e => approvalIds.Contains(e.ApprovalId))
+                .Select(e => e.ApprovalId)
+                .Distinct()
+                .ToArray();
+            Assert.Equal(5, received.Length);
         }
         finally
         {
@@ -531,13 +510,165 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres) : 
         }
     }
 
-    private ServiceProvider BuildHost(string role, bool retrievalCacheEnabled)
+    [Fact]
+    public async Task EfApprovalRequestRepository_ListTransitionedSinceAsync_WorksInSingleQueryWithMaxPoolSize1()
+    {
+        var runId = Guid.NewGuid();
+        var approvalId = Guid.NewGuid();
+        var transitionUtc = DateTimeOffset.UtcNow.AddSeconds(2);
+
+        await using (var seedConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await seedConn.OpenAsync();
+            await seedConn.ExecuteAsync(
+                """
+                INSERT INTO workflow.workflow_runs
+                    (id, conversation_id, requester_principal, involved_document_ids, status, serialized_agent_state, created_at, updated_at, row_version)
+                VALUES
+                    (@RunId, @ConvId, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{}'::jsonb, now(), now(), 1);
+
+                INSERT INTO workflow.approval_requests
+                    (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, status, idempotency_key, payload_hash, expires_at, created_at, status_updated_at, row_version)
+                VALUES
+                    (@ApprovalId, @RunId, 'create_change_request', 'P-POOL1', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'Expired', @Idem, @Hash, now() - interval '1 minute', now(), @StatusUpdatedAt, 2);
+                """,
+                new
+                {
+                    RunId = runId,
+                    ConvId = Guid.NewGuid(),
+                    ApprovalId = approvalId,
+                    Idem = Guid.NewGuid().ToString("N"),
+                    Hash = new string('f', 64),
+                    StatusUpdatedAt = transitionUtc
+                });
+        }
+
+        try
+        {
+            var pool1ConnStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString)
+            {
+                MaxPoolSize = 1,
+                Timeout = 5
+            }.ConnectionString;
+
+            await using var host = BuildHost("Api", retrievalCacheEnabled: false, connectionStringOverride: pool1ConnStr);
+            using var scope = host.CreateScope();
+            var repo = scope.ServiceProvider.GetRequiredService<IApprovalRequestRepository>();
+
+            var page = await repo.ListTransitionedSinceAsync(transitionUtc.AddSeconds(-1), Guid.Empty, batchSize: 10);
+            Assert.Contains(page, a => a.Id.Value == approvalId);
+        }
+        finally
+        {
+            await using var cleanupConn = new NpgsqlConnection(postgres.ConnectionString);
+            await cleanupConn.OpenAsync();
+            await cleanupConn.ExecuteAsync("DELETE FROM workflow.workflow_runs WHERE id = @Id;", new { Id = runId });
+        }
+    }
+
+    [Fact]
+    public async Task ApprovalEventsBackplane_OverlapLookback_CatchesLateCommitWithLowerIdAtSameTimestamp()
+    {
+        await using var apiHost = BuildHost("Api", retrievalCacheEnabled: false);
+        var broadcaster = new RecordingApprovalEventBroadcaster();
+        var handler = new ApprovalEventsBackplaneHandler(
+            apiHost.GetRequiredService<IServiceScopeFactory>(),
+            broadcaster,
+            new BackplaneInstanceId(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ApprovalEventsBackplaneHandler>.Instance,
+            reconcileBatchSize: 10);
+
+        var sharedTimestamp = DateTimeOffset.UtcNow.AddSeconds(1);
+        var lowerId = Guid.Parse("00000000-0000-4000-8000-000000000001");
+        var higherId = Guid.Parse("ffffffff-ffff-4fff-bfff-ffffffffffff");
+        var runHigher = Guid.NewGuid();
+        var runLower = Guid.NewGuid();
+
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                DELETE FROM workflow.approval_requests WHERE id = ANY(@Ids);
+                INSERT INTO workflow.workflow_runs
+                    (id, conversation_id, requester_principal, involved_document_ids, status, serialized_agent_state, created_at, updated_at, row_version)
+                VALUES
+                    (@RunHigher, @Conv1, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{}'::jsonb, now(), now(), 1);
+
+                INSERT INTO workflow.approval_requests
+                    (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, status, idempotency_key, payload_hash, expires_at, created_at, status_updated_at, row_version)
+                VALUES
+                    (@HigherId, @RunHigher, 'create_change_request', 'P-HIGH', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'Expired', @Idem1, @Hash1, now() - interval '1 minute', now(), @Ts, 2);
+                """,
+                new
+                {
+                    Ids = new[] { lowerId, higherId },
+                    RunHigher = runHigher,
+                    Conv1 = Guid.NewGuid(),
+                    HigherId = higherId,
+                    Idem1 = Guid.NewGuid().ToString("N"),
+                    Hash1 = new string('1', 64),
+                    Ts = sharedTimestamp
+                });
+        }
+
+        try
+        {
+            // First reconciliation sees higherId and advances cursor to (sharedTimestamp, higherId)
+            await handler.OnReconnectedAsync(CancellationToken.None);
+            Assert.Single(broadcaster.Events, e => e.ApprovalId == higherId);
+
+            // Now a concurrent lower-ID transaction commits with the SAME sharedTimestamp!
+            await using (var conn2 = new NpgsqlConnection(postgres.ConnectionString))
+            {
+                await conn2.OpenAsync();
+                await conn2.ExecuteAsync(
+                    """
+                    INSERT INTO workflow.workflow_runs
+                        (id, conversation_id, requester_principal, involved_document_ids, status, serialized_agent_state, created_at, updated_at, row_version)
+                    VALUES
+                        (@RunLower, @Conv2, 'user:engineer-1', '{}'::uuid[], 'WaitingForApproval', '{}'::jsonb, now(), now(), 1);
+
+                    INSERT INTO workflow.approval_requests
+                        (id, workflow_run_id, tool_name, target_resource, before_state, after_state, final_validated_args, involved_document_ids, requester_principal, status, idempotency_key, payload_hash, expires_at, created_at, status_updated_at, row_version)
+                    VALUES
+                        (@LowerId, @RunLower, 'create_change_request', 'P-LOW', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::uuid[], 'user:engineer-1', 'Expired', @Idem2, @Hash2, now() - interval '1 minute', now(), @Ts, 2);
+                    """,
+                    new
+                    {
+                        RunLower = runLower,
+                        Conv2 = Guid.NewGuid(),
+                        LowerId = lowerId,
+                        Idem2 = Guid.NewGuid().ToString("N"),
+                        Hash2 = new string('2', 64),
+                        Ts = sharedTimestamp
+                    });
+            }
+
+            // Second reconciliation uses 5s overlap lookback -> catches late-committed lowerId without re-publishing higherId!
+            await handler.OnReconnectedAsync(CancellationToken.None);
+
+            var receivedLower = Assert.Single(broadcaster.Events, e => e.ApprovalId == lowerId);
+            Assert.Equal($"{lowerId:N}:2", receivedLower.EventId);
+            Assert.Single(broadcaster.Events, e => e.ApprovalId == higherId);
+        }
+        finally
+        {
+            await using var cleanupConn = new NpgsqlConnection(postgres.ConnectionString);
+            await cleanupConn.OpenAsync();
+            await cleanupConn.ExecuteAsync(
+                "DELETE FROM workflow.workflow_runs WHERE id = ANY(@Ids);",
+                new { Ids = new[] { runHigher, runLower } });
+        }
+    }
+
+    private ServiceProvider BuildHost(string role, bool retrievalCacheEnabled, string? connectionStringOverride = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Hemou:Runtime:Role"] = role,
-                ["ConnectionStrings:Hemou"] = postgres.ConnectionString,
+                ["ConnectionStrings:Hemou"] = connectionStringOverride ?? postgres.ConnectionString,
                 ["Hemou:Persistence:RunMigrationsOnStartup"] = "false",
                 ["Hemou:Caching:RetrievalCacheEnabled"] = retrievalCacheEnabled ? "true" : "false",
                 ["Hemou:Caching:RetrievalCacheTtlSeconds"] = "60",
@@ -638,5 +769,17 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres) : 
             Succeeded = true;
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class RecordingApprovalEventBroadcaster : IApprovalEventBroadcaster
+    {
+        public List<ApprovalStatusChangedEvent> Events { get; } = [];
+
+        public void Publish(ApprovalStatusChangedEvent evt) => Events.Add(evt);
+
+        public IAsyncEnumerable<ApprovalStatusChangedEvent> SubscribeAsync(
+            string? lastEventId,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

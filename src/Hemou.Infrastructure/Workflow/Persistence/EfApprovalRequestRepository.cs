@@ -1,4 +1,3 @@
-using Dapper;
 using Hemou.Domain.Workflow;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -27,39 +26,16 @@ public sealed class EfApprovalRequestRepository(
         int batchSize,
         CancellationToken cancellationToken = default)
     {
-        var limit = Math.Max(1, batchSize);
-        await using var conn = await dataSource.OpenConnectionAsync(cancellationToken);
-        var ids = (await conn.QueryAsync<Guid>(new CommandDefinition(
-            """
-            SELECT id
-            FROM workflow.approval_requests
-            WHERE status <> 'Pending'
-              AND (status_updated_at > @CursorUtc
-                   OR (status_updated_at = @CursorUtc AND id > @CursorId))
-            ORDER BY status_updated_at ASC, id ASC
-            LIMIT @Limit;
-            """,
-            new { CursorUtc = cursorUtc, CursorId = cursorId, Limit = limit },
-            cancellationToken: cancellationToken))).ToArray();
-
-        if (ids.Length == 0)
-            return [];
-
-        var approvalIds = ids.Select(ApprovalId.From).ToArray();
-        var rows = await dbContext.Set<ApprovalRequest>()
+        var cursorApprovalId = new ApprovalId(cursorId);
+        return await dbContext.Set<ApprovalRequest>()
             .AsNoTracking()
-            .Where(r => approvalIds.Contains(r.Id))
+            .Where(r => r.Status != ApprovalStatus.Pending &&
+                        (r.StatusUpdatedAtUtc > cursorUtc ||
+                         (r.StatusUpdatedAtUtc == cursorUtc && r.Id.CompareTo(cursorApprovalId) > 0)))
+            .OrderBy(r => r.StatusUpdatedAtUtc)
+            .ThenBy(r => r.Id)
+            .Take(Math.Max(1, batchSize))
             .ToArrayAsync(cancellationToken);
-
-        var byId = rows.ToDictionary(r => r.Id.Value);
-        var ordered = new List<ApprovalRequest>(ids.Length);
-        foreach (var id in ids)
-        {
-            if (byId.TryGetValue(id, out var row))
-                ordered.Add(row);
-        }
-
-        return ordered;
     }
 
     public Task AddAsync(ApprovalRequest request, CancellationToken cancellationToken = default)

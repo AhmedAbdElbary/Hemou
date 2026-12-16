@@ -73,8 +73,9 @@ public sealed class ApprovalExpirySweepService(
             if (repo is null)
                 break;
 
+            var transitionNow = Clock.GetUtcNow();
             var approval = await repo.GetByIdAsync(approvalId, cancellationToken);
-            if (approval is null || now < approval.ExpiresAtUtc)
+            if (approval is null || transitionNow < approval.ExpiresAtUtc)
                 continue;
 
             var isExpirable = approval.Status is ApprovalStatus.Pending or ApprovalStatus.ReconfirmationRequired ||
@@ -89,7 +90,7 @@ public sealed class ApprovalExpirySweepService(
                 ? approval.Id.Value.ToString("D")
                 : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
 
-            approval.MarkExpired(now);
+            approval.MarkExpired(transitionNow);
             try
             {
                 if (unitOfWork is not null)
@@ -146,7 +147,7 @@ public sealed class ApprovalExpirySweepService(
                 approval.Status.ToString(),
                 approval.RequesterPrincipal.ToString(),
                 approval.InvolvedDocumentIds,
-                now));
+                transitionNow));
         }
 
         var staleThreshold = TimeSpan.FromSeconds(Math.Max(1, options.Value.StaleDispatchTimeoutSeconds));
@@ -156,7 +157,8 @@ public sealed class ApprovalExpirySweepService(
             staleThreshold,
             StaleDispatchPauseReason,
             logger,
-            cancellationToken);
+            cancellationToken,
+            Clock);
 
         await WorkflowRecoveryOperations.FinalizeStrandedExecutedRunsAsync(
             scopeFactory,

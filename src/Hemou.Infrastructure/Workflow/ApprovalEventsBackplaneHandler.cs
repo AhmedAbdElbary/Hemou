@@ -15,11 +15,15 @@ public sealed class ApprovalEventsBackplaneHandler(
     int reconcileBatchSize = 100) : IPostgresBackplaneChannelHandler
 {
     private const int MaxSeenEventIds = 2_048;
+    private static readonly TimeSpan ReconcileLookbackOverlap = TimeSpan.FromSeconds(5);
 
+    private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly int _reconcileBatchSize = Math.Max(1, reconcileBatchSize);
     private readonly object _stateGate = new();
     private readonly HashSet<string> _seenEventIds = new(StringComparer.Ordinal);
     private readonly Queue<string> _seenOrder = new();
+    private readonly DateTimeOffset _hostStartedUtc = (timeProvider ?? TimeProvider.System).GetUtcNow();
+    private bool _hasReconciledOnce;
     private DateTimeOffset _cursorUtc = (timeProvider ?? TimeProvider.System).GetUtcNow();
     private Guid _cursorId = Guid.Empty;
 
@@ -57,12 +61,21 @@ public sealed class ApprovalEventsBackplaneHandler(
 
     public async Task OnReconnectedAsync(CancellationToken cancellationToken)
     {
-        DateTimeOffset cursorUtc;
-        Guid cursorId;
+        DateTimeOffset scanCursorUtc;
+        Guid scanCursorId;
         lock (_stateGate)
         {
-            cursorUtc = _cursorUtc;
-            cursorId = _cursorId;
+            if (_hasReconciledOnce)
+            {
+                var overlapped = _cursorUtc - ReconcileLookbackOverlap;
+                scanCursorUtc = overlapped < _hostStartedUtc ? _hostStartedUtc : overlapped;
+                scanCursorId = Guid.Empty;
+            }
+            else
+            {
+                scanCursorUtc = _cursorUtc;
+                scanCursorId = _cursorId;
+            }
         }
 
         using var scope = scopeFactory.CreateScope();
@@ -75,8 +88,8 @@ public sealed class ApprovalEventsBackplaneHandler(
             cancellationToken.ThrowIfCancellationRequested();
 
             var batch = await repo.ListTransitionedSinceAsync(
-                cursorUtc,
-                cursorId,
+                scanCursorUtc,
+                scanCursorId,
                 _reconcileBatchSize,
                 cancellationToken);
 
@@ -86,22 +99,29 @@ public sealed class ApprovalEventsBackplaneHandler(
                 if (TryMarkSeen(eventId))
                     broadcaster.Publish(ToStatusChangedEvent(approval, eventId, approval.StatusUpdatedAtUtc));
 
-                cursorUtc = approval.StatusUpdatedAtUtc;
-                cursorId = approval.Id.Value;
+                scanCursorUtc = approval.StatusUpdatedAtUtc;
+                scanCursorId = approval.Id.Value;
             }
+
+            var now = _clock.GetUtcNow();
+            var boundedUtc = scanCursorUtc <= now ? scanCursorUtc : now;
+            var boundedId = scanCursorUtc <= now ? scanCursorId : Guid.Empty;
 
             lock (_stateGate)
             {
-                if (cursorUtc > _cursorUtc || (cursorUtc == _cursorUtc && cursorId.CompareTo(_cursorId) > 0))
+                if (boundedUtc > _cursorUtc || (boundedUtc == _cursorUtc && boundedId.CompareTo(_cursorId) > 0))
                 {
-                    _cursorUtc = cursorUtc;
-                    _cursorId = cursorId;
+                    _cursorUtc = boundedUtc;
+                    _cursorId = boundedId;
                 }
             }
 
             if (batch.Count < _reconcileBatchSize)
                 break;
         }
+
+        lock (_stateGate)
+            _hasReconciledOnce = true;
     }
 
     private static string BuildDeterministicEventId(ApprovalRequest approval) =>

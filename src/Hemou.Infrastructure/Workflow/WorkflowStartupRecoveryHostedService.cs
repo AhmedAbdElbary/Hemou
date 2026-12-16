@@ -45,7 +45,8 @@ public sealed class WorkflowStartupRecoveryHostedService(
                 staleThreshold,
                 pauseReason,
                 logger,
-                cancellationToken);
+                cancellationToken,
+                Clock);
 
             await WorkflowRecoveryOperations.FinalizeStrandedExecutedRunsAsync(
                 scopeFactory,

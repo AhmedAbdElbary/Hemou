@@ -212,6 +212,17 @@ public static class ApprovalEndpoints
             var rem = tokenLifetimeInspector.GetRemainingLifetime(bearerToken);
             if (!rem.HasValue || rem.Value <= TimeSpan.Zero)
                 yield break;
+
+            if (evt.ApprovalId == Guid.Empty &&
+                string.Equals(evt.Status, "ResyncRequired", StringComparison.Ordinal))
+            {
+                yield return new SseItem<ApprovalStatusChangedEvent>(evt, eventType: "approval_status_changed")
+                {
+                    EventId = evt.EventId
+                };
+                continue;
+            }
+
             var isRequester = string.Equals(evt.RequesterPrincipal, callerSubjectPrincipal, StringComparison.Ordinal);
             if (!isRequester)
             {

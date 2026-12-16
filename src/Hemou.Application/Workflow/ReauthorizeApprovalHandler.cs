@@ -510,6 +510,9 @@ public sealed class ReauthorizeApprovalHandler(
                                      await existingLease.VerifyStillHeldAsync(CancellationToken.None);
             if (!holdsExistingLease)
             {
+                if (existingLease is not null)
+                    await existingLease.DisposeAsync();
+
                 var leaseResult = await dispatchLeaseProvider.TryAcquireAsync(approvalId, CancellationToken.None);
                 if (!leaseResult.IsAcquired)
                 {

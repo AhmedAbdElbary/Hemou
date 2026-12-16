@@ -1732,6 +1732,84 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
         Assert.Equal("user:approver-2", row.Approver);
     }
 
+    [Fact]
+    public async Task SuccessfulWrite_AfterLeaseLoss_WithMaxConcurrentDispatchLeases1_DisposesLostLeaseAndReconciles()
+    {
+        var engineerCtx = new MutableUserContext();
+        engineerCtx.Set("engineer-1", [HemouRole.Engineer], IssueToken("engineer-1", "changerequests:read", TimeSpan.FromMinutes(10)));
+
+        var approverCtx = new MutableUserContext();
+        approverCtx.Set("approver-1", [HemouRole.Approver], IssueToken("approver-1", "changerequests:read changerequests:write", TimeSpan.FromMinutes(10)));
+
+        Guid approvalId;
+        Guid runId;
+        using (var spSeed = BuildAppServices(_mockFactory.CreateDefaultClient(), engineerCtx))
+        {
+            using var seedScope = spSeed.CreateScope();
+            var start = await seedScope.ServiceProvider.GetRequiredService<ISender>().Send(new StartWorkflowCommand(
+                Guid.NewGuid(),
+                "create_change_request",
+                """{"assetTag":"P-101","title":"Cap=1 lost lease CR","summary":"Dispose lost lease before acquiring replacement"}""",
+                []));
+            Assert.True(start.IsSuccess);
+            approvalId = start.Value.Id;
+            runId = start.Value.WorkflowRunId;
+        }
+
+        var postStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingClient = new HttpClient(new BlockingPostHandler(_mockFactory.Server.CreateHandler(), postStarted, releasePost))
+        {
+            BaseAddress = new Uri("http://localhost")
+        };
+
+        var singleSlotProvider = new SingleSlotLosingFirstLeaseProvider();
+        using var spApi = BuildAppServices(
+            blockingClient,
+            approverCtx,
+            configureExtraServices: services =>
+            {
+                services.AddSingleton<IApprovalDispatchLeaseProvider>(singleSlotProvider);
+            });
+
+        var decideTask = Task.Run(async () =>
+        {
+            using var scope = spApi.CreateScope();
+            return await DecideLatestAsync(scope.ServiceProvider, approvalId, ApprovalDecisionAction.Approve, decisionNote: "Cap=1 lease replace");
+        });
+
+        await postStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // Simulate lease becoming unusable right after upstream write starts AND recovery pausing the row concurrently
+        singleSlotProvider.MarkFirstLeaseUnusable();
+        await using (var raceConn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await raceConn.OpenAsync();
+            await raceConn.ExecuteAsync(
+                """
+                UPDATE workflow.approval_requests
+                SET status = 'AwaitingReauthorization',
+                    decision_note = 'Paused while lease dropped',
+                    status_updated_at = now(),
+                    row_version = row_version + 1
+                WHERE id = @Id;
+                """,
+                new { Id = approvalId });
+        }
+
+        releasePost.SetResult();
+        var outcome = await decideTask.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(outcome.IsSuccess, outcome.IsFailure ? outcome.Error.Message : "");
+        Assert.Equal("Executed", outcome.Value.Approval.Status);
+        Assert.Equal(2, singleSlotProvider.AcquireCount);
+
+        await using var verifyConn = new NpgsqlConnection(postgres.ConnectionString);
+        await verifyConn.OpenAsync();
+        Assert.Equal("Completed", await verifyConn.QuerySingleAsync<string>(
+            "SELECT status FROM workflow.workflow_runs WHERE id = @Id;",
+            new { Id = runId }));
+    }
+
     private ServiceProvider BuildAppServices(
         HttpClient mockHttpClient,
         MutableUserContext userContext,
@@ -2005,6 +2083,46 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             }
 
             return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class SingleSlotLosingFirstLeaseProvider : IApprovalDispatchLeaseProvider
+    {
+        private readonly SemaphoreSlim _slot = new(1, 1);
+        private int _acquireCount;
+        private volatile bool _firstLeaseUnusable;
+
+        public int AcquireCount => Volatile.Read(ref _acquireCount);
+
+        public void MarkFirstLeaseUnusable() => _firstLeaseUnusable = true;
+
+        public Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
+            ApprovalId approvalId,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_slot.Wait(0))
+                return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.CapacityExhausted());
+
+            var attempt = Interlocked.Increment(ref _acquireCount);
+            return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.Acquired(
+                new SingleSlotLease(_slot, () => attempt == 1 && _firstLeaseUnusable)));
+        }
+
+        private sealed class SingleSlotLease(SemaphoreSlim slot, Func<bool> isUnusable) : IApprovalDispatchLease
+        {
+            private int _disposed;
+
+            public CancellationToken LeaseLostToken => CancellationToken.None;
+
+            public Task<bool> VerifyStillHeldAsync(CancellationToken cancellationToken = default) =>
+                Task.FromResult(Volatile.Read(ref _disposed) == 0 && !isUnusable());
+
+            public ValueTask DisposeAsync()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                    slot.Release();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

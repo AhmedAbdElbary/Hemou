@@ -279,6 +279,21 @@ public sealed class WorkflowSplitRoleRecoveryTests
         await enumerator.DisposeAsync();
     }
 
+    [Fact]
+    public async Task InMemoryApprovalEventBroadcaster_EmitsResyncRequired_WhenLastEventIdIsUnknownOrEvicted()
+    {
+        var broadcaster = new InMemoryApprovalEventBroadcaster();
+        broadcaster.Publish(new ApprovalStatusChangedEvent("known:1", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-1", "Executed", "user:eng", [], BaseTime));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var enumerator = broadcaster.SubscribeAsync("unknown-or-evicted:99", cts.Token).GetAsyncEnumerator(cts.Token);
+
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.Equal("ResyncRequired", enumerator.Current.Status);
+        Assert.Equal(Guid.Empty, enumerator.Current.ApprovalId);
+        Assert.StartsWith("resync:", enumerator.Current.EventId, StringComparison.Ordinal);
+    }
+
     private static ServiceProvider BuildProvider(
         IApprovalRequestRepository approvalRepo,
         IWorkflowRunRepository runRepo,

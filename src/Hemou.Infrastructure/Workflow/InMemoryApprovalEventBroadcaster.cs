@@ -62,13 +62,29 @@ public sealed class InMemoryApprovalEventBroadcaster(
         {
             if (!string.IsNullOrWhiteSpace(lastEventId))
             {
+                var trimmedId = lastEventId.Trim();
                 var found = false;
                 foreach (var item in _replayBuffer)
                 {
                     if (found)
                         replay.Add(item);
-                    else if (string.Equals(item.EventId, lastEventId.Trim(), StringComparison.Ordinal))
+                    else if (string.Equals(item.EventId, trimmedId, StringComparison.Ordinal))
                         found = true;
+                }
+
+                if (!found)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    replay.Add(new ApprovalStatusChangedEvent(
+                        $"resync:{now.ToUnixTimeMilliseconds()}",
+                        Guid.Empty,
+                        Guid.Empty,
+                        string.Empty,
+                        string.Empty,
+                        "ResyncRequired",
+                        string.Empty,
+                        [],
+                        now));
                 }
             }
 

@@ -17,7 +17,8 @@ internal static class WorkflowRecoveryOperations
         TimeSpan? staleThreshold,
         string pauseReason,
         ILogger logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeProvider? timeProvider = null)
     {
         ApprovalId[] eligibleIds;
         using (var listScope = scopeFactory.CreateScope())
@@ -71,10 +72,11 @@ internal static class WorkflowRecoveryOperations
 
             await using var lease = acquiredLease;
 
+            var transitionNow = timeProvider?.GetUtcNow() ?? DateTimeOffset.UtcNow;
             var approval = await repo.GetByIdAsync(approvalId, cancellationToken);
             if (approval is null ||
                 approval.Status != ApprovalStatus.DispatchPending ||
-                !IsEligibleForRecovery(approval, now, staleThreshold))
+                !IsEligibleForRecovery(approval, transitionNow, staleThreshold))
             {
                 continue;
             }
@@ -86,7 +88,7 @@ internal static class WorkflowRecoveryOperations
                 ? approval.Id.Value.ToString("D")
                 : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
 
-            approval.PauseForReauthorization(pauseReason, now);
+            approval.PauseForReauthorization(pauseReason, transitionNow);
             try
             {
                 if (unitOfWork is not null)
@@ -143,7 +145,7 @@ internal static class WorkflowRecoveryOperations
                 approval.Status.ToString(),
                 approval.RequesterPrincipal.ToString(),
                 approval.InvolvedDocumentIds,
-                now));
+                transitionNow));
         }
 
         if (recoveredCount > 0)
