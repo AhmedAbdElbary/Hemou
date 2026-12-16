@@ -25,8 +25,7 @@ public sealed class DecideApprovalHandler(
     IPublisher publisher,
     IApprovalEventBroadcaster broadcaster,
     TimeProvider? timeProvider = null,
-    IIntegrationEventOutbox? outbox = null,
-    IApprovalDispatchLeaseProvider? dispatchLeaseProvider = null)
+    IIntegrationEventOutbox? outbox = null)
     : ICommandHandler<DecideApprovalCommand, Result<DecideApprovalOutcomeDto>>
 {
     private TimeProvider Clock => timeProvider ?? TimeProvider.System;
@@ -308,16 +307,6 @@ public sealed class DecideApprovalHandler(
             }
 
             return Result.Failure<DecideApprovalOutcomeDto>(new DomainError("workflow.invalid_state", ex.Message));
-        }
-
-        await using var dispatchLease = dispatchLeaseProvider is null
-            ? null
-            : await dispatchLeaseProvider.TryAcquireAsync(approval.Id, cancellationToken);
-        if (dispatchLeaseProvider is not null && dispatchLease is null)
-        {
-            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
-                "workflow.concurrent_claim_conflict",
-                "Approval request is already being dispatched concurrently."));
         }
 
         var claimed = await approvalRequestRepository.TryClaimAsync(approval, expectedRowVersion, cancellationToken);

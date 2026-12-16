@@ -11,22 +11,6 @@ public sealed class EfWorkflowRunRepository(HemouWriteDbContext dbContext) : IWo
             .Include(r => r.Steps)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
-    public async Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
-        int batchSize,
-        CancellationToken cancellationToken = default)
-    {
-        return await dbContext.Set<WorkflowRun>()
-            .Include(r => r.Steps)
-            .Where(r =>
-                (r.Status == WorkflowStatus.WaitingForApproval || r.Status == WorkflowStatus.Running) &&
-                dbContext.Set<ApprovalRequest>().Any(a =>
-                    a.Status == ApprovalStatus.Executed &&
-                    a.WorkflowRunId == r.Id))
-            .OrderBy(r => r.UpdatedAtUtc)
-            .Take(Math.Max(1, batchSize))
-            .ToArrayAsync(cancellationToken);
-    }
-
     public Task AddAsync(WorkflowRun run, CancellationToken cancellationToken = default)
     {
         dbContext.Set<WorkflowRun>().Add(run);

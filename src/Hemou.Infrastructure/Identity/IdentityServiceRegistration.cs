@@ -1,7 +1,6 @@
 using Hemou.Application.Identity.Contracts;
 using Hemou.Application.Identity.Privacy;
 using Hemou.Domain.Identity;
-using Hemou.Infrastructure.Deployment;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,8 +15,6 @@ public static class IdentityServiceRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var runtime = RuntimeOptions.ResolveOrGetRegistered(services, configuration);
-
         services.AddOptions<AuthOptions>()
             .Bind(configuration.GetSection(AuthOptions.SectionName))
             .ValidateDataAnnotations()
@@ -41,12 +38,8 @@ public static class IdentityServiceRegistration
         services.AddScoped<IDataSubjectRequestRepository, PostgresDataSubjectRequestRepository>();
         services.AddScoped<IDataSubjectRequestReadStore, PostgresDataSubjectRequestReadStore>();
         services.AddScoped<IDataSubjectDeletionStepTracker, PostgresDataSubjectDeletionStepTracker>();
-
-        if (runtime.RunsWorker)
-        {
-            services.AddSingleton<DsrRetentionWorker>();
-            services.AddHostedService(sp => sp.GetRequiredService<DsrRetentionWorker>());
-        }
+        services.AddSingleton<DsrRetentionWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<DsrRetentionWorker>());
 
         var authOptions = configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
 

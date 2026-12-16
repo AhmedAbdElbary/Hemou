@@ -1,4 +1,3 @@
-using Hemou.Infrastructure.Deployment;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,8 +13,6 @@ public static class HealthServiceRegistration
             .Bind(configuration.GetSection(HealthCheckOptions.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
-
-        RuntimeOptions.ResolveOrGetRegistered(services, configuration);
 
         services.AddScoped<SystemHealthService>();
         return services;
