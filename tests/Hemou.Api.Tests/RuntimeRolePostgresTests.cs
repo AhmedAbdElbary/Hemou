@@ -83,14 +83,23 @@ public sealed class RuntimeRolePostgresTests(ApiPostgresFixture postgres) : IDis
                 """);
         }
 
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer",
-            TestJwtTokenIssuer.IssueToken("admin-user", ["Admin"]));
+        try
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Bearer",
+                TestJwtTokenIssuer.IssueToken("admin-user", ["Admin"]));
 
-        using var response = await client.GetAsync("/api/admin/settings");
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(body);
-        Assert.False(doc.RootElement.GetProperty("retrievalCacheEnabled").GetBoolean());
+            using var response = await client.GetAsync("/api/admin/settings");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(body);
+            Assert.False(doc.RootElement.GetProperty("retrievalCacheEnabled").GetBoolean());
+        }
+        finally
+        {
+            await using var cleanupConn = new NpgsqlConnection(postgres.ConnectionString);
+            await cleanupConn.OpenAsync();
+            await cleanupConn.ExecuteAsync("DELETE FROM hemou_meta.admin_settings WHERE id = 1;");
+        }
     }
 }
