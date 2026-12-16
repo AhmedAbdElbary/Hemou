@@ -651,6 +651,7 @@ public sealed class PostgresBackplaneTests(PostgresContainerFixture postgres) : 
             var receivedLower = Assert.Single(broadcaster.Events, e => e.ApprovalId == lowerId);
             Assert.Equal($"{lowerId:N}:2", receivedLower.EventId);
             Assert.Single(broadcaster.Events, e => e.ApprovalId == higherId);
+            Assert.Contains(broadcaster.Events, e => e.ApprovalId == Guid.Empty && e.Status == "ResyncRequired");
         }
         finally
         {

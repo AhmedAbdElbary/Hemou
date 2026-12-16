@@ -294,6 +294,33 @@ public sealed class WorkflowSplitRoleRecoveryTests
         Assert.StartsWith("resync:", enumerator.Current.EventId, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Recovery_SkipsApprovalAndDoesNotPause_WhenLeaseOwnershipLostBeforeCommit()
+    {
+        var approvalRepo = new InMemoryApprovalRequestRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
+        var runner = new StubWorkflowRunner();
+        var broadcaster = new RecordingApprovalEventBroadcaster();
+
+        var staleApproval = CreateDispatchPendingApproval(claimedAt: BaseTime.AddMinutes(-10));
+        await approvalRepo.AddAsync(staleApproval);
+
+        var leaseProvider = new LosingOnSecondVerifyLeaseProvider();
+        using var provider = BuildProvider(approvalRepo, runRepo, runner, broadcaster, RuntimeRole.Worker, leaseProvider);
+        var sweepService = new ApprovalExpirySweepService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new WorkflowsOptions { StaleDispatchTimeoutSeconds = 120 }),
+            NullLogger<ApprovalExpirySweepService>.Instance,
+            new FixedTimeProvider(BaseTime));
+
+        await sweepService.SweepOnceAsync(CancellationToken.None);
+
+        var reloaded = await approvalRepo.GetByIdAsync(staleApproval.Id);
+        Assert.NotNull(reloaded);
+        Assert.Equal(ApprovalStatus.DispatchPending, reloaded.Status);
+        Assert.Empty(broadcaster.Events);
+    }
+
     private static ServiceProvider BuildProvider(
         IApprovalRequestRepository approvalRepo,
         IWorkflowRunRepository runRepo,
@@ -522,6 +549,26 @@ public sealed class WorkflowSplitRoleRecoveryTests
         {
             AcquireCalls++;
             return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.CapacityExhausted());
+        }
+    }
+
+    private sealed class LosingOnSecondVerifyLeaseProvider : IApprovalDispatchLeaseProvider
+    {
+        public Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
+            ApprovalId approvalId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.Acquired(new LosingOnSecondVerifyLease()));
+
+        private sealed class LosingOnSecondVerifyLease : IApprovalDispatchLease
+        {
+            private int _verifyCalls;
+
+            public CancellationToken LeaseLostToken => CancellationToken.None;
+
+            public Task<bool> VerifyStillHeldAsync(CancellationToken cancellationToken = default) =>
+                Task.FromResult(Interlocked.Increment(ref _verifyCalls) == 1);
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 

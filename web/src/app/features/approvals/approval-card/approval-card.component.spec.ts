@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ApprovalDetailDto, ApprovalStatusChangedEvent } from '../../../core/approvals/approval.models';
 import { ApprovalRealtimeService } from '../../../core/approvals/approval-realtime.service';
@@ -174,7 +174,7 @@ describe('ApprovalCardComponent', () => {
   });
 
   it('refetches displayed approval and updates liveStatus when ResyncRequired SSE event arrives', () => {
-    let realtimeListener: ((evt: ApprovalStatusChangedEvent) => void) | null = null;
+    let realtimeListener = null as ((evt: ApprovalStatusChangedEvent) => void) | null;
     const mockRealtime = {
       subscribe: vi.fn((cb: (evt: ApprovalStatusChangedEvent) => void) => {
         realtimeListener = cb;
@@ -211,11 +211,12 @@ describe('ApprovalCardComponent', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(realtimeListener).toBeTruthy();
+    const emitEvent = realtimeListener;
+    expect(emitEvent).toBeTruthy();
 
     // First set liveStatus via an earlier matching SSE event so we verify liveStatus is updated (not masking refreshed detail)
     mockApprovals.getDetail.mockReturnValueOnce(of(staleDetail));
-    realtimeListener!({
+    emitEvent!({
       eventId: 'apr-1:2',
       approvalId: 'apr-1',
       workflowRunId: 'wf-1',
@@ -231,7 +232,7 @@ describe('ApprovalCardComponent', () => {
 
     // Now ResyncRequired arrives with Guid.Empty -> refetches detail and updates liveStatus to Executed
     mockApprovals.getDetail.mockReturnValueOnce(of(refreshedDetail));
-    realtimeListener!({
+    emitEvent!({
       eventId: 'resync:12345',
       approvalId: '00000000-0000-0000-0000-000000000000',
       workflowRunId: '00000000-0000-0000-0000-000000000000',
@@ -246,5 +247,88 @@ describe('ApprovalCardComponent', () => {
 
     expect(mockApprovals.getDetail).toHaveBeenCalledWith('apr-1');
     expect(el.textContent).toContain('Executed');
+  });
+
+  it('ignores out-of-order stale detail responses across resync and matching-event refreshes', () => {
+    let realtimeListener = null as ((evt: ApprovalStatusChangedEvent) => void) | null;
+    const mockRealtime = {
+      subscribe: vi.fn((cb: (evt: ApprovalStatusChangedEvent) => void) => {
+        realtimeListener = cb;
+        return () => {
+          realtimeListener = null;
+        };
+      }),
+    };
+    const mockAuth = {
+      subject: () => 'approver-1',
+      hasAnyRole: () => true,
+      forceRefreshToken: vi.fn().mockResolvedValue('tok'),
+    };
+    const firstResponse$ = new Subject<ApprovalDetailDto>();
+    const secondResponse$ = new Subject<ApprovalDetailDto>();
+    const mockApprovals = {
+      getDetail: vi.fn()
+        .mockReturnValueOnce(firstResponse$)
+        .mockReturnValueOnce(secondResponse$),
+      decide: vi.fn(),
+      reauthorize: vi.fn(),
+    };
+
+    TestBed.configureTestingModule({
+      imports: [ApprovalCardComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: mockAuth },
+        { provide: ApprovalsService, useValue: mockApprovals },
+        { provide: ApprovalRealtimeService, useValue: mockRealtime },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(ApprovalCardComponent);
+    fixture.componentRef.setInput('detail', makeDetail({ status: 'Pending', rowVersion: 1 }));
+    fixture.detectChanges();
+
+    const emitEvent = realtimeListener;
+    expect(emitEvent).toBeTruthy();
+
+    // Start slow ResyncRequired request (seq 1)
+    emitEvent!({
+      eventId: 'resync:1',
+      approvalId: '00000000-0000-0000-0000-000000000000',
+      workflowRunId: '00000000-0000-0000-0000-000000000000',
+      toolName: '',
+      targetResource: '',
+      status: 'ResyncRequired',
+      requesterPrincipal: '',
+      involvedDocumentIds: [],
+      occurredAtUtc: new Date().toISOString(),
+    });
+
+    // Newer matching Executed event starts request (seq 2) and resolves FIRST
+    emitEvent!({
+      eventId: 'apr-1:3',
+      approvalId: 'apr-1',
+      workflowRunId: 'wf-1',
+      toolName: 'create_change_request',
+      targetResource: 'P-101',
+      status: 'Executed',
+      requesterPrincipal: 'user:engineer-1',
+      involvedDocumentIds: [],
+      occurredAtUtc: new Date().toISOString(),
+    });
+    secondResponse$.next(makeDetail({ status: 'Executed', rowVersion: 3 }));
+    secondResponse$.complete();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Executed');
+
+    // Older ResyncRequired response (v1 Pending) resolves LATE -> MUST be ignored!
+    firstResponse$.next(makeDetail({ status: 'Pending', rowVersion: 1 }));
+    firstResponse$.complete();
+    fixture.detectChanges();
+
+    expect(el.textContent).toContain('Executed');
+    expect(el.querySelectorAll('button').length).toBe(0);
   });
 });

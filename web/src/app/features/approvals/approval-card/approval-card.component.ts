@@ -243,6 +243,7 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
 
   private unsubscribeRealtime: (() => void) | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private detailLoadSeq = 0;
 
   protected readonly approvalId = computed(() => this.liveDetail()?.id ?? this.detail()?.id ?? this.initialEvent()?.approvalId ?? '');
   protected readonly workflowRunId = computed(() => this.liveDetail()?.workflowRunId ?? this.detail()?.workflowRunId ?? this.initialEvent()?.workflowRunId ?? '');
@@ -288,10 +289,7 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
     this.timer = setInterval(() => this.nowMs.set(Date.now()), 1000);
     const id = this.approvalId();
     if (id && !this.detail()) {
-      this.approvalsService.getDetail(id).subscribe({
-        next: (d) => this.liveDetail.set(d),
-        error: () => undefined,
-      });
+      this.refreshDetail(id);
     }
 
     if (this.realtime) {
@@ -301,24 +299,12 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
           return;
         }
         if (evt.status === 'ResyncRequired') {
-          this.approvalsService.getDetail(currentId).subscribe({
-            next: (d) => {
-              this.liveDetail.set(d);
-              this.liveStatus.set(d.status);
-            },
-            error: () => undefined,
-          });
+          this.refreshDetail(currentId);
           return;
         }
         if (evt.approvalId === currentId) {
           this.liveStatus.set(evt.status);
-          this.approvalsService.getDetail(evt.approvalId).subscribe({
-            next: (d) => {
-              this.liveDetail.set(d);
-              this.liveStatus.set(d.status);
-            },
-            error: () => undefined,
-          });
+          this.refreshDetail(evt.approvalId);
         }
       });
     }
@@ -388,7 +374,28 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
       });
   }
 
+  private refreshDetail(id: string): void {
+    const seq = ++this.detailLoadSeq;
+    this.approvalsService.getDetail(id).subscribe({
+      next: (d) => this.applyRefreshedDetail(d, seq),
+      error: () => undefined,
+    });
+  }
+
+  private applyRefreshedDetail(refreshed: ApprovalDetailDto, seq: number): void {
+    if (seq !== this.detailLoadSeq) {
+      return;
+    }
+    const current = this.liveDetail() ?? this.detail();
+    if (current && refreshed.rowVersion < current.rowVersion) {
+      return;
+    }
+    this.liveDetail.set(refreshed);
+    this.liveStatus.set(refreshed.status);
+  }
+
   private applyOutcome(outcome: DecideApprovalOutcomeDto): void {
+    this.detailLoadSeq++;
     this.busy.set(false);
     this.editing.set(false);
     this.liveDetail.set(outcome.approval);
@@ -403,6 +410,7 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
     this.busy.set(false);
     const problem = (err as { status?: number; error?: { detail?: string; title?: string; approval?: ApprovalDetailDto } })?.error;
     if (problem?.approval) {
+      this.detailLoadSeq++;
       this.liveDetail.set(problem.approval);
       this.liveStatus.set(problem.approval.status);
       this.editing.set(false);

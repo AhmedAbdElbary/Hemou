@@ -26,6 +26,7 @@ public sealed class ApprovalEventsBackplaneHandler(
     private bool _hasReconciledOnce;
     private DateTimeOffset _cursorUtc = (timeProvider ?? TimeProvider.System).GetUtcNow();
     private Guid _cursorId = Guid.Empty;
+    private long _resyncSequence;
 
     public string Channel => PostgresBackplaneChannels.ApprovalEvents;
 
@@ -122,6 +123,19 @@ public sealed class ApprovalEventsBackplaneHandler(
 
         lock (_stateGate)
             _hasReconciledOnce = true;
+
+        var resyncNow = _clock.GetUtcNow();
+        var seq = Interlocked.Increment(ref _resyncSequence);
+        broadcaster.Publish(new ApprovalStatusChangedEvent(
+            $"resync:{seq}:{resyncNow.ToUnixTimeMilliseconds()}",
+            Guid.Empty,
+            Guid.Empty,
+            string.Empty,
+            string.Empty,
+            "ResyncRequired",
+            string.Empty,
+            [],
+            resyncNow));
     }
 
     private static string BuildDeterministicEventId(ApprovalRequest approval) =>

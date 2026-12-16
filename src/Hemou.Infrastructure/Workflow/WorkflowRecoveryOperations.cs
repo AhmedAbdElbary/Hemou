@@ -72,80 +72,123 @@ internal static class WorkflowRecoveryOperations
 
             await using var lease = acquiredLease;
 
-            var transitionNow = timeProvider?.GetUtcNow() ?? DateTimeOffset.UtcNow;
-            var approval = await repo.GetByIdAsync(approvalId, cancellationToken);
-            if (approval is null ||
-                approval.Status != ApprovalStatus.DispatchPending ||
-                !IsEligibleForRecovery(approval, transitionNow, staleThreshold))
-            {
-                continue;
-            }
+            using var itemCts = lease is null
+                ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lease.LeaseLostToken);
+            var itemCt = itemCts.Token;
 
-            var unitOfWork = itemScope.ServiceProvider.GetService<IUnitOfWork>();
-            var backplaneNotifier = itemScope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
-            var backplaneInstanceId = itemScope.ServiceProvider.GetService<BackplaneInstanceId>();
-            var payload = backplaneInstanceId is null
-                ? approval.Id.Value.ToString("D")
-                : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
-
-            approval.PauseForReauthorization(pauseReason, transitionNow);
             try
             {
-                if (unitOfWork is not null)
+                if (lease is not null &&
+                    (lease.LeaseLostToken.IsCancellationRequested || !await lease.VerifyStillHeldAsync(itemCt)))
                 {
-                    await unitOfWork.BeginAsync(cancellationToken);
-                    try
+                    logger.LogWarning(
+                        "Skipped recovering DispatchPending approval {ApprovalId} because dispatch lease ownership was lost.",
+                        approvalId.Value);
+                    continue;
+                }
+
+                var transitionNow = timeProvider?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+                var approval = await repo.GetByIdAsync(approvalId, itemCt);
+                if (approval is null ||
+                    approval.Status != ApprovalStatus.DispatchPending ||
+                    !IsEligibleForRecovery(approval, transitionNow, staleThreshold))
+                {
+                    continue;
+                }
+
+                var unitOfWork = itemScope.ServiceProvider.GetService<IUnitOfWork>();
+                var backplaneNotifier = itemScope.ServiceProvider.GetService<IPostgresBackplaneNotifier>();
+                var backplaneInstanceId = itemScope.ServiceProvider.GetService<BackplaneInstanceId>();
+                var payload = backplaneInstanceId is null
+                    ? approval.Id.Value.ToString("D")
+                    : $"{approval.Id.Value:D}|{backplaneInstanceId.Value}";
+
+                if (unitOfWork is null &&
+                    lease is not null &&
+                    (lease.LeaseLostToken.IsCancellationRequested || !await lease.VerifyStillHeldAsync(itemCt)))
+                {
+                    logger.LogWarning(
+                        "Skipped recovering DispatchPending approval {ApprovalId} because dispatch lease ownership was lost before update.",
+                        approval.Id.Value);
+                    continue;
+                }
+
+                approval.PauseForReauthorization(pauseReason, transitionNow);
+                try
+                {
+                    if (unitOfWork is not null)
                     {
-                        await repo.UpdateAsync(approval, cancellationToken);
+                        await unitOfWork.BeginAsync(itemCt);
+                        try
+                        {
+                            await repo.UpdateAsync(approval, itemCt);
+                            if (backplaneNotifier is not null)
+                            {
+                                await backplaneNotifier.NotifyAsync(
+                                    PostgresBackplaneChannels.ApprovalEvents,
+                                    payload,
+                                    itemCt);
+                            }
+
+                            if (lease is not null &&
+                                (lease.LeaseLostToken.IsCancellationRequested || !await lease.VerifyStillHeldAsync(itemCt)))
+                            {
+                                logger.LogWarning(
+                                    "Rolling back recovery of DispatchPending approval {ApprovalId} because dispatch lease ownership was lost before commit.",
+                                    approval.Id.Value);
+                                await unitOfWork.RollbackAsync(CancellationToken.None);
+                                continue;
+                            }
+
+                            await unitOfWork.CommitAsync(itemCt);
+                        }
+                        catch
+                        {
+                            await unitOfWork.RollbackAsync(CancellationToken.None);
+                            throw;
+                        }
+                    }
+                    else
+                    {
+                        await repo.UpdateAsync(approval, itemCt);
                         if (backplaneNotifier is not null)
                         {
                             await backplaneNotifier.NotifyAsync(
                                 PostgresBackplaneChannels.ApprovalEvents,
                                 payload,
-                                cancellationToken);
+                                itemCt);
                         }
-
-                        await unitOfWork.CommitAsync(cancellationToken);
-                    }
-                    catch
-                    {
-                        await unitOfWork.RollbackAsync(CancellationToken.None);
-                        throw;
                     }
                 }
-                else
+                catch (ConcurrencyConflictException ex)
                 {
-                    await repo.UpdateAsync(approval, cancellationToken);
-                    if (backplaneNotifier is not null)
-                    {
-                        await backplaneNotifier.NotifyAsync(
-                            PostgresBackplaneChannels.ApprovalEvents,
-                            payload,
-                            cancellationToken);
-                    }
+                    logger.LogDebug(
+                        ex,
+                        "Skipped recovering DispatchPending approval {ApprovalId} because it was updated concurrently.",
+                        approval.Id.Value);
+                    continue;
                 }
-            }
-            catch (ConcurrencyConflictException ex)
-            {
-                logger.LogDebug(
-                    ex,
-                    "Skipped recovering DispatchPending approval {ApprovalId} because it was updated concurrently.",
-                    approval.Id.Value);
-                continue;
-            }
 
-            recoveredCount++;
-            var broadcaster = itemScope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
-            broadcaster?.Publish(new ApprovalStatusChangedEvent(
-                $"{approval.Id.Value:N}:{approval.RowVersion}",
-                approval.Id.Value,
-                approval.WorkflowRunId.Value,
-                approval.ToolName,
-                approval.TargetResource,
-                approval.Status.ToString(),
-                approval.RequesterPrincipal.ToString(),
-                approval.InvolvedDocumentIds,
-                transitionNow));
+                recoveredCount++;
+                var broadcaster = itemScope.ServiceProvider.GetService<IApprovalEventBroadcaster>();
+                broadcaster?.Publish(new ApprovalStatusChangedEvent(
+                    $"{approval.Id.Value:N}:{approval.RowVersion}",
+                    approval.Id.Value,
+                    approval.WorkflowRunId.Value,
+                    approval.ToolName,
+                    approval.TargetResource,
+                    approval.Status.ToString(),
+                    approval.RequesterPrincipal.ToString(),
+                    approval.InvolvedDocumentIds,
+                    transitionNow));
+            }
+            catch (OperationCanceledException) when (lease is { LeaseLostToken.IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "Aborted recovering DispatchPending approval {ApprovalId} because its dispatch lease was lost.",
+                    approvalId.Value);
+            }
         }
 
         if (recoveredCount > 0)
