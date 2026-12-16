@@ -16,8 +16,12 @@ public sealed class DbMigrationRunner(
         preflightChecker.EnsureValid();
 
         var connectionString = databaseOptions.Value.Hemou;
+        var lockConnectionString = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Pooling = false
+        }.ConnectionString;
 
-        using var lockConn = new NpgsqlConnection(connectionString);
+        using var lockConn = new NpgsqlConnection(lockConnectionString);
         lockConn.Open();
 
         using (var lockCmd = new NpgsqlCommand("SELECT pg_advisory_lock(@LockKey);", lockConn))
