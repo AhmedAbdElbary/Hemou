@@ -7,7 +7,7 @@
 
 | Package | Version | Direct / Transitive | License | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `AngleSharp` | `1.11.0` | Direct | `MIT` | Approved |
+| `AngleSharp` | `1.11.1` | Direct | `MIT` | Approved |
 | `CsvHelper` | `33.1.0` | Direct | `MS-PL OR Apache-2.0` | Approved |
 | `DocumentFormat.OpenXml` | `3.5.1` | Direct | `MIT` | Approved |
 | `DocumentFormat.OpenXml.Framework` | `3.5.1` | Transitive (`DocumentFormat.OpenXml`) | `MIT` | Approved |
