@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Intelligence;
 using Hemou.SharedKernel;
 using Mediator;
 
@@ -36,6 +37,20 @@ public sealed class UpsertAdminDocumentTypeHandler(
                 return Result.Failure<AdminDocumentTypeDto>(new DomainError(
                     "admin.invalid_field_schema",
                     $"Invalid or duplicate field name '{field.Name}'."));
+            }
+
+            if (!string.IsNullOrWhiteSpace(field.ValidatorKey) && !FieldSchemaKeys.IsKnownValidatorKey(field.ValidatorKey))
+            {
+                return Result.Failure<AdminDocumentTypeDto>(new DomainError(
+                    "admin.invalid_field_schema",
+                    $"Unknown validatorKey '{field.ValidatorKey}' on field '{field.Name}'."));
+            }
+
+            if (!string.IsNullOrWhiteSpace(field.NormalizerKey) && !FieldSchemaKeys.IsKnownNormalizerKey(field.NormalizerKey))
+            {
+                return Result.Failure<AdminDocumentTypeDto>(new DomainError(
+                    "admin.invalid_field_schema",
+                    $"Unknown normalizerKey '{field.NormalizerKey}' on field '{field.Name}'."));
             }
 
             if (!string.IsNullOrWhiteSpace(field.ValidationRegex))

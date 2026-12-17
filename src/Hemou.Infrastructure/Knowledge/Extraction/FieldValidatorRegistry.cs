@@ -1,11 +1,14 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Hemou.Domain.Knowledge.Intelligence;
 
 namespace Hemou.Infrastructure.Knowledge.Extraction;
 
 public sealed partial class FieldValidatorRegistry
 {
     private static readonly TimeSpan CustomRegexTimeout = TimeSpan.FromMilliseconds(200);
+
+    public static bool IsKnownValidatorKey(string? key) => FieldSchemaKeys.IsKnownValidatorKey(key);
 
     public (bool IsValid, string? NormalizedValue) ValidateAndNormalize(
         string rawValue,

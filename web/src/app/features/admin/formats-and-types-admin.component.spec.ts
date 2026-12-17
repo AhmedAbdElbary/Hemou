@@ -59,4 +59,89 @@ describe('FormatsAndTypesAdminComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="formats-table"]').textContent).toContain('.dxf');
     httpMock.verify();
   });
+
+  it('preserves existing field normalizerKey, validatorKey, and regex whitespace on description edits', () => {
+    TestBed.configureTestingModule({
+      imports: [FormatsAndTypesAdminComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+
+    const fixture = TestBed.createComponent(FormatsAndTypesAdminComponent);
+    fixture.detectChanges();
+
+    const httpMock = TestBed.inject(HttpTestingController);
+    httpMock.expectOne((r) => r.url.endsWith('/api/admin/formats')).flush([]);
+    httpMock.expectOne((r) => r.url.endsWith('/api/admin/document-types')).flush([
+      {
+        name: 'CustomSpec',
+        description: 'Initial description',
+        classifierRules: [{ pattern: 'SPEC', weight: 1.0 }],
+        fields: [
+          {
+            name: 'tag_code',
+            dataType: 'String',
+            required: true,
+            validationRegex: '^ABC$|DEF ',
+            isPersonalData: false,
+            normalizerKey: 'trim_upper',
+            validatorKey: 'non_empty',
+          },
+        ],
+      },
+    ]);
+    httpMock.expectOne((r) => r.url.endsWith('/api/admin/templates')).flush([]);
+
+    const comp = fixture.componentInstance as unknown as {
+      editDocumentType: (dt: {
+        name: string;
+        description: string;
+        classifierRules: Array<{ pattern: string; weight: number }>;
+        fields: Array<{
+          name: string;
+          dataType: string;
+          required: boolean;
+          validationRegex: string | null;
+          isPersonalData: boolean;
+          normalizerKey: string | null;
+          validatorKey: string | null;
+        }>;
+      }) => void;
+      docTypeDescription: string;
+      saveDocumentType: () => void;
+    };
+
+    comp.editDocumentType({
+      name: 'CustomSpec',
+      description: 'Initial description',
+      classifierRules: [{ pattern: 'SPEC', weight: 1.0 }],
+      fields: [
+        {
+          name: 'tag_code',
+          dataType: 'String',
+          required: true,
+          validationRegex: '^ABC$|DEF ',
+          isPersonalData: false,
+          normalizerKey: 'trim_upper',
+          validatorKey: 'non_empty',
+        },
+      ],
+    });
+    comp.docTypeDescription = 'Updated description';
+    comp.saveDocumentType();
+
+    const putReq = httpMock.expectOne(
+      (r) => r.url.endsWith('/api/admin/document-types/CustomSpec') && r.method === 'PUT',
+    );
+    expect(putReq.request.body.fields[0]).toEqual({
+      name: 'tag_code',
+      dataType: 'String',
+      required: true,
+      validationRegex: '^ABC$|DEF ',
+      isPersonalData: false,
+      normalizerKey: 'trim_upper',
+      validatorKey: 'non_empty',
+    });
+    putReq.flush({ name: 'CustomSpec', ...putReq.request.body });
+    httpMock.verify();
+  });
 });

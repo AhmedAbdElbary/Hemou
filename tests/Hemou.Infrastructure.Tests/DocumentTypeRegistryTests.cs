@@ -305,6 +305,73 @@ public sealed class DocumentTypeRegistryTests
             CancellationToken.None);
         Assert.True(badUpsert.IsFailure);
         Assert.Equal("admin.invalid_regex", badUpsert.Error.Code);
+
+        // Handler rejects unknown ValidatorKey and unknown NormalizerKey on save.
+        var badValidatorUpsert = await handler.Handle(
+            new UpsertAdminDocumentTypeCommand(
+                "BadValidatorType",
+                new AdminDocumentTypeDto("BadValidatorType", "bad", [], [new AdminFieldSchemaDto("code", "String", false, null, false, ValidatorKey: "not_a_validator")]),
+                "user:admin"),
+            CancellationToken.None);
+        Assert.True(badValidatorUpsert.IsFailure);
+        Assert.Equal("admin.invalid_field_schema", badValidatorUpsert.Error.Code);
+
+        var badNormalizerUpsert = await handler.Handle(
+            new UpsertAdminDocumentTypeCommand(
+                "BadNormalizerType",
+                new AdminDocumentTypeDto("BadNormalizerType", "bad", [], [new AdminFieldSchemaDto("code", "String", false, null, false, NormalizerKey: "not_a_normalizer")]),
+                "user:admin"),
+            CancellationToken.None);
+        Assert.True(badNormalizerUpsert.IsFailure);
+        Assert.Equal("admin.invalid_field_schema", badNormalizerUpsert.Error.Code);
+    }
+
+    [Fact]
+    public void LoadingAdminSnapshot_RoutesLegacyBuiltinValidatorKeyInValidationRegex_AndPreservesRegexWhitespace()
+    {
+        var snapshotProvider = new StaticSnapshotProvider(new AdminConfigurationSnapshot(
+            Version: 1,
+            Sources: [],
+            Formats: [],
+            DocumentTypes:
+            [
+                new AdminDocumentTypeDto(
+                    "LegacyAndWhitespace",
+                    "Legacy upgrade compatibility",
+                    [],
+                    [
+                        // Legacy row saved prior to ValidatorKey separation: built-in key stored in ValidationRegex.
+                        new AdminFieldSchemaDto("issue_date", "Date", true, ValidationRegex: "date", IsPersonalData: false, NormalizerKey: "iso_date", ValidatorKey: null),
+                        // Custom regex with meaningful trailing whitespace must NOT be trimmed.
+                        new AdminFieldSchemaDto("spaced_code", "String", false, ValidationRegex: "^ABC$|DEF ", IsPersonalData: false)
+                    ])
+            ],
+            Templates: [],
+            Settings: null));
+
+        var registry = new ConfiguredDocumentTypeRegistry(Options.Create(new DocumentTypeRegistryOptions()), snapshotProvider);
+        var resolved = registry.FindType("LegacyAndWhitespace");
+        Assert.NotNull(resolved);
+
+        var issueDate = resolved.FieldSchemas.Single(f => f.Name == "issue_date");
+        Assert.Equal("date", issueDate.ValidatorKey);
+        Assert.Null(issueDate.ValidationRegex);
+
+        var spacedCode = resolved.FieldSchemas.Single(f => f.Name == "spaced_code");
+        Assert.Null(spacedCode.ValidatorKey);
+        Assert.Equal("^ABC$|DEF ", spacedCode.ValidationRegex);
+
+        var validator = new FieldValidatorRegistry();
+        var (dateOk, dateNorm) = validator.ValidateAndNormalize("2026-06-15", issueDate.ValidatorKey, issueDate.NormalizerKey, issueDate.ValidationRegex);
+        Assert.True(dateOk);
+        Assert.Equal("2026-06-15", dateNorm);
+
+        var (abcOk, _) = validator.ValidateAndNormalize("ABC", spacedCode.ValidatorKey, spacedCode.NormalizerKey, spacedCode.ValidationRegex);
+        Assert.True(abcOk);
+
+        // Because trailing space in "^ABC$|DEF " was NOT trimmed to "^ABC$|DEF", "DEF-999" must be rejected.
+        var (def999Ok, _) = validator.ValidateAndNormalize("DEF-999", spacedCode.ValidatorKey, spacedCode.NormalizerKey, spacedCode.ValidationRegex);
+        Assert.False(def999Ok);
     }
 
     private static string LocateApiAppSettings()

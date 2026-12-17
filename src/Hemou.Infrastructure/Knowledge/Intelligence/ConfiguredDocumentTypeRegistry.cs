@@ -1,6 +1,7 @@
 using Hemou.Application.Admin;
 using Hemou.Application.Knowledge.Intelligence;
 using Hemou.Domain.Knowledge.Intelligence;
+using Hemou.Infrastructure.Knowledge.Extraction;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Intelligence;
@@ -143,17 +144,27 @@ public sealed class ConfiguredDocumentTypeRegistry : IDocumentTypeRegistry
                     FieldSchemaDefinition? baselineField = null;
                     baselineFieldsByName?.TryGetValue(f.Name, out baselineField);
 
+                    var isLegacyValidatorKeyInRegex =
+                        string.IsNullOrWhiteSpace(f.ValidatorKey) &&
+                        !string.IsNullOrEmpty(f.ValidationRegex) &&
+                        string.Equals(f.ValidationRegex, f.ValidationRegex.Trim(), StringComparison.Ordinal) &&
+                        FieldValidatorRegistry.IsKnownValidatorKey(f.ValidationRegex);
+
                     var validatorKey = !string.IsNullOrWhiteSpace(f.ValidatorKey)
                         ? f.ValidatorKey.Trim()
-                        : baselineField?.ValidatorKey;
+                        : isLegacyValidatorKeyInRegex
+                            ? f.ValidationRegex!.Trim()
+                            : baselineField?.ValidatorKey;
 
                     var normalizerKey = !string.IsNullOrWhiteSpace(f.NormalizerKey)
                         ? f.NormalizerKey.Trim()
                         : baselineField?.NormalizerKey;
 
-                    var validationRegex = !string.IsNullOrWhiteSpace(f.ValidationRegex)
-                        ? f.ValidationRegex.Trim()
-                        : baselineField?.ValidationRegex;
+                    var validationRegex = isLegacyValidatorKeyInRegex
+                        ? null
+                        : string.IsNullOrWhiteSpace(f.ValidationRegex)
+                            ? baselineField?.ValidationRegex
+                            : f.ValidationRegex;
 
                     return new FieldSchemaDefinition(
                         f.Name,
