@@ -18,6 +18,7 @@ import { catchError, map, of, throwError } from 'rxjs';
 import { environment } from '../environments/environment';
 import { authInterceptor } from './core/auth/auth.interceptor';
 import { AuthService } from './core/auth/auth.service';
+import { getDemoInterceptors, getDemoProviders } from './core/demo/demo-runtime';
 import { traceparentInterceptor } from './core/observability/traceparent.interceptor';
 import { routes } from './app.routes';
 
@@ -73,15 +74,26 @@ export function oidcConfigLoaderFactory(
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideHttpClient(withInterceptors([authInterceptor, traceparentInterceptor])),
+    provideHttpClient(
+      withInterceptors([
+        ...getDemoInterceptors(),
+        authInterceptor,
+        traceparentInterceptor,
+      ]),
+    ),
     provideRouter(routes),
     provideAppInitializer(() => inject(AuthService).initialize()),
-    provideAuth({
-      loader: {
-        provide: StsConfigLoader,
-        useFactory: oidcConfigLoaderFactory,
-        deps: [HttpBackend],
-      },
-    }),
+    ...getDemoProviders(),
+    ...(environment.demoMode
+      ? []
+      : [
+          provideAuth({
+            loader: {
+              provide: StsConfigLoader,
+              useFactory: oidcConfigLoaderFactory,
+              deps: [HttpBackend],
+            },
+          }),
+        ]),
   ],
 };

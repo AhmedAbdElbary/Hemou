@@ -30,7 +30,8 @@
           class="download-link"
           [href]="downloadUrl()"
           target="_blank"
-          rel="noopener noreferrer">
+          rel="noopener noreferrer"
+          (click)="onDownloadClick($event)">
           {{ i18n.t('preview.download') }}
         </a>
         <button
