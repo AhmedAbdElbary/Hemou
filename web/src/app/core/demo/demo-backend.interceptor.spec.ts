@@ -436,5 +436,21 @@ describe('demoBackendInterceptor & DemoStateService', () => {
     expect(certAfterDelete.metadata['inspector_name']).toBe('[redacted]');
     const inspectorField = certAfterDelete.extractedFields.find((f) => f.fieldName === 'inspector_name');
     expect(inspectorField?.value).toBe('[redacted]');
+
+    // 9. DSR Delete for a non-PII token like 'P-101' does NOT overwrite non-personal metadata (asset_tag, drawing_title)
+    const p101Delete = await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Delete',
+        subjectId: 'P-101',
+        reason: 'Verify non-PII metadata preservation',
+      }),
+    );
+    const dwgAfterP101Delete = await firstValueFrom(http.get<DocumentDetail>('/api/knowledge/documents/doc-dwg-101'));
+    expect(dwgAfterP101Delete.metadata['asset_tag']).toBe('P-101');
+    expect(dwgAfterP101Delete.metadata['drawing_title']).toContain('Pump Skid P-101');
+    const p101Audit = (await firstValueFrom(http.get<AuditEntryDto[]>('/api/audit'))).find(
+      (e) => e.resourceId === `dsr:${p101Delete.id}`,
+    );
+    expect(JSON.parse(p101Audit!.payloadJson!).redactedPiiFields).toBe(0);
   });
 });

@@ -1037,6 +1037,22 @@ export class DemoStateService {
       }
 
       for (const doc of this.documents) {
+        const personalDataKeys = new Set<string>();
+        const docTypeSchema = this.admin.documentTypes.find(
+          (dt) => dt.name.toLowerCase() === doc.documentType.toLowerCase(),
+        );
+        for (const schemaField of docTypeSchema?.fields ?? []) {
+          if (schemaField.isPersonalData) {
+            personalDataKeys.add(schemaField.name.toLowerCase());
+          }
+        }
+        for (const extractedField of doc.extractedFields) {
+          if (extractedField.isPersonalData) {
+            personalDataKeys.add(extractedField.fieldName.toLowerCase());
+          }
+        }
+
+        const redactedFieldKeys = new Set<string>();
         for (const field of doc.extractedFields) {
           if (
             field.isPersonalData &&
@@ -1046,15 +1062,23 @@ export class DemoStateService {
             field.value = '[redacted]';
             field.normalizedValue = '[redacted]';
             field.correctedBy = field.correctedBy?.toLowerCase() === targetPrincipal ? '[redacted]' : field.correctedBy;
-            if (field.fieldName in doc.metadata) {
-              doc.metadata[field.fieldName] = '[redacted]';
+            redactedFieldKeys.add(field.fieldName.toLowerCase());
+            for (const metaKey of Object.keys(doc.metadata)) {
+              if (metaKey.toLowerCase() === field.fieldName.toLowerCase()) {
+                doc.metadata[metaKey] = '[redacted]';
+              }
             }
             redactedPiiFields += 1;
           }
         }
 
         for (const [key, val] of Object.entries(doc.metadata)) {
-          if (val.toLowerCase().includes(normalizedTarget)) {
+          const normalizedKey = key.toLowerCase();
+          if (
+            personalDataKeys.has(normalizedKey) &&
+            !redactedFieldKeys.has(normalizedKey) &&
+            val.toLowerCase().includes(normalizedTarget)
+          ) {
             doc.metadata[key] = '[redacted]';
             redactedPiiFields += 1;
           }

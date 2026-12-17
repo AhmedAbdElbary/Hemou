@@ -1600,6 +1600,7 @@ export function createDemoAdminData(): {
         fields: [
           { name: 'certificate_number', dataType: 'Identifier', required: true, validationRegex: null, isPersonalData: false, normalizerKey: 'trim_upper', validatorKey: 'cert_number' },
           { name: 'expiry_date', dataType: 'Date', required: true, validationRegex: null, isPersonalData: false, normalizerKey: 'iso_date', validatorKey: 'date' },
+          { name: 'inspector_name', dataType: 'String', required: false, validationRegex: null, isPersonalData: true, normalizerKey: 'trim_upper', validatorKey: 'non_empty' },
         ],
       },
     ],
