@@ -1,0 +1,1070 @@
+import { Injectable } from '@angular/core';
+import {
+  AdminAiProviderTestConnectionResult,
+  AdminDocumentTypeDto,
+  AdminFormatDto,
+  AdminIndexProfileDto,
+  AdminIndexProfileProvidersRequest,
+  AdminJobDto,
+  AdminSettingsDto,
+  AdminSourceDto,
+  AdminSourceExternalEgressRequest,
+  AdminTemplateDto,
+  UpsertAdminAiProviderRequest,
+  UpsertAdminDocumentTypeRequest,
+  UpsertAdminFormatRequest,
+  UpsertAdminIndexProfileRequest,
+  UpsertAdminSourceRequest,
+  UpsertAdminTemplateRequest,
+} from '../../features/admin/admin.models';
+import {
+  CreateDataSubjectRequestPayload,
+  DataSubjectRequestResponse,
+} from '../../features/privacy/data-subject-requests.models';
+import {
+  ApprovalDetailDto,
+  ApprovalStatusChangedEvent,
+  ApprovalSummaryDto,
+  DecideApprovalOutcomeDto,
+  WorkflowRunDto,
+} from '../approvals/approval.models';
+import { AuditEntryDto, AuditVerificationDto } from '../audit/audit.service';
+import { ChatStreamEvent, CitationEventDto } from '../chat/chat-stream-event';
+import { ChatFilterOptions } from '../chat/chat-stream.service';
+import { ConversationDetailDto, ConversationSummaryDto, DocumentPreviewDto } from '../chat/conversation.service';
+import { CodeRepositoryDto, CodeSnapshotDto, CodeSymbolDto, CodeSyncResultDto } from '../code/code.models';
+import { ApiContractDetailDto, ApiContractPageDto, ApiContractSummaryDto } from '../contracts/contracts.models';
+import { EvalComparisonDto, EvalRunSummaryDto } from '../evaluation/evaluation.service';
+import {
+  GraphDirection,
+  GraphEdgeDto,
+  GraphEdgeEvidenceDto,
+  GraphImpactResultDto,
+  GraphLimitsDto,
+  GraphNodeDto,
+  GraphNodeSummaryDto,
+} from '../graph/graph.models';
+import {
+  DocumentChunkDto,
+  DocumentDetail,
+  DocumentSummary,
+  IngestionJobSummary,
+  PagedResult,
+  ReviewItemDto,
+} from '../knowledge/knowledge.models';
+import {
+  createDemoAdminData,
+  createDemoApprovals,
+  createDemoAuditEntries,
+  createDemoCodeData,
+  createDemoContracts,
+  createDemoConversations,
+  createDemoDocumentChunks,
+  createDemoDocumentPreviews,
+  createDemoDocuments,
+  createDemoDsrs,
+  createDemoEvalRuns,
+  createDemoGraphData,
+  createDemoJobs,
+  createDemoReviewItems,
+  createDemoWorkflows,
+  DEMO_DEFAULT_GRAPH_NODE_ID,
+  DEMO_USER,
+} from './demo-data';
+
+@Injectable({
+  providedIn: 'root',
+})
+export class DemoStateService {
+  private readonly documents: DocumentDetail[] = createDemoDocuments();
+  private readonly previews: Record<string, DocumentPreviewDto> = createDemoDocumentPreviews();
+  private readonly chunks: Record<string, DocumentChunkDto[]> = createDemoDocumentChunks();
+  private readonly conversations: ConversationDetailDto[] = createDemoConversations();
+  private readonly approvals: ApprovalDetailDto[] = createDemoApprovals();
+  private readonly workflows: Record<string, WorkflowRunDto> = createDemoWorkflows();
+  private readonly graph = createDemoGraphData();
+  private readonly contracts: ApiContractDetailDto[] = createDemoContracts();
+  private readonly code = createDemoCodeData();
+  private readonly reviewItems: ReviewItemDto[] = createDemoReviewItems();
+  private readonly jobs: IngestionJobSummary[] = createDemoJobs();
+  private readonly auditEntries: AuditEntryDto[] = createDemoAuditEntries();
+  private readonly evalRuns: EvalRunSummaryDto[] = createDemoEvalRuns();
+  private readonly dsrs: DataSubjectRequestResponse[] = createDemoDsrs();
+  private readonly admin = createDemoAdminData();
+
+  private readonly approvalListeners = new Set<(evt: ApprovalStatusChangedEvent) => void>();
+  private nextId = 1000;
+
+  subscribeApprovalEvents(listener: (evt: ApprovalStatusChangedEvent) => void): () => void {
+    this.approvalListeners.add(listener);
+    return () => this.approvalListeners.delete(listener);
+  }
+
+  // --- Chat & Conversations ---
+
+  listConversations(): ConversationSummaryDto[] {
+    return this.conversations
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        createdAtUtc: c.createdAtUtc,
+        updatedAtUtc: c.updatedAtUtc,
+      }))
+      .sort((a, b) => b.updatedAtUtc.localeCompare(a.updatedAtUtc));
+  }
+
+  getConversation(id: string): ConversationDetailDto | null {
+    return this.conversations.find((c) => c.id === id) ?? null;
+  }
+
+  renameConversation(id: string, title: string): boolean {
+    const conv = this.conversations.find((c) => c.id === id);
+    if (!conv) return false;
+    conv.title = title.trim() || conv.title;
+    conv.updatedAtUtc = new Date().toISOString();
+    return true;
+  }
+
+  deleteConversation(id: string): boolean {
+    const idx = this.conversations.findIndex((c) => c.id === id);
+    if (idx < 0) return false;
+    this.conversations.splice(idx, 1);
+    return true;
+  }
+
+  async *streamChat(
+    conversationId: string,
+    message: string,
+    signal?: AbortSignal,
+    filter?: ChatFilterOptions,
+  ): AsyncIterable<ChatStreamEvent> {
+    const now = new Date().toISOString();
+    let conv = conversationId ? this.conversations.find((c) => c.id === conversationId) : undefined;
+    if (!conv) {
+      const id = `conv-demo-${++this.nextId}`;
+      conv = {
+        id,
+        title: message.trim().slice(0, 48) || 'Demo Conversation',
+        createdAtUtc: now,
+        updatedAtUtc: now,
+        messages: [],
+      };
+      this.conversations.unshift(conv);
+    }
+
+    conv.messages.push({
+      id: `msg-u-${++this.nextId}`,
+      role: 'user',
+      content: message,
+      createdAtUtc: now,
+      citations: [],
+    });
+    conv.updatedAtUtc = now;
+
+    const reply = this.buildDemoChatReply(conv.id, message, filter);
+
+    for (const toolCall of reply.toolCalls) {
+      if (signal?.aborted) return;
+      yield { type: 'tool_call', conversationId: conv.id, toolCall };
+      await this.delay(40, signal);
+    }
+
+    const words = reply.text.split(/(\s+)/);
+    for (let i = 0; i < words.length; i += 4) {
+      if (signal?.aborted) return;
+      yield {
+        type: 'delta',
+        conversationId: conv.id,
+        content: words.slice(i, i + 4).join(''),
+      };
+      await this.delay(18, signal);
+    }
+
+    for (const citation of reply.citations) {
+      if (signal?.aborted) return;
+      yield { type: 'citation', conversationId: conv.id, citation };
+    }
+
+    if (reply.approvalRequired && !signal?.aborted) {
+      yield {
+        type: 'approval_required',
+        conversationId: conv.id,
+        approvalRequired: reply.approvalRequired,
+      };
+    }
+
+    conv.messages.push({
+      id: `msg-a-${++this.nextId}`,
+      role: 'assistant',
+      content: reply.text,
+      createdAtUtc: new Date().toISOString(),
+      citations: reply.citations,
+    });
+    conv.updatedAtUtc = new Date().toISOString();
+    this.appendAudit('ChatAnswered', `conversation:${conv.id}`, {
+      citations: reply.citations.length,
+      demo: true,
+    });
+
+    yield { type: 'done', conversationId: conv.id };
+  }
+
+  // --- Documents, Reviews, Jobs ---
+
+  listDocuments(params: URLSearchParams): PagedResult<DocumentSummary> {
+    const page = Math.max(1, Number(params.get('page') ?? 1));
+    const pageSize = Math.max(1, Number(params.get('pageSize') ?? 20));
+    const search = (params.get('search') ?? '').trim().toLowerCase();
+    const documentType = (params.get('documentType') ?? '').trim().toLowerCase();
+    const status = (params.get('status') ?? '').trim().toLowerCase();
+    const source = (params.get('source') ?? '').trim().toLowerCase();
+    const revision = (params.get('revision') ?? 'current').trim().toLowerCase();
+    const metadataKey = (params.get('metadataKey') ?? '').trim().toLowerCase();
+    const metadataValue = (params.get('metadataValue') ?? '').trim().toLowerCase();
+
+    const filtered = this.documents.filter((d) => {
+      if (revision === 'current' && !d.isCurrentRevision) return false;
+      if (revision === 'superseded' && d.isCurrentRevision) return false;
+      if (documentType && d.documentType.toLowerCase() !== documentType) return false;
+      if (status && d.status.toLowerCase() !== status) return false;
+      if (source && d.source.toLowerCase() !== source) return false;
+      if (metadataKey && metadataValue) {
+        const val = Object.entries(d.metadata).find(([k]) => k.toLowerCase() === metadataKey)?.[1];
+        if (!val || !val.toLowerCase().includes(metadataValue)) return false;
+      }
+      if (search) {
+        const haystack = `${d.title} ${d.fileName} ${d.documentType} ${Object.values(d.metadata).join(' ')}`.toLowerCase();
+        if (!haystack.includes(search)) return false;
+      }
+      return true;
+    });
+
+    const start = (page - 1) * pageSize;
+    const items: DocumentSummary[] = filtered.slice(start, start + pageSize).map((d) => ({
+      id: d.id,
+      source: d.source,
+      externalId: d.externalId,
+      title: d.title,
+      fileName: d.fileName,
+      extension: d.extension,
+      detectedMimeType: d.detectedMimeType,
+      sizeBytes: d.sizeBytes,
+      level: d.level,
+      status: d.status,
+      documentType: d.documentType,
+      isOutdated: d.isOutdated,
+      createdAtUtc: d.createdAtUtc,
+      updatedAtUtc: d.updatedAtUtc,
+    }));
+
+    return { items, totalCount: filtered.length, page, pageSize };
+  }
+
+  getDocument(id: string): DocumentDetail | null {
+    return this.documents.find((d) => d.id === id) ?? null;
+  }
+
+  getDocumentPreview(id: string): DocumentPreviewDto | null {
+    return this.previews[id] ?? null;
+  }
+
+  getDocumentChunks(id: string): DocumentChunkDto[] {
+    return this.chunks[id] ?? [];
+  }
+
+  downloadDocumentBlob(id: string): Blob {
+    const preview = this.previews[id];
+    const content = preview?.textContent ?? `Synthetic demo document ${id}`;
+    return new Blob([content], { type: 'text/plain;charset=utf-8' });
+  }
+
+  uploadDocument(fileName: string, mimeType: string, sizeBytes: number) {
+    const now = new Date().toISOString();
+    const id = `doc-upload-${++this.nextId}`;
+    const jobId = `job-upload-${this.nextId}`;
+    const ext = fileName.includes('.') ? `.${fileName.split('.').pop()!.toLowerCase()}` : '.txt';
+    const format = ext === '.pdf' ? 'pdf' : ext === '.md' ? 'markdown' : 'text';
+
+    const doc: DocumentDetail = {
+      id,
+      source: 'demo-uploads',
+      externalId: fileName,
+      title: fileName.replace(/\.[^.]+$/, ''),
+      fileName,
+      extension: ext,
+      declaredMimeType: mimeType || 'text/plain',
+      detectedMimeType: mimeType || 'text/plain',
+      sizeBytes: Math.max(1, sizeBytes),
+      contentHash: `demo-sha256-${this.nextId}`,
+      level: 'L2',
+      status: 'Indexed',
+      documentType: 'Generic',
+      metadata: { uploaded_in_demo: 'true' },
+      warnings: [],
+      parserName: 'PlainText',
+      parserVersion: '1.0.0',
+      classificationConfidence: 0.9,
+      classificationMethod: 'DemoUpload',
+      classifierVersion: '1.0',
+      extractorVersion: '1.0',
+      revisionGroupId: null,
+      revisionLabel: '1',
+      isCurrentRevision: true,
+      embeddingModel: 'qwen3-embedding:0.6b',
+      indexProfile: 'docs',
+      isOutdated: false,
+      errorMessage: null,
+      createdAtUtc: now,
+      updatedAtUtc: now,
+      version: 1,
+      extractedFields: [],
+      revisionHistory: [],
+    };
+    this.documents.unshift(doc);
+    this.previews[id] = {
+      id,
+      title: doc.title,
+      fileName,
+      contentType: 'text/plain',
+      previewKind: 'text',
+      textContent: `Uploaded in GitHub Pages static demo: ${fileName} (${sizeBytes} bytes).`,
+      supportsPdfRegionViewer: false,
+    };
+    this.jobs.unshift({
+      id: jobId,
+      source: 'demo-uploads',
+      kind: 'Upload',
+      status: 'Completed',
+      discovered: 1,
+      processed: 1,
+      skipped: 0,
+      failed: 0,
+      deleted: 0,
+      embeddingCalls: 1,
+      requestedAtUtc: now,
+      startedAtUtc: now,
+      heartbeatAtUtc: now,
+      completedAtUtc: now,
+      errorMessage: null,
+    });
+
+    return {
+      jobId,
+      documentId: id,
+      fileName,
+      detectedMimeType: doc.detectedMimeType,
+      declaredExtension: ext,
+      detectedFormat: format,
+      status: 'Completed',
+    };
+  }
+
+  listReviewItems(params: URLSearchParams): PagedResult<ReviewItemDto> {
+    const page = Math.max(1, Number(params.get('page') ?? 1));
+    const pageSize = Math.max(1, Number(params.get('pageSize') ?? 20));
+    const status = (params.get('status') ?? '').trim().toLowerCase();
+    const filtered = this.reviewItems.filter((r) => !status || r.status.toLowerCase() === status);
+    const start = (page - 1) * pageSize;
+    return { items: filtered.slice(start, start + pageSize), totalCount: filtered.length, page, pageSize };
+  }
+
+  submitReviewDecision(
+    id: string,
+    body: { decision?: number; correctedValue?: string | null; decisionNote?: string | null; fieldName?: string | null },
+  ): ReviewItemDto | null {
+    const item = this.reviewItems.find((r) => r.id === id);
+    if (!item) return null;
+    const decisionName = body.decision === 1 ? 'Correct' : body.decision === 2 ? 'Reject' : 'Accept';
+    item.status = 'Resolved';
+    item.decision = decisionName;
+    item.reviewer = `user:${DEMO_USER.subject}`;
+    item.decisionNote = body.decisionNote ?? null;
+    item.correctedValue = body.correctedValue ?? null;
+    item.resolvedAtUtc = new Date().toISOString();
+
+    const doc = this.documents.find((d) => d.id === item.documentId);
+    if (doc && decisionName !== 'Reject') {
+      doc.status = 'Indexed';
+      const fieldKey = body.fieldName ?? item.fieldName;
+      if (fieldKey && body.correctedValue) {
+        doc.metadata[fieldKey] = body.correctedValue;
+      }
+    }
+    this.appendAudit('MetadataCorrectionApplied', `review:${id}`, { decision: decisionName });
+    return item;
+  }
+
+  listJobs(params: URLSearchParams): PagedResult<IngestionJobSummary> {
+    const page = Math.max(1, Number(params.get('page') ?? 1));
+    const pageSize = Math.max(1, Number(params.get('pageSize') ?? 20));
+    const source = (params.get('source') ?? '').trim().toLowerCase();
+    const filtered = this.jobs.filter((j) => !source || j.source.toLowerCase() === source);
+    const start = (page - 1) * pageSize;
+    return { items: filtered.slice(start, start + pageSize), totalCount: filtered.length, page, pageSize };
+  }
+
+  getJob(id: string): IngestionJobSummary | null {
+    return this.jobs.find((j) => j.id === id) ?? null;
+  }
+
+  startJob(source: string): { id: string } {
+    const now = new Date().toISOString();
+    const id = `job-demo-${++this.nextId}`;
+    this.jobs.unshift({
+      id,
+      source: source || 'plant-drawings',
+      kind: 'IncrementalSync',
+      status: 'Completed',
+      discovered: 4,
+      processed: 4,
+      skipped: 0,
+      failed: 0,
+      deleted: 0,
+      embeddingCalls: 12,
+      requestedAtUtc: now,
+      startedAtUtc: now,
+      heartbeatAtUtc: now,
+      completedAtUtc: now,
+      errorMessage: null,
+    });
+    return { id };
+  }
+
+  reprocess(source?: string | null): { jobIds: string[]; queuedJobIds: string[] } {
+    const job = this.startJob(source ?? 'all-sources');
+    return { jobIds: [job.id], queuedJobIds: [job.id] };
+  }
+
+  // --- Approvals & Workflows ---
+
+  listApprovals(): ApprovalSummaryDto[] {
+    return this.approvals.map((a) => ({
+      id: a.id,
+      workflowRunId: a.workflowRunId,
+      toolName: a.toolName,
+      targetResource: a.targetResource,
+      targetVersionETag: a.targetVersionETag,
+      status: a.status,
+      requesterPrincipal: a.requesterPrincipal,
+      approverPrincipal: a.approverPrincipal,
+      executorPrincipal: a.executorPrincipal,
+      expiresAtUtc: a.expiresAtUtc,
+      createdAtUtc: a.createdAtUtc,
+      decidedAtUtc: a.decidedAtUtc,
+      executedAtUtc: a.executedAtUtc,
+      rowVersion: a.rowVersion,
+      separationOfDutiesEnforced: a.separationOfDutiesEnforced,
+    }));
+  }
+
+  getApproval(id: string): ApprovalDetailDto | null {
+    return this.approvals.find((a) => a.id === id) ?? null;
+  }
+
+  decideApproval(
+    id: string,
+    body: { action?: number; editedArgsJson?: string | null; decisionNote?: string | null },
+  ): DecideApprovalOutcomeDto | null {
+    const approval = this.approvals.find((a) => a.id === id);
+    if (!approval) return null;
+
+    const now = new Date().toISOString();
+    approval.rowVersion += 1;
+    approval.approverPrincipal = `user:${DEMO_USER.subject}`;
+    approval.decisionNote = body.decisionNote ?? approval.decisionNote;
+    approval.decidedAtUtc = now;
+
+    if (body.action === 3) {
+      approval.status = 'Rejected';
+    } else if (body.action === 1 && body.editedArgsJson) {
+      approval.editedArgsJson = body.editedArgsJson;
+      approval.finalValidatedArgsJson = body.editedArgsJson;
+      approval.afterStateJson = body.editedArgsJson;
+      approval.status = 'AwaitingReconfirmation';
+      this.emitApprovalEvent(approval, now);
+      return {
+        approval,
+        executionResponseJson: null,
+        reconfirmationRequired: true,
+        reauthorizationRequired: false,
+      };
+    } else {
+      approval.status = 'Executed';
+      approval.executorPrincipal = `user:${DEMO_USER.subject}`;
+      approval.executionIntentRecordedAtUtc = now;
+      approval.executedAtUtc = now;
+    }
+
+    const wf = this.workflows[approval.workflowRunId];
+    if (wf) {
+      wf.status = approval.status === 'Rejected' ? 'Cancelled' : 'Completed';
+      wf.updatedAtUtc = now;
+      wf.steps.push({
+        id: `step-${++this.nextId}`,
+        ordinal: wf.steps.length + 1,
+        stepName: approval.status === 'Rejected' ? 'Approval Rejected' : 'Write Tool Executed (Demo)',
+        status: approval.status === 'Rejected' ? 'Cancelled' : 'Completed',
+        summaryJson: JSON.stringify({ approvalId: approval.id, status: approval.status }),
+        createdAtUtc: now,
+      });
+    }
+
+    this.appendAudit(
+      approval.status === 'Rejected' ? 'ToolApprovalRejected' : 'ToolApprovalExecuted',
+      `approval:${approval.id}`,
+      { tool: approval.toolName, target: approval.targetResource, status: approval.status },
+    );
+    this.emitApprovalEvent(approval, now);
+
+    return {
+      approval,
+      executionResponseJson:
+        approval.status === 'Executed'
+          ? JSON.stringify({ id: `CR-${++this.nextId}`, target: approval.targetResource, status: 'Created (Demo)' })
+          : null,
+      reconfirmationRequired: false,
+      reauthorizationRequired: false,
+    };
+  }
+
+  getWorkflowRun(id: string): WorkflowRunDto | null {
+    return this.workflows[id] ?? null;
+  }
+
+  // --- Service Graph ---
+
+  getGraphLimits(): GraphLimitsDto {
+    return { maxDepth: 4, maxNodes: 50, maxEdges: 100 };
+  }
+
+  searchGraphNodes(q: string): GraphNodeSummaryDto[] {
+    const term = q.trim().toLowerCase();
+    if (!term) return this.graph.nodes;
+    const matches = this.graph.nodes.filter(
+      (n) =>
+        n.displayName.toLowerCase().includes(term) ||
+        n.canonicalKey.toLowerCase().includes(term) ||
+        n.kind.toLowerCase().includes(term),
+    );
+    return matches.length > 0 ? matches : this.graph.nodes;
+  }
+
+  getGraphImpact(nodeId: string, direction: GraphDirection, depth: number): GraphImpactResultDto | null {
+    const startSummary = this.graph.nodes.find((n) => n.id === nodeId);
+    if (!startSummary) return null;
+
+    const appliedDepth = Math.max(1, Math.min(4, depth));
+    const visited = new Map<string, number>([[nodeId, 0]]);
+    const queue: Array<{ id: string; hop: number }> = [{ id: nodeId, hop: 0 }];
+    const collectedEdgeIds = new Set<string>();
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (current.hop >= appliedDepth) continue;
+
+      for (const edge of this.graph.edges) {
+        const matchDown = (direction === 'downstream' || direction === 'both') && edge.fromNodeId === current.id;
+        const matchUp = (direction === 'upstream' || direction === 'both') && edge.toNodeId === current.id;
+        if (!matchDown && !matchUp) continue;
+
+        collectedEdgeIds.add(edge.id);
+        const neighbor = matchDown ? edge.toNodeId : edge.fromNodeId;
+        if (!visited.has(neighbor)) {
+          visited.set(neighbor, current.hop + 1);
+          queue.push({ id: neighbor, hop: current.hop + 1 });
+        }
+      }
+    }
+
+    const nodes: GraphNodeDto[] = this.graph.nodes
+      .filter((n) => visited.has(n.id))
+      .map((n) => ({ ...n, hop: visited.get(n.id)! }));
+    const edges = this.graph.edges.filter((e) => collectedEdgeIds.has(e.id));
+
+    return {
+      start: { ...startSummary, hop: 0 },
+      direction,
+      requestedDepth: depth,
+      appliedDepth,
+      maxDepth: 4,
+      nodes,
+      edges,
+      truncated: false,
+      truncationReason: null,
+    };
+  }
+
+  getGraphEdgeEvidence(edgeId: string): GraphEdgeEvidenceDto | null {
+    return this.graph.evidence[edgeId] ?? null;
+  }
+
+  // --- API Contracts ---
+
+  listContracts(params: URLSearchParams): ApiContractPageDto {
+    const page = Math.max(1, Number(params.get('page') ?? 1));
+    const pageSize = Math.max(1, Number(params.get('pageSize') ?? 20));
+    const kind = (params.get('kind') ?? '').trim().toLowerCase();
+    const path = (params.get('path') ?? '').trim().toLowerCase();
+
+    const filtered = this.contracts.filter((c) => {
+      if (kind && c.contractKind.toLowerCase() !== kind) return false;
+      if (path && !c.relativePath.toLowerCase().includes(path) && !(c.title ?? '').toLowerCase().includes(path)) {
+        return false;
+      }
+      return true;
+    });
+
+    const start = (page - 1) * pageSize;
+    const items: ApiContractSummaryDto[] = filtered.slice(start, start + pageSize).map((c) => ({
+      id: c.id,
+      repositoryId: c.repositoryId,
+      sourceName: c.sourceName,
+      relativePath: c.relativePath,
+      contractKind: c.contractKind,
+      specVersion: c.specVersion,
+      title: c.title,
+      version: c.version,
+      commitSha: c.commitSha,
+      operationCount: c.operations.length,
+      updatedAtUtc: c.updatedAtUtc,
+    }));
+
+    return { items, totalCount: filtered.length, page, pageSize };
+  }
+
+  getContract(id: string): ApiContractDetailDto | null {
+    return this.contracts.find((c) => c.id === id) ?? null;
+  }
+
+  // --- Code Explorer ---
+
+  listRepositories(): CodeRepositoryDto[] {
+    return this.code.repositories;
+  }
+
+  syncRepository(name: string): CodeSyncResultDto {
+    const repo = this.code.repositories.find((r) => r.name === name);
+    const now = new Date().toISOString();
+    if (repo) repo.updatedAtUtc = now;
+    return {
+      repositoryName: name,
+      commitSha: repo?.lastSyncedCommitSha ?? 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+      mode: 'Unchanged',
+      filesProcessed: 0,
+      filesRemoved: 0,
+    };
+  }
+
+  searchCodeSymbols(params: URLSearchParams): CodeSymbolDto[] {
+    const q = (params.get('q') ?? '').trim().toLowerCase();
+    const repo = (params.get('repo') ?? '').trim().toLowerCase();
+    const kind = (params.get('kind') ?? '').trim().toLowerCase();
+
+    return this.code.symbols.filter((s) => {
+      if (repo && s.repositoryName.toLowerCase() !== repo) return false;
+      if (kind && s.kind.toLowerCase() !== kind) return false;
+      if (q) {
+        const hay = `${s.fullyQualifiedName} ${s.signature} ${s.relativePath} ${s.docComment ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  getCodeSnapshot(repo: string, commit: string, relativePath: string): CodeSnapshotDto | null {
+    const exact = this.code.snapshots[`${repo}/${commit}/${relativePath}`];
+    if (exact) return exact;
+    return (
+      Object.values(this.code.snapshots).find(
+        (s) => s.repositoryName === repo && s.relativePath === relativePath,
+      ) ?? null
+    );
+  }
+
+  // --- Audit, Evaluation, Privacy DSR ---
+
+  listAuditEntries(params: URLSearchParams): AuditEntryDto[] {
+    const actor = (params.get('actor') ?? '').trim().toLowerCase();
+    const actionType = (params.get('actionType') ?? '').trim().toLowerCase();
+    return [...this.auditEntries]
+      .reverse()
+      .filter((e) => {
+        if (actor && !e.actorPrincipal.toLowerCase().includes(actor)) return false;
+        if (actionType && !e.actionType.toLowerCase().includes(actionType)) return false;
+        return true;
+      });
+  }
+
+  verifyAuditChain(): AuditVerificationDto {
+    return {
+      status: 'Valid',
+      message: `All ${this.auditEntries.length} hash-chained audit entries verified intact.`,
+      checkedEntries: this.auditEntries.length,
+      missingPayloads: 0,
+      brokenAtSequence: null,
+    };
+  }
+
+  exportAuditBlob(format: string): Blob {
+    if (format === 'csv') {
+      const header = 'sequenceNumber,occurredAtUtc,actorPrincipal,actionType,resourceId,entryHash';
+      const rows = this.auditEntries.map(
+        (e) => `${e.sequenceNumber},${e.occurredAtUtc},${e.actorPrincipal},${e.actionType},${e.resourceId},${e.entryHash}`,
+      );
+      return new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
+    }
+    return new Blob([JSON.stringify(this.auditEntries, null, 2)], { type: 'application/json;charset=utf-8' });
+  }
+
+  listEvalRuns(): EvalRunSummaryDto[] {
+    return [...this.evalRuns].reverse();
+  }
+
+  runEval(mode: string): EvalRunSummaryDto {
+    const run: EvalRunSummaryDto = {
+      id: `eval-run-${++this.nextId}`,
+      runAtUtc: new Date().toISOString(),
+      mode: mode || 'smoke',
+      datasetVersion: 'golden-v1.1',
+      modelName: 'llama3.2:3b',
+      promptVersion: 'v2.1',
+      indexVersion: 'qwen3-1024-v1',
+      status: 'Passed',
+      regressionDetected: false,
+      metrics: [
+        { name: 'recall@10', value: 0.96, threshold: 0.85, outcome: 'Passed', note: 'In-browser demo evaluation' },
+        { name: 'citation_precision', value: 0.97, threshold: 0.9, outcome: 'Passed', note: 'Strict grounded spans' },
+        { name: 'acl_zero_leak', value: 1.0, threshold: 1.0, outcome: 'Passed', note: '0 unauthorized chunks' },
+      ],
+    };
+    this.evalRuns.push(run);
+    return run;
+  }
+
+  compareEvalRuns(baselineId: string, candidateId: string): EvalComparisonDto {
+    const baseline = this.evalRuns.find((r) => r.id === baselineId) ?? this.evalRuns[0];
+    const candidate = this.evalRuns.find((r) => r.id === candidateId) ?? this.evalRuns[this.evalRuns.length - 1];
+    const deltas = baseline.metrics.map((bm) => {
+      const cm = candidate.metrics.find((m) => m.name === bm.name);
+      const delta =
+        typeof bm.value === 'number' && typeof cm?.value === 'number'
+          ? Number((cm.value - bm.value).toFixed(4))
+          : null;
+      return {
+        name: bm.name,
+        baselineValue: bm.value ?? null,
+        candidateValue: cm?.value ?? null,
+        delta,
+        baselineOutcome: bm.outcome,
+        candidateOutcome: cm?.outcome ?? 'Unmeasured',
+      };
+    });
+    return { baseline, candidate, deltas };
+  }
+
+  listDsrs(): DataSubjectRequestResponse[] {
+    return [...this.dsrs];
+  }
+
+  getDsr(id: string): DataSubjectRequestResponse | null {
+    return this.dsrs.find((d) => d.id === id) ?? null;
+  }
+
+  createDsr(payload: CreateDataSubjectRequestPayload): DataSubjectRequestResponse {
+    const now = new Date().toISOString();
+    const dsr: DataSubjectRequestResponse = {
+      id: `dsr-demo-${++this.nextId}`,
+      type: payload.type,
+      subjectId: payload.subjectId?.trim() || DEMO_USER.subject,
+      status: 'Completed',
+      requestedBy: `user:${DEMO_USER.subject}`,
+      requestedAtUtc: now,
+      completedAtUtc: now,
+      failureReason: null,
+      completedSteps: ['conversations', 'feedback', 'approvals', 'extracted_pii_fields'],
+    };
+    this.dsrs.unshift(dsr);
+    this.appendAudit('DataSubjectRequestCompleted', `dsr:${dsr.id}`, { type: dsr.type });
+    return dsr;
+  }
+
+  downloadDsrExportBlob(id: string): Blob {
+    const dsr = this.getDsr(id);
+    return new Blob(
+      [JSON.stringify({ requestId: id, subjectId: dsr?.subjectId ?? DEMO_USER.subject, exportedInDemo: true }, null, 2)],
+      { type: 'application/json;charset=utf-8' },
+    );
+  }
+
+  // --- Admin ---
+
+  listAdminSources(): AdminSourceDto[] {
+    return this.admin.sources;
+  }
+
+  upsertAdminSource(name: string, req: UpsertAdminSourceRequest): AdminSourceDto {
+    const next: AdminSourceDto = { name, ...req, updatedAtUtc: new Date().toISOString() };
+    const idx = this.admin.sources.findIndex((s) => s.name === name);
+    if (idx >= 0) this.admin.sources[idx] = next;
+    else this.admin.sources.push(next);
+    return next;
+  }
+
+  updateAdminSourceEgress(name: string, req: AdminSourceExternalEgressRequest): AdminSourceDto | null {
+    const src = this.admin.sources.find((s) => s.name === name);
+    if (!src) return null;
+    Object.assign(src, req, { updatedAtUtc: new Date().toISOString() });
+    return src;
+  }
+
+  listAdminJobs(): { items: AdminJobDto[]; totalCount: number } {
+    return { items: this.admin.jobs, totalCount: this.admin.jobs.length };
+  }
+
+  retryAdminJob(id: string): AdminJobDto | null {
+    const job = this.admin.jobs.find((j) => j.id === id);
+    if (!job) return null;
+    job.status = 'Completed';
+    job.retryCount += 1;
+    job.errorMessage = null;
+    job.completedAtUtc = new Date().toISOString();
+    return job;
+  }
+
+  listAdminFormats(): AdminFormatDto[] {
+    return this.admin.formats;
+  }
+
+  upsertAdminFormat(name: string, req: UpsertAdminFormatRequest): AdminFormatDto {
+    const next: AdminFormatDto = { name, ...req };
+    const idx = this.admin.formats.findIndex((f) => f.name === name);
+    if (idx >= 0) this.admin.formats[idx] = next;
+    else this.admin.formats.push(next);
+    return next;
+  }
+
+  listAdminDocumentTypes(): AdminDocumentTypeDto[] {
+    return this.admin.documentTypes;
+  }
+
+  upsertAdminDocumentType(name: string, req: UpsertAdminDocumentTypeRequest): AdminDocumentTypeDto {
+    const next: AdminDocumentTypeDto = { name, ...req };
+    const idx = this.admin.documentTypes.findIndex((d) => d.name === name);
+    if (idx >= 0) this.admin.documentTypes[idx] = next;
+    else this.admin.documentTypes.push(next);
+    return next;
+  }
+
+  listAdminTemplates(): AdminTemplateDto[] {
+    return this.admin.templates;
+  }
+
+  upsertAdminTemplate(id: string, req: UpsertAdminTemplateRequest): AdminTemplateDto {
+    const next: AdminTemplateDto = { id, ...req };
+    const idx = this.admin.templates.findIndex((t) => t.id === id);
+    if (idx >= 0) this.admin.templates[idx] = next;
+    else this.admin.templates.push(next);
+    return next;
+  }
+
+  listAdminIndexProfiles(): AdminIndexProfileDto[] {
+    return this.admin.indexProfiles;
+  }
+
+  upsertAdminIndexProfile(name: string, req: UpsertAdminIndexProfileRequest): AdminIndexProfileDto {
+    const next: AdminIndexProfileDto = { name, ...req };
+    const idx = this.admin.indexProfiles.findIndex((p) => p.name === name);
+    if (idx >= 0) this.admin.indexProfiles[idx] = next;
+    else this.admin.indexProfiles.push(next);
+    return next;
+  }
+
+  bindAdminProfileProviders(name: string, req: AdminIndexProfileProvidersRequest): AdminIndexProfileDto | null {
+    const profile = this.admin.indexProfiles.find((p) => p.name === name);
+    if (!profile) return null;
+    Object.assign(profile, req);
+    return profile;
+  }
+
+  listAdminAiProviders() {
+    return this.admin.aiProviders;
+  }
+
+  upsertAdminAiProvider(id: string, req: UpsertAdminAiProviderRequest) {
+    const next = { id, ...req, hasSecret: Boolean(req.secretRef) };
+    const idx = this.admin.aiProviders.findIndex((p) => p.id === id);
+    if (idx >= 0) this.admin.aiProviders[idx] = next;
+    else this.admin.aiProviders.push(next);
+    return next;
+  }
+
+  testAdminAiProviderConnection(id: string): AdminAiProviderTestConnectionResult {
+    const provider = this.admin.aiProviders.find((p) => p.id === id);
+    return {
+      status: 'ok',
+      latencyMs: 42,
+      model: provider?.model ?? 'llama3.2:3b',
+      dimensions: provider?.embeddingDimensions ?? null,
+      errorCode: null,
+    };
+  }
+
+  getAdminSettings(): AdminSettingsDto {
+    return this.admin.settings;
+  }
+
+  updateAdminSettings(req: AdminSettingsDto): AdminSettingsDto {
+    Object.assign(this.admin.settings, req);
+    return this.admin.settings;
+  }
+
+  // --- Helpers ---
+
+  private buildDemoChatReply(conversationId: string, message: string, filter?: ChatFilterOptions) {
+    const lower = message.toLowerCase();
+    const wantsWriteTool =
+      lower.includes('change request') ||
+      lower.includes('work order') ||
+      lower.includes('create cr') ||
+      lower.includes('approve');
+
+    const citations: CitationEventDto[] = [
+      {
+        chunkId: 'chunk-dwg-101-1',
+        documentId: 'doc-dwg-101',
+        title: 'Drawing 1234-ME-DWG-001 — Pump Skid P-101 General Arrangement',
+        docNumber: '1234-ME-DWG-001',
+        revision: 'B',
+        clause: 'Title Block',
+        page: 1,
+        quoteSnippet: 'Discharge nozzle N2 rotated 90° clockwise; suction flange upgraded to ASTM A182 F316L.',
+        indexProfile: 'docs',
+      },
+      {
+        chunkId: 'chunk-code-order-pub',
+        documentId: 'code-order-publisher',
+        title: 'order-service/src/Orders/OrderEventPublisher.cs',
+        quoteSnippet: 'return _bus.PublishAsync("orders.placed", evt, ct);',
+        indexProfile: 'code',
+        code: {
+          repositoryName: 'order-service',
+          relativePath: 'src/Orders/OrderEventPublisher.cs',
+          commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+          startLine: 14,
+          endLine: 26,
+          symbolName: 'OrderEventPublisher.PublishOrderPlacedAsync',
+          citation: 'order-service/src/Orders/OrderEventPublisher.cs@a1b2c3d#L14-L26',
+        },
+        graphSeedNodeId: DEMO_DEFAULT_GRAPH_NODE_ID,
+      },
+      {
+        chunkId: 'chunk-api-order-events',
+        documentId: 'contract-order-events',
+        title: 'contracts/order-events.yaml',
+        quoteSnippet: 'PUBLISH orders.placed · OrderPlaced v1 (orderId, totalAmount, currency)',
+        indexProfile: 'api_specs',
+        api: {
+          contractId: 'contract-order-events',
+          relativePath: 'contracts/order-events.yaml',
+          commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+          operationIdentifier: 'publishOrderPlaced',
+          operationKind: 'AsyncChannel',
+          methodOrDirection: 'PUBLISH',
+          pathOrTopic: 'orders.placed',
+          citation: 'PUBLISH orders.placed · contracts/order-events.yaml',
+        },
+        graphSeedNodeId: DEMO_DEFAULT_GRAPH_NODE_ID,
+      },
+    ];
+
+    if (wantsWriteTool) {
+      const pending = this.approvals.find((a) => a.status === 'Pending') ?? this.approvals[0];
+      return {
+        toolCalls: [
+          { toolName: 'get_asset_details', summary: 'Fetched Pump Skid P-101 (etag-p101-v3)', status: 'Succeeded' },
+          { toolName: 'create_change_request', summary: 'Staged write diff awaiting human approval', status: 'PendingApproval' },
+        ],
+        text: `I prepared a human-in-the-loop **Change Request** draft for **Pump Skid P-101** grounded in Drawing \`1234-ME-DWG-001\` Rev B [1]. Review the before/after diff below and approve or reject it directly in this card (or open **Approvals**).`,
+        citations: [citations[0]],
+        approvalRequired: {
+          approvalId: pending.id,
+          workflowRunId: pending.workflowRunId,
+          toolName: pending.toolName,
+          targetResource: pending.targetResource,
+          targetVersionETag: pending.targetVersionETag,
+          beforeStateJson: pending.beforeStateJson,
+          afterStateJson: pending.afterStateJson,
+          expiresAtUtc: pending.expiresAtUtc,
+          status: pending.status,
+        },
+      };
+    }
+
+    const activeScopes = (filter?.scopes ?? ['auto']).join(', ');
+    return {
+      toolCalls: [
+        { toolName: 'hybrid_search', summary: `Searched scopes [${activeScopes}] across docs, code & contracts`, status: 'Succeeded' },
+      ],
+      text: [
+        `Based on Hemou's in-browser synthetic knowledge base (scopes: \`${activeScopes}\`):`,
+        '',
+        `- **Engineering Docs:** Drawing \`1234-ME-DWG-001\` (Rev B) covers **Pump Skid P-101** with nozzle \`N2\` rotated 90° and a \`316L\` suction flange [1].`,
+        `- **Code & Contracts:** \`OrderEventPublisher.PublishOrderPlacedAsync\` [2] emits \`OrderPlaced\` onto \`orders.placed\` [3], consumed by \`billing-service\` and \`notification-worker\`.`,
+        '',
+        `*Tip: Try asking **"Create a change request for Pump Skid P-101"** to test an interactive HITL approval card, or click any citation chip below.*`,
+      ].join('\n'),
+      citations,
+      approvalRequired: null,
+    };
+  }
+
+  private emitApprovalEvent(approval: ApprovalDetailDto, occurredAtUtc: string): void {
+    const evt: ApprovalStatusChangedEvent = {
+      eventId: `evt-demo-${++this.nextId}`,
+      approvalId: approval.id,
+      workflowRunId: approval.workflowRunId,
+      toolName: approval.toolName,
+      targetResource: approval.targetResource,
+      status: approval.status,
+      requesterPrincipal: approval.requesterPrincipal,
+      involvedDocumentIds: approval.involvedDocumentIds,
+      occurredAtUtc,
+    };
+    for (const listener of this.approvalListeners) {
+      listener(evt);
+    }
+  }
+
+  private appendAudit(actionType: string, resourceId: string, payload: Record<string, unknown>): void {
+    const prev = this.auditEntries[this.auditEntries.length - 1];
+    const seq = (prev?.sequenceNumber ?? 0) + 1;
+    this.auditEntries.push({
+      sequenceNumber: seq,
+      id: `audit-${String(seq).padStart(4, '0')}`,
+      occurredAtUtc: new Date().toISOString(),
+      actorPrincipal: `user:${DEMO_USER.subject}`,
+      actionType,
+      correlationId: `trace-demo-${seq}`,
+      resourceId,
+      payloadDigest: `sha256:demo-payload-${seq}`,
+      prevHash: prev?.entryHash ?? 'GENESIS',
+      entryHash: `sha256:demo-entry-${seq}`,
+      chainVersion: 1,
+      payloadJson: JSON.stringify(payload),
+    });
+  }
+
+  private delay(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      signal?.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  }
+}

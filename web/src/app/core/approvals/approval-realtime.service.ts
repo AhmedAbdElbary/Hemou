@@ -1,6 +1,7 @@
 import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
+import { DEMO_RUNTIME } from '../demo/demo-runtime.token';
 import { ApprovalStatusChangedEvent } from './approval.models';
 
 export interface ParsedSseFrame {
@@ -77,9 +78,11 @@ export class ApprovalSseFrameParser {
 })
 export class ApprovalRealtimeService implements OnDestroy {
   private readonly auth = inject(AuthService);
+  private readonly demoRuntime = inject(DEMO_RUNTIME, { optional: true });
   private readonly url = `${environment.apiBaseUrl}/api/approvals/stream`;
 
   private activeController: AbortController | null = null;
+  private demoUnsubscribe: (() => void) | null = null;
   private subscriberCount = 0;
   private lastEventId: string | null = null;
   private readonly listeners = new Set<(evt: ApprovalStatusChangedEvent) => void>();
@@ -91,7 +94,17 @@ export class ApprovalRealtimeService implements OnDestroy {
     this.listeners.add(listener);
     this.subscriberCount++;
     if (this.subscriberCount === 1) {
-      this.startLoop();
+      if (environment.demoMode && this.demoRuntime) {
+        this.connected.set(true);
+        this.demoUnsubscribe = this.demoRuntime.subscribeApprovalEvents((evt) => {
+          this.latestEvent.set(evt);
+          for (const sub of this.listeners) {
+            sub(evt);
+          }
+        });
+      } else {
+        this.startLoop();
+      }
     }
 
     return () => {
@@ -117,6 +130,8 @@ export class ApprovalRealtimeService implements OnDestroy {
   }
 
   private stopLoop(): void {
+    this.demoUnsubscribe?.();
+    this.demoUnsubscribe = null;
     this.activeController?.abort();
     this.activeController = null;
     this.connected.set(false);

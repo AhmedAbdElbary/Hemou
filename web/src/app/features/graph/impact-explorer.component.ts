@@ -13,6 +13,8 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { environment } from '../../../environments/environment';
+import { DEMO_RUNTIME } from '../../core/demo/demo-runtime.token';
 import { GraphApiService } from '../../core/graph/graph-api.service';
 import {
   GraphDirection,
@@ -41,6 +43,7 @@ export class ImpactExplorerComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
+  private readonly demoRuntime = inject(DEMO_RUNTIME, { optional: true });
   protected readonly i18n = inject(I18nService);
 
   private readonly graphCanvas = viewChild<ElementRef<HTMLElement>>('graphCanvas');
@@ -197,9 +200,14 @@ export class ImpactExplorerComponent implements OnInit {
 
   private watchRoute(): void {
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
-      this.nodeId.set(params.get('nodeId'));
+      const paramNodeId = params.get('nodeId');
+      this.nodeId.set(paramNodeId);
       this.closeEvidence();
-      if (this.nodeId()) {
+      if (paramNodeId) {
+        this.loadImpact();
+      } else if (environment.demoMode && this.demoRuntime) {
+        this.direction.set('both');
+        this.nodeId.set(this.demoRuntime.defaultGraphNodeId);
         this.loadImpact();
       } else {
         this.result.set(null);

@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../auth/auth.service';
+import { DEMO_RUNTIME } from '../demo/demo-runtime.token';
 import { I18nService } from '../i18n/i18n.service';
 import { ChatStreamEvent } from './chat-stream-event';
 import { ChatStreamHttpError } from './chat-stream-http-error';
@@ -29,6 +30,7 @@ export function normalizeScopes(scopes: readonly ChatScope[] | undefined): ChatS
 export class ChatStreamService {
   private readonly auth = inject(AuthService);
   private readonly i18n = inject(I18nService);
+  private readonly demoRuntime = inject(DEMO_RUNTIME, { optional: true });
   private readonly url = `${environment.apiBaseUrl}/api/chat/stream`;
 
   async *stream(
@@ -37,6 +39,11 @@ export class ChatStreamService {
     signal?: AbortSignal,
     filter?: ChatFilterOptions,
   ): AsyncIterable<ChatStreamEvent> {
+    if (environment.demoMode && this.demoRuntime) {
+      yield* this.demoRuntime.streamChat(conversationId, message, signal, filter);
+      return;
+    }
+
     let token = await this.auth.getValidAccessToken();
     let response = await this.openFetch(conversationId, message, token, signal, filter);
 

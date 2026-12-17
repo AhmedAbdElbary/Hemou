@@ -1,4 +1,15 @@
 <div class="shell">
+  @if (isDemoMode && !demoBannerDismissed()) {
+    <div class="demo-banner" role="status" data-testid="demo-mode-banner">
+      <span>
+        <strong>Interactive Static Demo (GitHub Pages)</strong> — exploring Hemou's Angular 21 UI with realistic in-browser synthetic data. Clone &amp; run via Docker Compose for the live .NET 10 + PostgreSQL/pgvector + Ollama stack.
+        <a href="https://github.com/AhmedAbdElbary/Hemou" target="_blank" rel="noopener noreferrer">View GitHub repository</a>
+      </span>
+      <button type="button" class="demo-banner-dismiss" aria-label="Dismiss demo banner" (click)="dismissDemoBanner()">
+        Dismiss
+      </button>
+    </div>
+  }
   <nav class="top-nav" aria-label="Primary navigation">
     <span class="brand">{{ i18n.t('app.title') }}</span>
     <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">{{ i18n.t('nav.chat') }}</a>

@@ -1,6 +1,7 @@
 import { ChangeDetectorRef, Component, ElementRef, OnInit, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
+import { environment } from '../../../environments/environment';
 import { ChatMessage } from '../../core/chat/chat-message';
 import { CitationEventDto } from '../../core/chat/chat-stream-event';
 import { ChatStreamHttpError } from '../../core/chat/chat-stream-http-error';
@@ -286,7 +287,12 @@ export class ChatComponent implements OnInit {
 
   private refreshConversations(): void {
     this.conversationService?.list().subscribe({
-      next: (list) => this.conversations.set(list),
+      next: (list) => {
+        this.conversations.set(list);
+        if (environment.demoMode && !this.conversationId() && this.messages().length === 0 && list.length > 0) {
+          this.selectConversation(list[0].id);
+        }
+      },
       error: () => undefined,
     });
   }
