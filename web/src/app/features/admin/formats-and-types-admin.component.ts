@@ -411,7 +411,7 @@ export class FormatsAndTypesAdminComponent implements OnInit {
         this.error.set(`Field name "${trimmedField}" is forbidden.`);
         return;
       }
-      if (this.fieldRegex.trim()) {
+      if (this.fieldRegex.length > 0) {
         try {
           new RegExp(this.fieldRegex);
         } catch {
@@ -425,7 +425,7 @@ export class FormatsAndTypesAdminComponent implements OnInit {
         name: trimmedField,
         dataType: this.fieldDataType,
         required: this.fieldRequired,
-        validationRegex: this.fieldRegex.trim() ? this.fieldRegex : null,
+        validationRegex: this.fieldRegex.length > 0 ? this.fieldRegex : null,
         isPersonalData: this.fieldPersonalData,
         normalizerKey: existingField?.normalizerKey ?? null,
         validatorKey: existingField?.validatorKey ?? null,

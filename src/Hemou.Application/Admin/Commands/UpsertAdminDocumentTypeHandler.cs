@@ -53,7 +53,7 @@ public sealed class UpsertAdminDocumentTypeHandler(
                     $"Unknown normalizerKey '{field.NormalizerKey}' on field '{field.Name}'."));
             }
 
-            if (!string.IsNullOrWhiteSpace(field.ValidationRegex))
+            if (field.ValidationRegex is not null)
             {
                 if (field.ValidationRegex.Length > 256)
                 {
@@ -62,15 +62,18 @@ public sealed class UpsertAdminDocumentTypeHandler(
                         $"validationRegex on field '{field.Name}' exceeds maximum length of 256 characters."));
                 }
 
-                try
+                if (field.ValidationRegex.Length > 0)
                 {
-                    _ = new Regex(field.ValidationRegex, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
-                }
-                catch (ArgumentException)
-                {
-                    return Result.Failure<AdminDocumentTypeDto>(new DomainError(
-                        "admin.invalid_regex",
-                        $"Invalid validationRegex on field '{field.Name}'."));
+                    try
+                    {
+                        _ = new Regex(field.ValidationRegex, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+                    }
+                    catch (ArgumentException)
+                    {
+                        return Result.Failure<AdminDocumentTypeDto>(new DomainError(
+                            "admin.invalid_regex",
+                            $"Invalid validationRegex on field '{field.Name}'."));
+                    }
                 }
             }
         }

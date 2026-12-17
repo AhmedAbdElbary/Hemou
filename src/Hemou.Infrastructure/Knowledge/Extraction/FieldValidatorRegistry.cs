@@ -33,7 +33,7 @@ public sealed partial class FieldValidatorRegistry
             _ => false
         };
 
-        if (isValid && !string.IsNullOrWhiteSpace(validationRegex))
+        if (isValid && !string.IsNullOrEmpty(validationRegex))
             isValid = TryMatchCustomRegex(trimmed, validationRegex);
 
         var normalized = (normalizerKey?.Trim().ToLowerInvariant()) switch

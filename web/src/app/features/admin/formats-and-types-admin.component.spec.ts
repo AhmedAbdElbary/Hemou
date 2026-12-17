@@ -142,6 +142,31 @@ describe('FormatsAndTypesAdminComponent', () => {
       validatorKey: 'non_empty',
     });
     putReq.flush({ name: 'CustomSpec', ...putReq.request.body });
+
+    // Whitespace-only regex (" ") must also be preserved verbatim rather than coerced to null.
+    comp.editDocumentType({
+      name: 'SpaceSpec',
+      description: 'Space constraint',
+      classifierRules: [],
+      fields: [
+        {
+          name: 'spaced_field',
+          dataType: 'String',
+          required: false,
+          validationRegex: ' ',
+          isPersonalData: false,
+          normalizerKey: null,
+          validatorKey: null,
+        },
+      ],
+    });
+    comp.saveDocumentType();
+
+    const spaceReq = httpMock.expectOne(
+      (r) => r.url.endsWith('/api/admin/document-types/SpaceSpec') && r.method === 'PUT',
+    );
+    expect(spaceReq.request.body.fields[0].validationRegex).toBe(' ');
+    spaceReq.flush({ name: 'SpaceSpec', ...spaceReq.request.body });
     httpMock.verify();
   });
 });

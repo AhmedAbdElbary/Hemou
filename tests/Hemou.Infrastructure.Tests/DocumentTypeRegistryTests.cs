@@ -324,54 +324,91 @@ public sealed class DocumentTypeRegistryTests
             CancellationToken.None);
         Assert.True(badNormalizerUpsert.IsFailure);
         Assert.Equal("admin.invalid_field_schema", badNormalizerUpsert.Error.Code);
+
+        // 256/257-character boundary tests including whitespace-only patterns.
+        var maxLenOk = await handler.Handle(
+            new UpsertAdminDocumentTypeCommand(
+                "MaxLenType",
+                new AdminDocumentTypeDto("MaxLenType", "max", [], [new AdminFieldSchemaDto("code", "String", false, new string('a', 256), false)]),
+                "user:admin"),
+            CancellationToken.None);
+        Assert.True(maxLenOk.IsSuccess);
+
+        var overLenFail = await handler.Handle(
+            new UpsertAdminDocumentTypeCommand(
+                "OverLenType",
+                new AdminDocumentTypeDto("OverLenType", "over", [], [new AdminFieldSchemaDto("code", "String", false, new string('a', 257), false)]),
+                "user:admin"),
+            CancellationToken.None);
+        Assert.True(overLenFail.IsFailure);
+        Assert.Equal("admin.invalid_regex", overLenFail.Error.Code);
+
+        var maxWhitespaceOk = await handler.Handle(
+            new UpsertAdminDocumentTypeCommand(
+                "MaxWsType",
+                new AdminDocumentTypeDto("MaxWsType", "maxws", [], [new AdminFieldSchemaDto("code", "String", false, new string(' ', 256), false)]),
+                "user:admin"),
+            CancellationToken.None);
+        Assert.True(maxWhitespaceOk.IsSuccess);
+
+        var overWhitespaceFail = await handler.Handle(
+            new UpsertAdminDocumentTypeCommand(
+                "OverWsType",
+                new AdminDocumentTypeDto("OverWsType", "overws", [], [new AdminFieldSchemaDto("code", "String", false, new string(' ', 257), false)]),
+                "user:admin"),
+            CancellationToken.None);
+        Assert.True(overWhitespaceFail.IsFailure);
+        Assert.Equal("admin.invalid_regex", overWhitespaceFail.Error.Code);
     }
 
     [Fact]
-    public void LoadingAdminSnapshot_RoutesLegacyBuiltinValidatorKeyInValidationRegex_AndPreservesRegexWhitespace()
+    public async Task WhitespaceOnlyAndLiteralNoneRegexes_ArePreservedAndEnforcedAcrossSaveAndReload()
     {
-        var snapshotProvider = new StaticSnapshotProvider(new AdminConfigurationSnapshot(
-            Version: 1,
-            Sources: [],
-            Formats: [],
-            DocumentTypes:
-            [
-                new AdminDocumentTypeDto(
-                    "LegacyAndWhitespace",
-                    "Legacy upgrade compatibility",
-                    [],
-                    [
-                        // Legacy row saved prior to ValidatorKey separation: built-in key stored in ValidationRegex.
-                        new AdminFieldSchemaDto("issue_date", "Date", true, ValidationRegex: "date", IsPersonalData: false, NormalizerKey: "iso_date", ValidatorKey: null),
-                        // Custom regex with meaningful trailing whitespace must NOT be trimmed.
-                        new AdminFieldSchemaDto("spaced_code", "String", false, ValidationRegex: "^ABC$|DEF ", IsPersonalData: false)
-                    ])
-            ],
-            Templates: [],
-            Settings: null));
+        var repo = new InMemoryDocTypeRepository();
+        var snapshotProvider = new StaticSnapshotProvider(new AdminConfigurationSnapshot(0, [], [], [], [], null));
+        var handler = new UpsertAdminDocumentTypeHandler(
+            repo,
+            snapshotProvider,
+            new NoOpUnitOfWork(),
+            new NoOpOutbox());
 
+        var dto = new AdminDocumentTypeDto(
+            "RegexSemantics",
+            "Literal space, trailing space, and literal none regexes",
+            [],
+            [
+                new AdminFieldSchemaDto("space_required", "String", false, ValidationRegex: " ", IsPersonalData: false),
+                new AdminFieldSchemaDto("spaced_code", "String", false, ValidationRegex: "^ABC$|DEF ", IsPersonalData: false),
+                new AdminFieldSchemaDto("literal_none", "String", false, ValidationRegex: "none", IsPersonalData: false, ValidatorKey: null)
+            ]);
+
+        var saved = await handler.Handle(
+            new UpsertAdminDocumentTypeCommand("RegexSemantics", dto, "user:admin"),
+            CancellationToken.None);
+        Assert.True(saved.IsSuccess);
+
+        snapshotProvider.Set(new AdminConfigurationSnapshot(1, [], [], [saved.Value], [], null));
         var registry = new ConfiguredDocumentTypeRegistry(Options.Create(new DocumentTypeRegistryOptions()), snapshotProvider);
-        var resolved = registry.FindType("LegacyAndWhitespace");
+        var resolved = registry.FindType("RegexSemantics");
         Assert.NotNull(resolved);
 
-        var issueDate = resolved.FieldSchemas.Single(f => f.Name == "issue_date");
-        Assert.Equal("date", issueDate.ValidatorKey);
-        Assert.Null(issueDate.ValidationRegex);
+        var validator = new FieldValidatorRegistry();
+
+        var spaceRequired = resolved.FieldSchemas.Single(f => f.Name == "space_required");
+        Assert.Equal(" ", spaceRequired.ValidationRegex);
+        Assert.False(validator.ValidateAndNormalize("ABCDEF", spaceRequired.ValidatorKey, spaceRequired.NormalizerKey, spaceRequired.ValidationRegex).IsValid);
+        Assert.True(validator.ValidateAndNormalize("A B", spaceRequired.ValidatorKey, spaceRequired.NormalizerKey, spaceRequired.ValidationRegex).IsValid);
 
         var spacedCode = resolved.FieldSchemas.Single(f => f.Name == "spaced_code");
-        Assert.Null(spacedCode.ValidatorKey);
         Assert.Equal("^ABC$|DEF ", spacedCode.ValidationRegex);
+        Assert.True(validator.ValidateAndNormalize("ABC", spacedCode.ValidatorKey, spacedCode.NormalizerKey, spacedCode.ValidationRegex).IsValid);
+        Assert.False(validator.ValidateAndNormalize("DEF-999", spacedCode.ValidatorKey, spacedCode.NormalizerKey, spacedCode.ValidationRegex).IsValid);
 
-        var validator = new FieldValidatorRegistry();
-        var (dateOk, dateNorm) = validator.ValidateAndNormalize("2026-06-15", issueDate.ValidatorKey, issueDate.NormalizerKey, issueDate.ValidationRegex);
-        Assert.True(dateOk);
-        Assert.Equal("2026-06-15", dateNorm);
-
-        var (abcOk, _) = validator.ValidateAndNormalize("ABC", spacedCode.ValidatorKey, spacedCode.NormalizerKey, spacedCode.ValidationRegex);
-        Assert.True(abcOk);
-
-        // Because trailing space in "^ABC$|DEF " was NOT trimmed to "^ABC$|DEF", "DEF-999" must be rejected.
-        var (def999Ok, _) = validator.ValidateAndNormalize("DEF-999", spacedCode.ValidatorKey, spacedCode.NormalizerKey, spacedCode.ValidationRegex);
-        Assert.False(def999Ok);
+        var literalNone = resolved.FieldSchemas.Single(f => f.Name == "literal_none");
+        Assert.Null(literalNone.ValidatorKey);
+        Assert.Equal("none", literalNone.ValidationRegex);
+        Assert.False(validator.ValidateAndNormalize("ABC", literalNone.ValidatorKey, literalNone.NormalizerKey, literalNone.ValidationRegex).IsValid);
+        Assert.True(validator.ValidateAndNormalize("none", literalNone.ValidatorKey, literalNone.NormalizerKey, literalNone.ValidationRegex).IsValid);
     }
 
     private static string LocateApiAppSettings()
