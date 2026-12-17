@@ -92,6 +92,8 @@ export class DemoStateService {
   private readonly dsrs: DataSubjectRequestResponse[] = createDemoDsrs();
   private readonly admin = createDemoAdminData();
   private readonly uploadedBlobs = new Map<string, Blob>();
+  private readonly uploadedBytes = new Map<string, Uint8Array<ArrayBuffer>>();
+  private readonly jobRetries = new Map<string, number>();
 
   private readonly approvalListeners = new Set<(evt: ApprovalStatusChangedEvent) => void>();
   private nextId = 1000;
@@ -164,15 +166,21 @@ export class DemoStateService {
 
     const reply = this.buildDemoChatReply(conv.id, message, filter);
 
+    const throwIfAborted = () => {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+    };
+
     for (const toolCall of reply.toolCalls) {
-      if (signal?.aborted) return;
+      throwIfAborted();
       yield { type: 'tool_call', conversationId: conv.id, toolCall };
       await this.delay(40, signal);
     }
 
     const words = reply.text.split(/(\s+)/);
     for (let i = 0; i < words.length; i += 4) {
-      if (signal?.aborted) return;
+      throwIfAborted();
       yield {
         type: 'delta',
         conversationId: conv.id,
@@ -182,11 +190,12 @@ export class DemoStateService {
     }
 
     for (const citation of reply.citations) {
-      if (signal?.aborted) return;
+      throwIfAborted();
       yield { type: 'citation', conversationId: conv.id, citation };
     }
 
-    if (reply.approvalRequired && !signal?.aborted) {
+    throwIfAborted();
+    if (reply.approvalRequired) {
       yield {
         type: 'approval_required',
         conversationId: conv.id,
@@ -194,6 +203,7 @@ export class DemoStateService {
       };
     }
 
+    throwIfAborted();
     conv.messages.push({
       id: `msg-a-${++this.nextId}`,
       role: 'assistant',
@@ -223,6 +233,8 @@ export class DemoStateService {
     const revision = (params.get('revision') ?? 'current').trim().toLowerCase();
     const metadataKey = (params.get('metadataKey') ?? '').trim().toLowerCase();
     const metadataValue = (params.get('metadataValue') ?? '').trim().toLowerCase();
+    const sortBy = (params.get('sortBy') ?? '').trim().toLowerCase();
+    const sortDirection = (params.get('sortDirection') ?? 'asc').trim().toLowerCase() === 'desc' ? -1 : 1;
 
     const filtered = this.documents.filter((d) => {
       if (revision === 'current' && !d.isCurrentRevision) return false;
@@ -241,6 +253,40 @@ export class DemoStateService {
       }
       return true;
     });
+
+    if (sortBy) {
+      filtered.sort((a, b) => {
+        const compareStr = (x: string, y: string) => x.localeCompare(y, undefined, { sensitivity: 'base' });
+        let cmp = 0;
+        switch (sortBy) {
+          case 'title':
+            cmp = compareStr(a.title, b.title);
+            break;
+          case 'filename':
+            cmp = compareStr(a.fileName, b.fileName);
+            break;
+          case 'status':
+            cmp = compareStr(a.status, b.status);
+            break;
+          case 'level':
+            cmp = compareStr(a.level, b.level);
+            break;
+          case 'sizebytes':
+            cmp = a.sizeBytes - b.sizeBytes;
+            break;
+          case 'createdatutc':
+            cmp = compareStr(a.createdAtUtc, b.createdAtUtc);
+            break;
+          case 'updatedatutc':
+            cmp = compareStr(a.updatedAtUtc, b.updatedAtUtc);
+            break;
+          default:
+            cmp = compareStr(a.title, b.title);
+            break;
+        }
+        return cmp * sortDirection;
+      });
+    }
 
     const start = (page - 1) * pageSize;
     const items: DocumentSummary[] = filtered.slice(start, start + pageSize).map((d) => ({
@@ -302,6 +348,13 @@ export class DemoStateService {
 
   downloadDocumentArrayBuffer(id: string): ArrayBuffer {
     const doc = this.getDocument(id);
+    const uploaded = this.uploadedBytes.get(id);
+    const isPdf =
+      doc?.extension.toLowerCase() === '.pdf' || doc?.detectedMimeType === 'application/pdf';
+    if (uploaded && isPdf) {
+      return uploaded.buffer.slice(uploaded.byteOffset, uploaded.byteOffset + uploaded.byteLength);
+    }
+
     const preview = this.previews[id];
     const lines = (preview?.textContent ?? doc?.title ?? id)
       .split(/\r?\n/)
@@ -312,15 +365,26 @@ export class DemoStateService {
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   }
 
-  uploadDocument(fileName: string, mimeType: string, sizeBytes: number, blob?: Blob | null) {
+  uploadDocument(
+    fileName: string,
+    mimeType: string,
+    sizeBytes: number,
+    blob?: Blob | null,
+    rawBytes?: Uint8Array<ArrayBuffer> | null,
+  ) {
     const now = new Date().toISOString();
     const id = `doc-upload-${++this.nextId}`;
     const jobId = `job-upload-${this.nextId}`;
     const ext = fileName.includes('.') ? `.${fileName.split('.').pop()!.toLowerCase()}` : '.txt';
-    const format = ext === '.pdf' ? 'pdf' : ext === '.md' ? 'markdown' : 'text';
+    const isPdf = ext === '.pdf' || mimeType === 'application/pdf';
+    const isMarkdown = ext === '.md' || mimeType === 'text/markdown';
+    const format = isPdf ? 'pdf' : isMarkdown ? 'markdown' : 'text';
 
     if (blob) {
       this.uploadedBlobs.set(id, blob);
+    }
+    if (rawBytes) {
+      this.uploadedBytes.set(id, rawBytes);
     }
 
     const doc: DocumentDetail = {
@@ -339,7 +403,7 @@ export class DemoStateService {
       documentType: 'Generic',
       metadata: { uploaded_in_demo: 'true' },
       warnings: [],
-      parserName: 'PlainText',
+      parserName: isPdf ? 'PdfPig' : 'PlainText',
       parserVersion: '1.0.0',
       classificationConfidence: 0.9,
       classificationMethod: 'DemoUpload',
@@ -359,15 +423,29 @@ export class DemoStateService {
       revisionHistory: [],
     };
     this.documents.unshift(doc);
-    this.previews[id] = {
-      id,
-      title: doc.title,
-      fileName,
-      contentType: 'text/plain',
-      previewKind: 'text',
-      textContent: `Uploaded in GitHub Pages static demo: ${fileName} (${sizeBytes} bytes).`,
-      supportsPdfRegionViewer: false,
-    };
+    const decodedText =
+      !isPdf && rawBytes && rawBytes.byteLength > 0
+        ? new TextDecoder('utf-8').decode(rawBytes)
+        : null;
+    this.previews[id] = isPdf
+      ? {
+          id,
+          title: doc.title,
+          fileName,
+          contentType: 'application/pdf',
+          previewKind: 'pdf',
+          textContent: null,
+          supportsPdfRegionViewer: true,
+        }
+      : {
+          id,
+          title: doc.title,
+          fileName,
+          contentType: doc.detectedMimeType,
+          previewKind: isMarkdown ? 'markdown' : 'text',
+          textContent: decodedText ?? `Uploaded in GitHub Pages static demo: ${fileName} (${sizeBytes} bytes).`,
+          supportsPdfRegionViewer: false,
+        };
     this.jobs.unshift({
       id: jobId,
       source: 'demo-uploads',
@@ -594,13 +672,12 @@ export class DemoStateService {
   searchGraphNodes(q: string): GraphNodeSummaryDto[] {
     const term = q.trim().toLowerCase();
     if (!term) return this.graph.nodes;
-    const matches = this.graph.nodes.filter(
+    return this.graph.nodes.filter(
       (n) =>
         n.displayName.toLowerCase().includes(term) ||
         n.canonicalKey.toLowerCase().includes(term) ||
         n.kind.toLowerCase().includes(term),
     );
-    return matches.length > 0 ? matches : this.graph.nodes;
   }
 
   getGraphImpact(nodeId: string, direction: GraphDirection, depth: number): GraphImpactResultDto | null {
@@ -609,25 +686,41 @@ export class DemoStateService {
 
     const appliedDepth = Math.max(1, Math.min(4, depth));
     const visited = new Map<string, number>([[nodeId, 0]]);
-    const queue: Array<{ id: string; hop: number }> = [{ id: nodeId, hop: 0 }];
     const collectedEdgeIds = new Set<string>();
 
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      if (current.hop >= appliedDepth) continue;
+    const traverse = (dir: 'upstream' | 'downstream') => {
+      const localVisited = new Map<string, number>([[nodeId, 0]]);
+      const queue: Array<{ id: string; hop: number }> = [{ id: nodeId, hop: 0 }];
 
-      for (const edge of this.graph.edges) {
-        const matchDown = (direction === 'downstream' || direction === 'both') && edge.fromNodeId === current.id;
-        const matchUp = (direction === 'upstream' || direction === 'both') && edge.toNodeId === current.id;
-        if (!matchDown && !matchUp) continue;
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+        if (current.hop >= appliedDepth) continue;
 
-        collectedEdgeIds.add(edge.id);
-        const neighbor = matchDown ? edge.toNodeId : edge.fromNodeId;
-        if (!visited.has(neighbor)) {
-          visited.set(neighbor, current.hop + 1);
-          queue.push({ id: neighbor, hop: current.hop + 1 });
+        for (const edge of this.graph.edges) {
+          const isMatch =
+            dir === 'downstream' ? edge.fromNodeId === current.id : edge.toNodeId === current.id;
+          if (!isMatch) continue;
+
+          collectedEdgeIds.add(edge.id);
+          const neighbor = dir === 'downstream' ? edge.toNodeId : edge.fromNodeId;
+          const nextHop = current.hop + 1;
+          if (!localVisited.has(neighbor)) {
+            localVisited.set(neighbor, nextHop);
+            queue.push({ id: neighbor, hop: nextHop });
+          }
+          const existingHop = visited.get(neighbor);
+          if (existingHop === undefined || nextHop < existingHop) {
+            visited.set(neighbor, nextHop);
+          }
         }
       }
+    };
+
+    if (direction === 'upstream' || direction === 'both') {
+      traverse('upstream');
+    }
+    if (direction === 'downstream' || direction === 'both') {
+      traverse('downstream');
     }
 
     const nodes: GraphNodeDto[] = this.graph.nodes
@@ -859,19 +952,72 @@ export class DemoStateService {
 
   createDsr(payload: CreateDataSubjectRequestPayload): DataSubjectRequestResponse {
     const now = new Date().toISOString();
+    const targetSubject = payload.subjectId?.trim() || DEMO_USER.subject;
+    const completedSteps = ['conversations', 'feedback', 'approvals', 'extracted_pii_fields'];
+    let deletedConversations = 0;
+    let redactedApprovals = 0;
+    let redactedPiiFields = 0;
+
+    if (payload.type === 'Delete') {
+      const targetPrincipal = `user:${targetSubject}`.toLowerCase();
+      if (targetSubject.toLowerCase() === DEMO_USER.subject.toLowerCase()) {
+        deletedConversations = this.conversations.length;
+        this.conversations.length = 0;
+      }
+
+      for (const approval of this.approvals) {
+        let changed = false;
+        if (approval.requesterPrincipal.toLowerCase() === targetPrincipal) {
+          approval.requesterPrincipal = '[redacted]';
+          changed = true;
+        }
+        if (approval.approverPrincipal?.toLowerCase() === targetPrincipal) {
+          approval.approverPrincipal = '[redacted]';
+          changed = true;
+        }
+        if (approval.executorPrincipal?.toLowerCase() === targetPrincipal) {
+          approval.executorPrincipal = '[redacted]';
+          changed = true;
+        }
+        if (changed) {
+          redactedApprovals += 1;
+        }
+      }
+
+      for (const doc of this.documents) {
+        for (const field of doc.extractedFields) {
+          if (
+            field.isPersonalData &&
+            (field.value.toLowerCase().includes(targetSubject.toLowerCase()) ||
+              field.correctedBy?.toLowerCase() === targetPrincipal)
+          ) {
+            field.value = '[redacted]';
+            field.normalizedValue = '[redacted]';
+            field.correctedBy = field.correctedBy?.toLowerCase() === targetPrincipal ? '[redacted]' : field.correctedBy;
+            redactedPiiFields += 1;
+          }
+        }
+      }
+    }
+
     const dsr: DataSubjectRequestResponse = {
       id: `dsr-demo-${++this.nextId}`,
       type: payload.type,
-      subjectId: payload.subjectId?.trim() || DEMO_USER.subject,
+      subjectId: targetSubject,
       status: 'Completed',
       requestedBy: `user:${DEMO_USER.subject}`,
       requestedAtUtc: now,
       completedAtUtc: now,
       failureReason: null,
-      completedSteps: ['conversations', 'feedback', 'approvals', 'extracted_pii_fields'],
+      completedSteps,
     };
     this.dsrs.unshift(dsr);
-    this.appendAudit('DataSubjectRequestCompleted', `dsr:${dsr.id}`, { type: dsr.type });
+    this.appendAudit('DataSubjectRequestCompleted', `dsr:${dsr.id}`, {
+      type: dsr.type,
+      deletedConversations,
+      redactedApprovals,
+      redactedPiiFields,
+    });
     return dsr;
   }
 
@@ -910,26 +1056,44 @@ export class DemoStateService {
     const offset = Math.max(0, Number(params.get('offset') ?? 0));
     const limit = Math.max(1, Number(params.get('limit') ?? 50));
 
-    const filtered = this.admin.jobs.filter((j) => {
+    const filtered = this.jobs.filter((j) => {
       if (status && j.status.toLowerCase() !== status) return false;
       if (source && !j.source.toLowerCase().includes(source)) return false;
       return true;
     });
 
     return {
-      items: filtered.slice(offset, offset + limit),
+      items: filtered.slice(offset, offset + limit).map((j) => this.toAdminJobDto(j)),
       totalCount: filtered.length,
     };
   }
 
   retryAdminJob(id: string): AdminJobDto | null {
-    const job = this.admin.jobs.find((j) => j.id === id);
+    const job = this.jobs.find((j) => j.id === id);
     if (!job) return null;
+    const now = new Date().toISOString();
     job.status = 'Completed';
-    job.retryCount += 1;
     job.errorMessage = null;
-    job.completedAtUtc = new Date().toISOString();
-    return job;
+    job.completedAtUtc = now;
+    job.heartbeatAtUtc = now;
+    this.jobRetries.set(job.id, (this.jobRetries.get(job.id) ?? 0) + 1);
+    return this.toAdminJobDto(job);
+  }
+
+  private toAdminJobDto(job: IngestionJobSummary): AdminJobDto {
+    return {
+      id: job.id,
+      source: job.source,
+      kind: job.kind,
+      status: job.status,
+      retryCount: this.jobRetries.get(job.id) ?? 0,
+      discovered: job.discovered,
+      processed: job.processed,
+      failed: job.failed,
+      errorMessage: job.errorMessage,
+      requestedAtUtc: job.requestedAtUtc,
+      completedAtUtc: job.completedAtUtc,
+    };
   }
 
   listAdminFormats(): AdminFormatDto[] {
@@ -1029,54 +1193,82 @@ export class DemoStateService {
       lower.includes('create cr') ||
       lower.includes('approve');
 
-    const citations: CitationEventDto[] = [
-      {
-        chunkId: 'chunk-dwg-101-1',
-        documentId: 'doc-dwg-101',
-        title: 'Drawing 1234-ME-DWG-001 — Pump Skid P-101 General Arrangement',
-        docNumber: '1234-ME-DWG-001',
-        revision: 'B',
-        clause: 'Title Block',
-        page: 1,
-        quoteSnippet: 'Discharge nozzle N2 rotated 90° clockwise; suction flange upgraded to ASTM A182 F316L.',
-        indexProfile: 'docs',
+    const normalizedScopes = normalizeScopes(filter?.scopes);
+    const activeScopes = normalizedScopes.join(', ');
+    const includeAll = normalizedScopes.includes('auto');
+    const includeDocs = includeAll || normalizedScopes.includes('docs');
+    const includeCode = includeAll || normalizedScopes.includes('code');
+    const includeApi = includeAll || normalizedScopes.includes('api_specs');
+    const requestedDocType = (filter?.documentType ?? '').trim().toLowerCase();
+    const requestedSource = (filter?.source ?? '').trim().toLowerCase();
+
+    const docCandidate: CitationEventDto = {
+      chunkId: 'chunk-dwg-101-1',
+      documentId: 'doc-dwg-101',
+      title: 'Drawing 1234-ME-DWG-001 — Pump Skid P-101 General Arrangement',
+      docNumber: '1234-ME-DWG-001',
+      revision: 'B',
+      clause: 'Title Block',
+      page: 1,
+      quoteSnippet: 'Discharge nozzle N2 rotated 90° clockwise; suction flange upgraded to ASTM A182 F316L.',
+      indexProfile: 'docs',
+    };
+    const codeCandidate: CitationEventDto = {
+      chunkId: 'chunk-code-order-pub',
+      documentId: 'code-order-publisher',
+      title: 'order-service/src/Orders/OrderEventPublisher.cs',
+      quoteSnippet: 'return _bus.PublishAsync("orders.placed", evt, ct);',
+      indexProfile: 'code',
+      code: {
+        repositoryName: 'order-service',
+        relativePath: 'src/Orders/OrderEventPublisher.cs',
+        commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+        startLine: 13,
+        endLine: 23,
+        symbolName: 'OrderEventPublisher.PublishOrderPlacedAsync',
+        citation: 'order-service/src/Orders/OrderEventPublisher.cs@a1b2c3d#L13-L23',
       },
-      {
-        chunkId: 'chunk-code-order-pub',
-        documentId: 'code-order-publisher',
-        title: 'order-service/src/Orders/OrderEventPublisher.cs',
-        quoteSnippet: 'return _bus.PublishAsync("orders.placed", evt, ct);',
-        indexProfile: 'code',
-        code: {
-          repositoryName: 'order-service',
-          relativePath: 'src/Orders/OrderEventPublisher.cs',
-          commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
-          startLine: 14,
-          endLine: 26,
-          symbolName: 'OrderEventPublisher.PublishOrderPlacedAsync',
-          citation: 'order-service/src/Orders/OrderEventPublisher.cs@a1b2c3d#L14-L26',
-        },
-        graphSeedNodeId: DEMO_DEFAULT_GRAPH_NODE_ID,
+      graphSeedNodeId: DEMO_DEFAULT_GRAPH_NODE_ID,
+    };
+    const apiCandidate: CitationEventDto = {
+      chunkId: 'chunk-api-order-events',
+      documentId: 'contract-order-events',
+      title: 'contracts/order-events.yaml',
+      quoteSnippet: 'PUBLISH orders.placed · OrderPlaced v1 (orderId, totalAmount, currency)',
+      indexProfile: 'api_specs',
+      api: {
+        contractId: 'contract-order-events',
+        relativePath: 'contracts/order-events.yaml',
+        commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+        operationIdentifier: 'publishOrderPlaced',
+        operationKind: 'AsyncChannel',
+        methodOrDirection: 'PUBLISH',
+        pathOrTopic: 'orders.placed',
+        citation: 'PUBLISH orders.placed · contracts/order-events.yaml',
       },
-      {
-        chunkId: 'chunk-api-order-events',
-        documentId: 'contract-order-events',
-        title: 'contracts/order-events.yaml',
-        quoteSnippet: 'PUBLISH orders.placed · OrderPlaced v1 (orderId, totalAmount, currency)',
-        indexProfile: 'api_specs',
-        api: {
-          contractId: 'contract-order-events',
-          relativePath: 'contracts/order-events.yaml',
-          commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
-          operationIdentifier: 'publishOrderPlaced',
-          operationKind: 'AsyncChannel',
-          methodOrDirection: 'PUBLISH',
-          pathOrTopic: 'orders.placed',
-          citation: 'PUBLISH orders.placed · contracts/order-events.yaml',
-        },
-        graphSeedNodeId: DEMO_DEFAULT_GRAPH_NODE_ID,
-      },
-    ];
+      graphSeedNodeId: DEMO_DEFAULT_GRAPH_NODE_ID,
+    };
+
+    const dwgDoc = this.getDocument('doc-dwg-101');
+    const docMatchesFilters =
+      includeDocs &&
+      (!requestedDocType || (dwgDoc?.documentType.toLowerCase() ?? 'drawing') === requestedDocType) &&
+      (!requestedSource || (dwgDoc?.source.toLowerCase() ?? 'plant-drawings') === requestedSource);
+
+    const codeMatchesFilters =
+      includeCode &&
+      !requestedDocType &&
+      (!requestedSource || requestedSource === 'order-service');
+
+    const apiMatchesFilters =
+      includeApi &&
+      !requestedDocType &&
+      (!requestedSource || requestedSource === 'order-service');
+
+    const selectedCitations: CitationEventDto[] = [];
+    if (docMatchesFilters) selectedCitations.push(docCandidate);
+    if (codeMatchesFilters) selectedCitations.push(codeCandidate);
+    if (apiMatchesFilters) selectedCitations.push(apiCandidate);
 
     if (wantsWriteTool) {
       const now = new Date().toISOString();
@@ -1088,6 +1280,7 @@ export class DemoStateService {
         title: `Change Request #${seq} — Pump Skid P-101`,
         summary: message.trim().slice(0, 140) || 'Schedule Rev B nozzle alignment & 100% RT per SP-200.',
       };
+      const involvedDocIds = docMatchesFilters ? ['doc-dwg-101', 'doc-spec-200'] : [];
       const freshApproval: ApprovalDetailDto = {
         id: approvalId,
         workflowRunId,
@@ -1102,7 +1295,7 @@ export class DemoStateService {
         afterStateJson: JSON.stringify(afterArgs, null, 2),
         finalValidatedArgsJson: JSON.stringify(afterArgs),
         editedArgsJson: null,
-        involvedDocumentIds: ['doc-dwg-101', 'doc-spec-200'],
+        involvedDocumentIds: involvedDocIds,
         status: 'Pending',
         requesterPrincipal: 'user:jordan.lee',
         approverPrincipal: null,
@@ -1122,7 +1315,7 @@ export class DemoStateService {
         id: workflowRunId,
         conversationId,
         requesterPrincipal: 'user:jordan.lee',
-        involvedDocumentIds: ['doc-dwg-101', 'doc-spec-200'],
+        involvedDocumentIds: involvedDocIds,
         status: 'WaitingForApproval',
         steps: [
           {
@@ -1152,13 +1345,17 @@ export class DemoStateService {
         target: freshApproval.targetResource,
       });
 
+      const writeCitations = selectedCitations.slice(0, 1);
+      const citationNote =
+        writeCitations.length > 0 ? ` grounded in \`${writeCitations[0].title}\` [1]` : ` (scopes: \`${activeScopes}\`)`;
+
       return {
         toolCalls: [
           { toolName: 'get_asset_details', summary: 'Fetched Pump Skid P-101 (etag-p101-v3)', status: 'Succeeded' },
           { toolName: 'create_change_request', summary: `Staged write diff (${approvalId}) awaiting human approval`, status: 'PendingApproval' },
         ],
-        text: `I prepared a fresh human-in-the-loop **Change Request** draft (\`${approvalId}\`) for **Pump Skid P-101** grounded in Drawing \`1234-ME-DWG-001\` Rev B [1]. Review the before/after diff below and approve, edit, or reject it directly in this card (or open **Approvals**).`,
-        citations: [citations[0]],
+        text: `I prepared a fresh human-in-the-loop **Change Request** draft (\`${approvalId}\`) for **Pump Skid P-101**${citationNote}. Review the before/after diff below and approve, edit, or reject it directly in this card (or open **Approvals**).`,
+        citations: writeCitations,
         approvalRequired: {
           approvalId: freshApproval.id,
           workflowRunId: freshApproval.workflowRunId,
@@ -1173,40 +1370,38 @@ export class DemoStateService {
       };
     }
 
-    const normalizedScopes = normalizeScopes(filter?.scopes);
-    const activeScopes = normalizedScopes.join(', ');
-    const includeAll = normalizedScopes.includes('auto');
-    const includeDocs = includeAll || normalizedScopes.includes('docs');
-    const includeCode = includeAll || normalizedScopes.includes('code');
-    const includeApi = includeAll || normalizedScopes.includes('api_specs');
+    if (selectedCitations.length === 0) {
+      return {
+        toolCalls: [
+          { toolName: 'hybrid_search', summary: `Searched scopes [${activeScopes}] (0 matches)`, status: 'Succeeded' },
+        ],
+        text: `No matching items were found in the synthetic demo knowledge base for the active filters (scopes: \`${activeScopes}\`${requestedDocType ? `, type: \`${filter?.documentType}\`` : ''}${requestedSource ? `, source: \`${filter?.source}\`` : ''}). Clear or broaden the filters and try again.`,
+        citations: [],
+        approvalRequired: null,
+      };
+    }
 
-    const selectedCitations: CitationEventDto[] = [];
     const lines: string[] = [
       `Based on Hemou's in-browser synthetic knowledge base (scopes: \`${activeScopes}\`):`,
       '',
     ];
 
-    if (includeDocs) {
-      selectedCitations.push(citations[0]);
-      const n = selectedCitations.length;
-      lines.push(
-        `- **Engineering Docs:** Drawing \`1234-ME-DWG-001\` (Rev B) covers **Pump Skid P-101** with nozzle \`N2\` rotated 90° and a \`316L\` suction flange [${n}].`,
-      );
-    }
-    if (includeCode) {
-      selectedCitations.push(citations[1]);
-      const n = selectedCitations.length;
-      lines.push(
-        `- **Source Code:** \`OrderEventPublisher.PublishOrderPlacedAsync\` in \`order-service\` publishes \`OrderPlaced\` onto \`orders.placed\` [${n}].`,
-      );
-    }
-    if (includeApi) {
-      selectedCitations.push(citations[2]);
-      const n = selectedCitations.length;
-      lines.push(
-        `- **API Contracts:** AsyncAPI channel \`orders.placed\` in \`contracts/order-events.yaml\` declares the \`OrderPlaced\` payload schema [${n}].`,
-      );
-    }
+    selectedCitations.forEach((cit, idx) => {
+      const n = idx + 1;
+      if (cit.indexProfile === 'docs') {
+        lines.push(
+          `- **Engineering Docs:** Drawing \`1234-ME-DWG-001\` (Rev B) covers **Pump Skid P-101** with nozzle \`N2\` rotated 90° and a \`316L\` suction flange [${n}].`,
+        );
+      } else if (cit.indexProfile === 'code') {
+        lines.push(
+          `- **Source Code:** \`OrderEventPublisher.PublishOrderPlacedAsync\` in \`order-service\` publishes \`OrderPlaced\` onto \`orders.placed\` [${n}].`,
+        );
+      } else if (cit.indexProfile === 'api_specs') {
+        lines.push(
+          `- **API Contracts:** AsyncAPI channel \`orders.placed\` in \`contracts/order-events.yaml\` declares the \`OrderPlaced\` payload schema [${n}].`,
+        );
+      }
+    });
 
     lines.push(
       '',

@@ -1,6 +1,6 @@
 import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { from, map, of, throwError } from 'rxjs';
 import { GraphDirection } from '../graph/graph.models';
 import { DEMO_USER } from './demo-data';
 import { DemoStateService } from './demo-state.service';
@@ -120,7 +120,19 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
     const fileName = fileBlob ? fileBlob.name : 'demo-upload.md';
     const mimeType = fileBlob ? fileBlob.type : 'text/markdown';
     const size = fileBlob ? fileBlob.size : 1024;
-    return ok(state.uploadDocument(fileName, mimeType, size, fileBlob), 202);
+    if (fileBlob) {
+      return from(fileBlob.arrayBuffer()).pipe(
+        map((ab) => {
+          const bytes = new Uint8Array(new ArrayBuffer(ab.byteLength));
+          bytes.set(new Uint8Array(ab));
+          return new HttpResponse({
+            status: 202,
+            body: structuredClone(state.uploadDocument(fileName, mimeType, size, fileBlob, bytes)),
+          });
+        }),
+      );
+    }
+    return ok(state.uploadDocument(fileName, mimeType, size, null, null), 202);
   }
   if (path === '/api/ingestion/jobs') {
     if (method === 'GET') return ok(state.listJobs(params));

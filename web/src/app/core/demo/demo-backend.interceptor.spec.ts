@@ -2,17 +2,20 @@ import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { describe, expect, it } from 'vitest';
-import { AdminJobsResponse } from '../../features/admin/admin.models';
+import { AdminJobDto, AdminJobsResponse } from '../../features/admin/admin.models';
 import { DataSubjectRequestResponse } from '../../features/privacy/data-subject-requests.models';
 import { ApprovalDetailDto, DecideApprovalOutcomeDto } from '../approvals/approval.models';
 import { AuditEntryDto, AuditVerificationDto } from '../audit/audit.service';
+import { AuthService } from '../auth/auth.service';
 import { ChatStreamEvent } from '../chat/chat-stream-event';
+import { ConversationSummaryDto, DocumentPreviewDto } from '../chat/conversation.service';
 import { CodeSnapshotDto, CodeSymbolDto } from '../code/code.models';
 import { ApiContractPageDto } from '../contracts/contracts.models';
-import { GraphImpactResultDto } from '../graph/graph.models';
+import { GraphImpactResultDto, GraphNodeSummaryDto } from '../graph/graph.models';
 import { DocumentDetail, DocumentSummary, PagedResult, ReviewItemDto } from '../knowledge/knowledge.models';
 import { demoBackendInterceptor } from './demo-backend.interceptor';
 import { DEMO_DEFAULT_GRAPH_NODE_ID } from './demo-data';
+import { getDemoProviders } from './demo-runtime.pages';
 import { DemoStateService } from './demo-state.service';
 
 describe('demoBackendInterceptor & DemoStateService', () => {
@@ -174,15 +177,113 @@ describe('demoBackendInterceptor & DemoStateService', () => {
     expect(failedJobs.totalCount).toBe(0);
     expect(failedJobs.items).toHaveLength(0);
 
-    // Uploaded file retains its original bytes on download
+    // Uploaded file retains its original bytes on download and preview, and appears in shared Admin Jobs
     const form = new FormData();
     form.append('file', new File(['# Real Uploaded Spec\nPump P-101'], 'real-spec.md', { type: 'text/markdown' }));
     const uploadRes = await firstValueFrom(
-      http.post<{ documentId: string }>('/api/ingestion/uploads', form),
+      http.post<{ documentId: string; jobId: string }>('/api/ingestion/uploads', form),
     );
     const downloadedUpload = await firstValueFrom(
       http.get(`/api/knowledge/documents/${uploadRes.documentId}/download`, { responseType: 'blob' }),
     );
     expect(await downloadedUpload.text()).toBe('# Real Uploaded Spec\nPump P-101');
+    const uploadedPreview = await firstValueFrom(
+      http.get<DocumentPreviewDto>(`/api/knowledge/documents/${uploadRes.documentId}/preview`),
+    );
+    expect(uploadedPreview.previewKind).toBe('markdown');
+    expect(uploadedPreview.textContent).toBe('# Real Uploaded Spec\nPump P-101');
+
+    const adminJobs = await firstValueFrom(
+      http.get<AdminJobsResponse>('/api/admin/jobs?source=demo-uploads&limit=50&offset=0'),
+    );
+    expect(adminJobs.items.some((j) => j.id === uploadRes.jobId)).toBe(true);
+    const retried = await firstValueFrom(
+      http.post<AdminJobDto>(`/api/admin/jobs/${uploadRes.jobId}/retry`, {}),
+    );
+    expect(retried.retryCount).toBe(1);
+  });
+
+  it('bootstraps AuthService in demo mode without provideAuth or OidcSecurityService', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [...getDemoProviders()],
+    });
+
+    const auth = TestBed.inject(AuthService);
+    await auth.initialize();
+
+    expect(auth.isAuthenticated()).toBe(true);
+    expect(auth.displayName()).toBe('Alex Rivera (Demo)');
+    expect(auth.roles()).toEqual(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin']);
+    expect(await auth.getValidAccessToken()).toBe('demo-static-token');
+  });
+
+  it('aligns code/graph line ranges, throws AbortError on stop, sorts docs, isolates graph directions, applies DSR delete, and filters chat branches', async () => {
+    // 1. All symbol and graph edge evidence line ranges fit within their target snapshot line counts
+    const symbols = await firstValueFrom(http.get<CodeSymbolDto[]>('/api/code/symbols'));
+    for (const sym of symbols) {
+      const snap = state.getCodeSnapshot(sym.repositoryName, sym.commitSha, sym.relativePath);
+      expect(snap).not.toBeNull();
+      expect(sym.startLine).toBeGreaterThanOrEqual(1);
+      expect(sym.endLine).toBeLessThanOrEqual(snap!.lineCount);
+    }
+
+    // 2. AbortError thrown when chat stream is stopped
+    const abort = new AbortController();
+    abort.abort();
+    await expect(async () => {
+      for await (const _ of state.streamChat('', 'Hello', abort.signal)) {
+        // should abort immediately
+      }
+    }).rejects.toMatchObject({ name: 'AbortError' });
+
+    // 3. Document sorting before pagination
+    const descDocs = await firstValueFrom(
+      http.get<PagedResult<DocumentSummary>>(
+        '/api/knowledge/documents?page=1&pageSize=10&sortBy=title&sortDirection=desc',
+      ),
+    );
+    const titles = descDocs.items.map((d) => d.title);
+    expect(titles).toEqual([...titles].sort((a, b) => b.localeCompare(a, undefined, { sensitivity: 'base' })));
+
+    // 4. Unmatched graph search returns [] and direction=both traverses upstream & downstream independently (no orders_db leak)
+    const noNodes = await firstValueFrom(http.get<GraphNodeSummaryDto[]>('/api/graph/nodes?q=does-not-exist-xyz'));
+    expect(noNodes).toHaveLength(0);
+
+    const bothImpact = await firstValueFrom(
+      http.get<GraphImpactResultDto>(`/api/graph/nodes/${DEMO_DEFAULT_GRAPH_NODE_ID}/impact?direction=both&depth=2`),
+    );
+    expect(bothImpact.nodes.map((n) => n.id)).not.toContain('node-db-orders');
+    expect(bothImpact.nodes.map((n) => n.id)).toEqual(
+      expect.arrayContaining(['node-ep-create-order', 'node-svc-order', DEMO_DEFAULT_GRAPH_NODE_ID, 'node-svc-billing', 'node-svc-notification']),
+    );
+
+    // 5. Chat write branch and normal branch respect scopes, documentType, and source filters
+    const writeCodeOnly: ChatStreamEvent[] = [];
+    for await (const evt of state.streamChat('', 'Create a change request for P-101', undefined, { scopes: ['code'] })) {
+      writeCodeOnly.push(evt);
+    }
+    const writeCitations = writeCodeOnly.filter((e) => e.type === 'citation').map((e) => e.citation!);
+    expect(writeCitations.every((c) => c.indexProfile === 'code')).toBe(true);
+
+    const unmatchedFilter: ChatStreamEvent[] = [];
+    for await (const evt of state.streamChat('', 'Tell me about P-101', undefined, {
+      scopes: ['docs'],
+      documentType: 'Certificate',
+    })) {
+      unmatchedFilter.push(evt);
+    }
+    expect(unmatchedFilter.filter((e) => e.type === 'citation')).toHaveLength(0);
+
+    // 6. Privacy Delete DSR actually deletes demo user conversations in memory
+    expect((await firstValueFrom(http.get<ConversationSummaryDto[]>('/api/chat/conversations'))).length).toBeGreaterThan(0);
+    await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Delete',
+        subjectId: null,
+        reason: 'Demo erasure test',
+      }),
+    );
+    expect(await firstValueFrom(http.get<ConversationSummaryDto[]>('/api/chat/conversations'))).toHaveLength(0);
   });
 });

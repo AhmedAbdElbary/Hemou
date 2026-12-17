@@ -61,7 +61,9 @@ export class ImpactExplorerComponent implements OnInit {
   protected readonly searchError = signal<string | null>(null);
 
   protected readonly maxDepth = signal<number | null>(null);
-  protected readonly direction = signal<GraphDirection>('upstream');
+  protected readonly direction = signal<GraphDirection>(
+    environment.demoMode && this.demoRuntime ? 'both' : 'upstream',
+  );
   protected readonly depth = signal(DEFAULT_DEPTH);
   protected readonly sliderMax = computed(() => this.maxDepth() ?? Math.max(this.depth(), DEFAULT_DEPTH));
 
@@ -206,7 +208,6 @@ export class ImpactExplorerComponent implements OnInit {
       if (paramNodeId) {
         this.loadImpact();
       } else if (environment.demoMode && this.demoRuntime) {
-        this.direction.set('both');
         this.nodeId.set(this.demoRuntime.defaultGraphNodeId);
         this.loadImpact();
       } else {

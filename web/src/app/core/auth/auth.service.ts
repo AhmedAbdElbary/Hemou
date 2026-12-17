@@ -20,9 +20,10 @@ const KNOWN_ROLES = new Set<HemouRole>([
   providedIn: 'root',
 })
 export class AuthService {
-  private readonly oidc = inject(OidcSecurityService, { optional: true });
-  private readonly router = inject(Router, { optional: true });
   private readonly demoRuntime = inject(DEMO_RUNTIME, { optional: true });
+  private readonly isDemoMode = environment.demoMode || this.demoRuntime !== null;
+  private readonly oidc = this.isDemoMode ? null : inject(OidcSecurityService, { optional: true });
+  private readonly router = inject(Router, { optional: true });
   private initPromise: Promise<void> | null = null;
 
   readonly isAuthenticated = signal(false);
@@ -37,7 +38,7 @@ export class AuthService {
   }
 
   private async runInitialize(): Promise<void> {
-    if (environment.demoMode) {
+    if (this.isDemoMode) {
       this.applyDemoSession();
       return;
     }
@@ -68,7 +69,7 @@ export class AuthService {
 
   login(redirectUrl?: string): void {
     this.requiresRelogin.set(false);
-    if (environment.demoMode) {
+    if (this.isDemoMode) {
       this.applyDemoSession();
       if (redirectUrl && redirectUrl.startsWith('/') && !redirectUrl.startsWith('//')) {
         void this.router?.navigateByUrl(redirectUrl);
@@ -89,7 +90,7 @@ export class AuthService {
 
   async logout(): Promise<void> {
     this.clearState();
-    if (environment.demoMode) {
+    if (this.isDemoMode) {
       return;
     }
     if (this.oidc) {
@@ -98,7 +99,7 @@ export class AuthService {
   }
 
   async getValidAccessToken(): Promise<string | null> {
-    if (environment.demoMode) {
+    if (this.isDemoMode) {
       return this.isAuthenticated() ? 'demo-static-token' : null;
     }
 
@@ -119,7 +120,7 @@ export class AuthService {
   }
 
   async isCurrentTokenExpiredOrMissing(): Promise<boolean> {
-    if (environment.demoMode || !this.oidc) {
+    if (this.isDemoMode || !this.oidc) {
       return !this.isAuthenticated();
     }
 
