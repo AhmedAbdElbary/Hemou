@@ -1,7 +1,9 @@
+using System.Data;
 using System.Text.Json;
 using Dapper;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Persistence;
 using Hemou.SharedKernel;
 
@@ -11,7 +13,9 @@ public sealed class OutboxUnitOfWorkDecorator(
     IUnitOfWork inner,
     IIntegrationEventOutbox outbox,
     IDbSession dbSession,
-    IRetrievalCache? retrievalCache = null) : IUnitOfWork, IDisposable, IAsyncDisposable
+    IRetrievalCache? retrievalCache = null,
+    IRetrievalCacheMutationTracker? cacheMutationTracker = null,
+    IRetrievalCacheEpochStore? cacheEpochStore = null) : IUnitOfWork, IDisposable, IAsyncDisposable
 {
     private const string InsertOutboxSql = """
         INSERT INTO hemou_meta.outbox_messages (
@@ -67,13 +71,30 @@ public sealed class OutboxUnitOfWorkDecorator(
             }
         }
 
+        var cacheDirty = cacheMutationTracker?.IsDirty == true;
+        var dirtyReason = cacheMutationTracker?.Reason ?? "uow-commit";
+        if (cacheDirty &&
+            cacheEpochStore is not null &&
+            dbSession.Connection is { State: ConnectionState.Open } activeConnection &&
+            dbSession.Transaction is { } activeTransaction)
+        {
+            await cacheEpochStore.AdvanceEpochAndNotifyAsync(
+                activeConnection,
+                activeTransaction,
+                dirtyReason,
+                cancellationToken);
+        }
+
         await inner.CommitAsync(cancellationToken);
-        retrievalCache?.InvalidateAll();
+        cacheMutationTracker?.Reset();
+        if (cacheDirty)
+            retrievalCache?.InvalidateAll();
     }
 
     public Task RollbackAsync(CancellationToken cancellationToken = default)
     {
         outbox.Drain();
+        cacheMutationTracker?.Reset();
         return inner.RollbackAsync(cancellationToken);
     }
 

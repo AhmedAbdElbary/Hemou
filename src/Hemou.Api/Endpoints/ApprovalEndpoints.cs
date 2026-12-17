@@ -212,6 +212,17 @@ public static class ApprovalEndpoints
             var rem = tokenLifetimeInspector.GetRemainingLifetime(bearerToken);
             if (!rem.HasValue || rem.Value <= TimeSpan.Zero)
                 yield break;
+
+            if (evt.ApprovalId == Guid.Empty &&
+                string.Equals(evt.Status, "ResyncRequired", StringComparison.Ordinal))
+            {
+                yield return new SseItem<ApprovalStatusChangedEvent>(evt, eventType: "approval_status_changed")
+                {
+                    EventId = evt.EventId
+                };
+                continue;
+            }
+
             var isRequester = string.Equals(evt.RequesterPrincipal, callerSubjectPrincipal, StringComparison.Ordinal);
             if (!isRequester)
             {
@@ -293,8 +304,18 @@ public static class ApprovalEndpoints
                 Results.Problem(title: "Forbidden", detail: error.Message, statusCode: StatusCodes.Status403Forbidden),
             "workflow.approval_not_found" or "workflow.upstream_not_found" =>
                 Results.Problem(title: "Not Found", detail: error.Message, statusCode: StatusCodes.Status404NotFound),
-            "workflow.concurrent_claim_conflict" or "workflow.approval_expired" or "workflow.invalid_state" =>
-                Results.Problem(title: "Conflict", detail: error.Message, statusCode: StatusCodes.Status409Conflict),
+            "workflow.dispatch_in_progress" or "workflow.concurrent_claim_conflict" or "workflow.approval_expired" or "workflow.invalid_state" =>
+                Results.Problem(
+                    title: "Conflict",
+                    detail: error.Message,
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?> { ["code"] = error.Code }),
+            "workflow.dispatch_capacity_exhausted" or "workflow.dispatch_lease_lost" =>
+                Results.Problem(
+                    title: "Service Unavailable",
+                    detail: error.Message,
+                    statusCode: StatusCodes.Status503ServiceUnavailable,
+                    extensions: new Dictionary<string, object?> { ["code"] = error.Code }),
             _ =>
                 Results.Problem(title: "Bad Request", detail: error.Message, statusCode: StatusCodes.Status400BadRequest)
         };

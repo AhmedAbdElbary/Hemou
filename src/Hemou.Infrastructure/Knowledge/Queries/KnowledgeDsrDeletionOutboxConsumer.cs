@@ -6,6 +6,7 @@ using Dapper;
 using Hemou.Application.Identity.Contracts;
 using Hemou.Application.Knowledge.Intelligence;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Npgsql;
@@ -19,7 +20,8 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
     IRetrievalDsrRedactor retrievalDsrRedactor,
     IDocumentTypeRegistry documentTypeRegistry,
     IDataSubjectDeletionStepTracker? stepTracker = null,
-    IRetrievalCache? retrievalCache = null) : IOutboxConsumer
+    IRetrievalCache? retrievalCache = null,
+    IRetrievalCacheEpochStore? cacheEpochStore = null) : IOutboxConsumer
 {
     private const string StepName = "knowledge_retrieval";
     private const string RedactedMarker = "[REDACTED]";
@@ -222,6 +224,14 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
 
             if (stepTracker is not null)
                 await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
+            if (cacheEpochStore is not null)
+            {
+                await cacheEpochStore.AdvanceEpochAndNotifyAsync(
+                    (NpgsqlConnection)conn,
+                    (NpgsqlTransaction)tx,
+                    "dsr-deletion",
+                    cancellationToken);
+            }
             await tx.CommitAsync(cancellationToken);
 
             // Cached retrieval answers may still contain pre-redaction content.

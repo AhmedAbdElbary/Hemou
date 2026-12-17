@@ -4,9 +4,11 @@ using Hemou.Application.Workflow;
 
 namespace Hemou.Infrastructure.Workflow;
 
-public sealed class InMemoryApprovalEventBroadcaster : IApprovalEventBroadcaster
+public sealed class InMemoryApprovalEventBroadcaster(
+    int subscriberChannelCapacity = 128) : IApprovalEventBroadcaster
 {
     private const int MaxReplayEvents = 256;
+    private readonly int _subscriberCapacity = Math.Max(1, subscriberChannelCapacity);
     private readonly object _gate = new();
     private readonly LinkedList<ApprovalStatusChangedEvent> _replayBuffer = [];
     private readonly Dictionary<Guid, Channel<ApprovalStatusChangedEvent>> _subscribers = [];
@@ -15,18 +17,32 @@ public sealed class InMemoryApprovalEventBroadcaster : IApprovalEventBroadcaster
     {
         ArgumentNullException.ThrowIfNull(evt);
 
-        List<Channel<ApprovalStatusChangedEvent>> targets;
+        List<KeyValuePair<Guid, Channel<ApprovalStatusChangedEvent>>> targets;
         lock (_gate)
         {
+            foreach (var existing in _replayBuffer)
+            {
+                if (string.Equals(existing.EventId, evt.EventId, StringComparison.Ordinal))
+                    return;
+            }
+
             _replayBuffer.AddLast(evt);
             while (_replayBuffer.Count > MaxReplayEvents)
                 _replayBuffer.RemoveFirst();
 
-            targets = _subscribers.Values.ToList();
+            targets = _subscribers.ToList();
         }
 
-        foreach (var ch in targets)
-            ch.Writer.TryWrite(evt);
+        foreach (var (subscriberId, ch) in targets)
+        {
+            if (!ch.Writer.TryWrite(evt))
+            {
+                lock (_gate)
+                    _subscribers.Remove(subscriberId);
+
+                ch.Writer.TryComplete();
+            }
+        }
     }
 
     public async IAsyncEnumerable<ApprovalStatusChangedEvent> SubscribeAsync(
@@ -34,9 +50,11 @@ public sealed class InMemoryApprovalEventBroadcaster : IApprovalEventBroadcaster
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var subscriberId = Guid.NewGuid();
-        var channel = Channel.CreateBounded<ApprovalStatusChangedEvent>(new BoundedChannelOptions(128)
+        var channel = Channel.CreateBounded<ApprovalStatusChangedEvent>(new BoundedChannelOptions(_subscriberCapacity)
         {
-            FullMode = BoundedChannelFullMode.DropOldest
+            FullMode = BoundedChannelFullMode.Wait,
+            SingleReader = true,
+            SingleWriter = false
         });
 
         List<ApprovalStatusChangedEvent> replay = [];
@@ -44,13 +62,29 @@ public sealed class InMemoryApprovalEventBroadcaster : IApprovalEventBroadcaster
         {
             if (!string.IsNullOrWhiteSpace(lastEventId))
             {
+                var trimmedId = lastEventId.Trim();
                 var found = false;
                 foreach (var item in _replayBuffer)
                 {
                     if (found)
                         replay.Add(item);
-                    else if (string.Equals(item.EventId, lastEventId.Trim(), StringComparison.Ordinal))
+                    else if (string.Equals(item.EventId, trimmedId, StringComparison.Ordinal))
                         found = true;
+                }
+
+                if (!found)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    replay.Add(new ApprovalStatusChangedEvent(
+                        $"resync:{now.ToUnixTimeMilliseconds()}",
+                        Guid.Empty,
+                        Guid.Empty,
+                        string.Empty,
+                        string.Empty,
+                        "ResyncRequired",
+                        string.Empty,
+                        [],
+                        now));
                 }
             }
 

@@ -17,7 +17,7 @@ public sealed class PostgresApprovalDispatchLeaseProvider(
     private readonly SemaphoreSlim _hostLeaseSlots = new(
         Math.Max(1, workflowsOptions?.Value.MaxConcurrentDispatchLeases ?? 16));
 
-    public async Task<IAsyncDisposable?> TryAcquireAsync(
+    public async Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
         ApprovalId approvalId,
         CancellationToken cancellationToken = default)
     {
@@ -28,21 +28,27 @@ public sealed class PostgresApprovalDispatchLeaseProvider(
                 "ConnectionStrings:Hemou must be configured to acquire an approval dispatch lease.");
         }
 
-        if (!_hostLeaseSlots.Wait(0))
+        var acquireTimeout = TimeSpan.FromSeconds(
+            Math.Max(0, workflowsOptions?.Value.DispatchLeaseAcquireTimeoutSeconds ?? 2));
+        if (!await _hostLeaseSlots.WaitAsync(acquireTimeout, cancellationToken))
         {
             logger.LogWarning(
-                "Skipped acquiring approval dispatch lease for {ApprovalId} because host lease concurrency cap ({Cap}) was reached.",
+                "Approval dispatch lease acquisition timed out after {TimeoutSeconds}s for {ApprovalId} because host lease concurrency cap ({Cap}) was reached.",
+                acquireTimeout.TotalSeconds,
                 approvalId.Value,
                 Math.Max(1, workflowsOptions?.Value.MaxConcurrentDispatchLeases ?? 16));
-            return null;
+            return ApprovalDispatchLeaseAcquisitionResult.CapacityExhausted();
         }
 
         var lockConnectionString = new NpgsqlConnectionStringBuilder(baseConnectionString)
         {
-            Pooling = false
+            Pooling = false,
+            KeepAlive = 15
         }.ConnectionString;
 
         var lockKey = ComputeLockKey(approvalId);
+        var heartbeatInterval = TimeSpan.FromSeconds(
+            Math.Max(1, workflowsOptions?.Value.DispatchLeaseHeartbeatIntervalSeconds ?? 5));
         var connection = new NpgsqlConnection(lockConnectionString);
         try
         {
@@ -63,10 +69,16 @@ public sealed class PostgresApprovalDispatchLeaseProvider(
             {
                 await connection.DisposeAsync();
                 _hostLeaseSlots.Release();
-                return null;
+                return ApprovalDispatchLeaseAcquisitionResult.AlreadyDispatched();
             }
 
-            return new PostgresApprovalDispatchLease(connection, lockKey, _hostLeaseSlots, logger);
+            var lease = new PostgresApprovalDispatchLease(
+                connection,
+                lockKey,
+                _hostLeaseSlots,
+                heartbeatInterval,
+                logger);
+            return ApprovalDispatchLeaseAcquisitionResult.Acquired(lease);
         }
         catch
         {

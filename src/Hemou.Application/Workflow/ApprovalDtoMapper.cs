@@ -34,7 +34,7 @@ internal static class ApprovalDtoMapper
 
     public static ApprovalStatusChangedEvent ToStatusChangedEvent(ApprovalRequest request, DateTimeOffset occurredAtUtc) =>
         new(
-            $"{request.Id.Value:N}:{request.RowVersion}:{occurredAtUtc.ToUnixTimeMilliseconds()}",
+            $"{request.Id.Value:N}:{request.RowVersion}",
             request.Id.Value,
             request.WorkflowRunId.Value,
             request.ToolName,

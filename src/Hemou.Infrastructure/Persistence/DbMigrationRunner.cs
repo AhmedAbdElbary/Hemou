@@ -29,11 +29,14 @@ public sealed class DbMigrationRunner(
             timeoutCmd.ExecuteNonQuery();
         }
 
-        using (var lockCmd = new NpgsqlCommand("SELECT pg_advisory_lock(@LockKey);", lockConn))
+        while (true)
         {
-            lockCmd.CommandTimeout = 0;
+            using var lockCmd = new NpgsqlCommand("SELECT pg_try_advisory_lock(@LockKey);", lockConn);
             lockCmd.Parameters.AddWithValue("LockKey", AdvisoryLockKeys.DbMigrations);
-            lockCmd.ExecuteNonQuery();
+            if (lockCmd.ExecuteScalar() is true)
+                break;
+
+            Thread.Sleep(50);
         }
 
         try
@@ -43,27 +46,50 @@ public sealed class DbMigrationRunner(
                 cmd.ExecuteNonQuery();
             }
 
-            var connectionManager = new ExistingPostgresConnectionManager(lockConn, connectionString);
-            var upgrader = DeployChanges.To
-                .PostgresqlDatabase(connectionManager)
+            var transactionalConnectionManager = new ExistingPostgresConnectionManager(lockConn, connectionString);
+            var transactionalUpgrader = DeployChanges.To
+                .PostgresqlDatabase(transactionalConnectionManager)
                 .WithScriptsEmbeddedInAssembly(
                     typeof(DbMigrationRunner).Assembly,
-                    name => name.Contains(".Persistence.Migrations.", StringComparison.Ordinal))
+                    name => name.Contains(".Persistence.Migrations.", StringComparison.Ordinal) &&
+                            !name.EndsWith(".nontransactional.sql", StringComparison.OrdinalIgnoreCase))
                 .JournalToPostgresqlTable("hemou_meta", "schemaversions")
                 .WithTransactionPerScript()
+                .WithExecutionTimeout(TimeSpan.FromMinutes(30))
                 .LogTo(new ScriptNameUpgradeLog(logger))
                 .Build();
 
-            var scripts = upgrader.GetScriptsToExecute();
+            var nonTransactionalConnectionManager = new ExistingPostgresConnectionManager(lockConn, connectionString);
+            var nonTransactionalUpgrader = DeployChanges.To
+                .PostgresqlDatabase(nonTransactionalConnectionManager)
+                .WithScriptsEmbeddedInAssembly(
+                    typeof(DbMigrationRunner).Assembly,
+                    name => name.Contains(".Persistence.Migrations.", StringComparison.Ordinal) &&
+                            name.EndsWith(".nontransactional.sql", StringComparison.OrdinalIgnoreCase))
+                .JournalToPostgresqlTable("hemou_meta", "schemaversions")
+                .WithoutTransaction()
+                .WithExecutionTimeout(TimeSpan.FromMinutes(30))
+                .LogTo(new ScriptNameUpgradeLog(logger))
+                .Build();
 
-            backupGate.Validate(scripts.Count > 0);
+            var transactionalScripts = transactionalUpgrader.GetScriptsToExecute();
+            var nonTransactionalScripts = nonTransactionalUpgrader.GetScriptsToExecute();
 
-            foreach (var script in scripts)
+            backupGate.Validate(transactionalScripts.Count > 0 || nonTransactionalScripts.Count > 0);
+
+            foreach (var script in transactionalScripts)
                 logger.LogInformation("Applying database migration script {ScriptName}", script.Name);
 
-            var result = upgrader.PerformUpgrade();
-            if (!result.Successful)
-                throw new InvalidOperationException("Database migration failed.", result.Error);
+            var transactionalResult = transactionalUpgrader.PerformUpgrade();
+            if (!transactionalResult.Successful)
+                throw new InvalidOperationException("Database migration failed.", transactionalResult.Error);
+
+            foreach (var script in nonTransactionalScripts)
+                logger.LogInformation("Applying non-transactional database migration script {ScriptName}", script.Name);
+
+            var nonTransactionalResult = nonTransactionalUpgrader.PerformUpgrade();
+            if (!nonTransactionalResult.Successful)
+                throw new InvalidOperationException("Non-transactional database migration failed.", nonTransactionalResult.Error);
         }
         finally
         {

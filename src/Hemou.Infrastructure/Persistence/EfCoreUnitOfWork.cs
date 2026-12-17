@@ -33,10 +33,17 @@ public sealed class EfCoreUnitOfWork(
         if (_transaction is null)
             throw new InvalidOperationException("No active unit of work transaction to commit.");
 
-        await _transaction.CommitAsync(cancellationToken);
-        await _transaction.DisposeAsync();
-        _transaction = null;
-        dbSession.Clear();
+        try
+        {
+            await _transaction.CommitAsync(cancellationToken);
+        }
+        finally
+        {
+            await _transaction.DisposeAsync();
+            _transaction = null;
+            dbSession.Clear();
+            await dbContext.Database.CloseConnectionAsync();
+        }
     }
 
     public async Task RollbackAsync(CancellationToken cancellationToken = default)
@@ -53,6 +60,7 @@ public sealed class EfCoreUnitOfWork(
             await _transaction.DisposeAsync();
             _transaction = null;
             dbSession.Clear();
+            await dbContext.Database.CloseConnectionAsync();
         }
     }
 
@@ -81,6 +89,7 @@ public sealed class EfCoreUnitOfWork(
             _transaction.Dispose();
             _transaction = null;
             dbSession.Clear();
+            dbContext.Database.CloseConnection();
         }
     }
 
@@ -91,6 +100,7 @@ public sealed class EfCoreUnitOfWork(
             await _transaction.DisposeAsync();
             _transaction = null;
             dbSession.Clear();
+            await dbContext.Database.CloseConnectionAsync();
         }
     }
 }

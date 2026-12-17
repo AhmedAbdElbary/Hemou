@@ -20,6 +20,24 @@ public sealed class EfApprovalRequestRepository(
             .Where(r => r.Status == status)
             .ToArrayAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<ApprovalRequest>> ListTransitionedSinceAsync(
+        DateTimeOffset cursorUtc,
+        Guid cursorId,
+        int batchSize,
+        CancellationToken cancellationToken = default)
+    {
+        var cursorApprovalId = new ApprovalId(cursorId);
+        return await dbContext.Set<ApprovalRequest>()
+            .AsNoTracking()
+            .Where(r => r.Status != ApprovalStatus.Pending &&
+                        (r.StatusUpdatedAtUtc > cursorUtc ||
+                         (r.StatusUpdatedAtUtc == cursorUtc && r.Id.CompareTo(cursorApprovalId) > 0)))
+            .OrderBy(r => r.StatusUpdatedAtUtc)
+            .ThenBy(r => r.Id)
+            .Take(Math.Max(1, batchSize))
+            .ToArrayAsync(cancellationToken);
+    }
+
     public Task AddAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
     {
         dbContext.Set<ApprovalRequest>().Add(request);
@@ -40,6 +58,7 @@ public sealed class EfApprovalRequestRepository(
                 decided_at = @decided_at,
                 execution_intent_recorded_at = @intent_at,
                 decision_note = @note,
+                status_updated_at = @status_updated_at,
                 row_version = @new_row_version
             WHERE id = @id
               AND status IN ('Pending', 'ReconfirmationRequired', 'AwaitingReauthorization')
@@ -53,6 +72,7 @@ public sealed class EfApprovalRequestRepository(
         cmd.Parameters.AddWithValue("decided_at", (object?)request.DecidedAtUtc ?? DBNull.Value);
         cmd.Parameters.AddWithValue("intent_at", (object?)request.ExecutionIntentRecordedAtUtc ?? DBNull.Value);
         cmd.Parameters.AddWithValue("note", (object?)request.DecisionNote ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("status_updated_at", request.StatusUpdatedAtUtc);
         cmd.Parameters.AddWithValue("new_row_version", request.RowVersion);
         cmd.Parameters.AddWithValue("id", request.Id.Value);
         cmd.Parameters.AddWithValue("expected_row_version", expectedRowVersion);

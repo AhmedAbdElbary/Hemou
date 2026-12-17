@@ -3,7 +3,7 @@ namespace Hemou.Domain.Workflow;
 public interface IWorkflowRunRepository
 {
     Task<WorkflowRun?> GetByIdAsync(WorkflowRunId id, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
+    Task<IReadOnlyList<WorkflowRunId>> ListStrandedRunIdsForExecutedApprovalsAsync(
         int batchSize,
         IReadOnlyCollection<WorkflowRunId>? excludeRunIds = null,
         CancellationToken cancellationToken = default);

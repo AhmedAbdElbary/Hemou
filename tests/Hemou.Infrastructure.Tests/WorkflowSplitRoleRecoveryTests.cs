@@ -217,6 +217,110 @@ public sealed class WorkflowSplitRoleRecoveryTests
         Assert.Equal(abandonedApproval.Id.Value, broadcaster.Events[0].ApprovalId);
     }
 
+    [Fact]
+    public async Task Recovery_StopsDispatchPendingPassEarly_WhenCapacityExhausted()
+    {
+        var approvalRepo = new InMemoryApprovalRequestRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
+        var runner = new StubWorkflowRunner();
+        var broadcaster = new RecordingApprovalEventBroadcaster();
+
+        for (var i = 0; i < 5; i++)
+            await approvalRepo.AddAsync(CreateDispatchPendingApproval(claimedAt: BaseTime.AddMinutes(-10 - i)));
+
+        var strandedRun = CreatePausedRun(BaseTime.AddMinutes(-20));
+        await runRepo.AddAsync(strandedRun);
+        await approvalRepo.AddAsync(CreateExecutedApproval(strandedRun.Id, BaseTime.AddMinutes(-15)));
+
+        var leaseProvider = new CountingCapacityExhaustedLeaseProvider();
+        using var provider = BuildProvider(approvalRepo, runRepo, runner, broadcaster, RuntimeRole.Worker, leaseProvider);
+        var sweepService = new ApprovalExpirySweepService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new WorkflowsOptions { StaleDispatchTimeoutSeconds = 120 }),
+            NullLogger<ApprovalExpirySweepService>.Instance,
+            new FixedTimeProvider(BaseTime));
+
+        await sweepService.SweepOnceAsync(CancellationToken.None);
+
+        // Must stop on the very first CapacityExhausted rather than paying acquire-timeout for all 5 rows
+        Assert.Equal(1, leaseProvider.AcquireCalls);
+        // Stranded-run finalization still executes promptly afterward
+        Assert.Equal(WorkflowStatus.Completed, (await runRepo.GetByIdAsync(strandedRun.Id))!.Status);
+    }
+
+    [Fact]
+    public async Task InMemoryApprovalEventBroadcaster_DisconnectsLaggingSubscriber_WhenChannelFills()
+    {
+        var broadcaster = new InMemoryApprovalEventBroadcaster(subscriberChannelCapacity: 2);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        var enumerator = broadcaster.SubscribeAsync(null, cts.Token).GetAsyncEnumerator(cts.Token);
+        var firstRead = enumerator.MoveNextAsync();
+
+        var e1 = new ApprovalStatusChangedEvent("evt:1", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-1", "Pending", "user:eng", [], BaseTime);
+        var e2 = new ApprovalStatusChangedEvent("evt:2", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-2", "Expired", "user:eng", [], BaseTime);
+        var e3 = new ApprovalStatusChangedEvent("evt:3", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-3", "Executed", "user:eng", [], BaseTime);
+        var e4 = new ApprovalStatusChangedEvent("evt:4", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-4", "Failed", "user:eng", [], BaseTime);
+
+        broadcaster.Publish(e1);
+        Assert.True(await firstRead);
+        Assert.Equal("evt:1", enumerator.Current.EventId);
+
+        // Fill the 2-slot buffer without reading, then overflow with e4 -> channel closes cleanly
+        broadcaster.Publish(e2);
+        broadcaster.Publish(e3);
+        broadcaster.Publish(e4);
+
+        var drained = new List<string>();
+        while (await enumerator.MoveNextAsync())
+            drained.Add(enumerator.Current.EventId);
+
+        Assert.Equal(["evt:2", "evt:3"], drained);
+        await enumerator.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task InMemoryApprovalEventBroadcaster_EmitsResyncRequired_WhenLastEventIdIsUnknownOrEvicted()
+    {
+        var broadcaster = new InMemoryApprovalEventBroadcaster();
+        broadcaster.Publish(new ApprovalStatusChangedEvent("known:1", Guid.NewGuid(), Guid.NewGuid(), "create_change_request", "P-1", "Executed", "user:eng", [], BaseTime));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var enumerator = broadcaster.SubscribeAsync("unknown-or-evicted:99", cts.Token).GetAsyncEnumerator(cts.Token);
+
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.Equal("ResyncRequired", enumerator.Current.Status);
+        Assert.Equal(Guid.Empty, enumerator.Current.ApprovalId);
+        Assert.StartsWith("resync:", enumerator.Current.EventId, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Recovery_SkipsApprovalAndDoesNotPause_WhenLeaseOwnershipLostBeforeCommit()
+    {
+        var approvalRepo = new InMemoryApprovalRequestRepository();
+        var runRepo = new InMemoryWorkflowRunRepository(approvalRepo);
+        var runner = new StubWorkflowRunner();
+        var broadcaster = new RecordingApprovalEventBroadcaster();
+
+        var staleApproval = CreateDispatchPendingApproval(claimedAt: BaseTime.AddMinutes(-10));
+        await approvalRepo.AddAsync(staleApproval);
+
+        var leaseProvider = new LosingOnSecondVerifyLeaseProvider();
+        using var provider = BuildProvider(approvalRepo, runRepo, runner, broadcaster, RuntimeRole.Worker, leaseProvider);
+        var sweepService = new ApprovalExpirySweepService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new WorkflowsOptions { StaleDispatchTimeoutSeconds = 120 }),
+            NullLogger<ApprovalExpirySweepService>.Instance,
+            new FixedTimeProvider(BaseTime));
+
+        await sweepService.SweepOnceAsync(CancellationToken.None);
+
+        var reloaded = await approvalRepo.GetByIdAsync(staleApproval.Id);
+        Assert.NotNull(reloaded);
+        Assert.Equal(ApprovalStatus.DispatchPending, reloaded.Status);
+        Assert.Empty(broadcaster.Events);
+    }
+
     private static ServiceProvider BuildProvider(
         IApprovalRequestRepository approvalRepo,
         IWorkflowRunRepository runRepo,
@@ -321,6 +425,21 @@ public sealed class WorkflowSplitRoleRecoveryTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ApprovalRequest>>(_store.Values.Where(a => a.Status == status).ToArray());
 
+        public Task<IReadOnlyList<ApprovalRequest>> ListTransitionedSinceAsync(
+            DateTimeOffset cursorUtc,
+            Guid cursorId,
+            int batchSize,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ApprovalRequest>>(
+                _store.Values
+                    .Where(a => a.Status != ApprovalStatus.Pending &&
+                                (a.StatusUpdatedAtUtc > cursorUtc ||
+                                 (a.StatusUpdatedAtUtc == cursorUtc && a.Id.Value.CompareTo(cursorId) > 0)))
+                    .OrderBy(a => a.StatusUpdatedAtUtc)
+                    .ThenBy(a => a.Id.Value)
+                    .Take(Math.Max(1, batchSize))
+                    .ToArray());
+
         public Task AddAsync(ApprovalRequest request, CancellationToken cancellationToken = default)
         {
             _store[request.Id] = request;
@@ -358,7 +477,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
             return Task.FromResult(_store.GetValueOrDefault(id));
         }
 
-        public async Task<IReadOnlyList<WorkflowRun>> ListStrandedForExecutedApprovalsAsync(
+        public async Task<IReadOnlyList<WorkflowRunId>> ListStrandedRunIdsForExecutedApprovalsAsync(
             int batchSize,
             IReadOnlyCollection<WorkflowRunId>? excludeRunIds = null,
             CancellationToken cancellationToken = default)
@@ -373,6 +492,7 @@ public sealed class WorkflowSplitRoleRecoveryTests
                     executedRunIds.Contains(r.Id) &&
                     (excludeRunIds is null || !excludeRunIds.Contains(r.Id)))
                 .OrderBy(r => r.UpdatedAtUtc)
+                .Select(r => r.Id)
                 .Take(Math.Max(1, batchSize))
                 .ToArray();
         }
@@ -398,18 +518,56 @@ public sealed class WorkflowSplitRoleRecoveryTests
     {
         private readonly HashSet<ApprovalId> _locked = lockedIds.ToHashSet();
 
-        public Task<IAsyncDisposable?> TryAcquireAsync(
+        public Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
             ApprovalId approvalId,
             CancellationToken cancellationToken = default)
         {
             if (_locked.Contains(approvalId))
-                return Task.FromResult<IAsyncDisposable?>(null);
+                return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.AlreadyDispatched());
 
-            return Task.FromResult<IAsyncDisposable?>(new NoOpAsyncDisposable());
+            return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.Acquired(new NoOpDispatchLease()));
         }
 
-        private sealed class NoOpAsyncDisposable : IAsyncDisposable
+        private sealed class NoOpDispatchLease : IApprovalDispatchLease
         {
+            public CancellationToken LeaseLostToken => CancellationToken.None;
+
+            public Task<bool> VerifyStillHeldAsync(CancellationToken cancellationToken = default) =>
+                Task.FromResult(true);
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class CountingCapacityExhaustedLeaseProvider : IApprovalDispatchLeaseProvider
+    {
+        public int AcquireCalls { get; private set; }
+
+        public Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
+            ApprovalId approvalId,
+            CancellationToken cancellationToken = default)
+        {
+            AcquireCalls++;
+            return Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.CapacityExhausted());
+        }
+    }
+
+    private sealed class LosingOnSecondVerifyLeaseProvider : IApprovalDispatchLeaseProvider
+    {
+        public Task<ApprovalDispatchLeaseAcquisitionResult> TryAcquireAsync(
+            ApprovalId approvalId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(ApprovalDispatchLeaseAcquisitionResult.Acquired(new LosingOnSecondVerifyLease()));
+
+        private sealed class LosingOnSecondVerifyLease : IApprovalDispatchLease
+        {
+            private int _verifyCalls;
+
+            public CancellationToken LeaseLostToken => CancellationToken.None;
+
+            public Task<bool> VerifyStillHeldAsync(CancellationToken cancellationToken = default) =>
+                Task.FromResult(Interlocked.Increment(ref _verifyCalls) == 1);
+
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }

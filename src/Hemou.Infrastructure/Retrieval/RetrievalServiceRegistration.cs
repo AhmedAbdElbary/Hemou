@@ -1,3 +1,4 @@
+using Hemou.Application.Common;
 using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Caching;
@@ -76,7 +77,10 @@ public static class RetrievalServiceRegistration
         {
             var writer = sp.GetRequiredService<PostgresRetrievalProjectionWriter>();
             var cache = sp.GetService<IRetrievalCache>();
-            return cache is null ? writer : new CacheInvalidatingRetrievalProjectionWriter(writer, cache);
+            var mutationTracker = sp.GetService<IRetrievalCacheMutationTracker>();
+            return cache is null && mutationTracker is null
+                ? writer
+                : new CacheInvalidatingRetrievalProjectionWriter(writer, cache, mutationTracker);
         });
         services.AddScoped<ICodeProjectionWriter, PostgresCodeProjectionWriter>();
         services.AddScoped<IRetrievalDsrRedactor, PostgresRetrievalDsrRedactor>();

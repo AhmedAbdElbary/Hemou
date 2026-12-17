@@ -13,7 +13,8 @@ public sealed class UpsertAdminSourceHandler(
     IAdminConfigurationSnapshotProvider snapshotProvider,
     IUnitOfWork unitOfWork,
     IIntegrationEventOutbox outbox,
-    IRetrievalCache? retrievalCache = null)
+    IRetrievalCache? retrievalCache = null,
+    IRetrievalCacheMutationTracker? cacheMutationTracker = null)
     : ICommandHandler<UpsertAdminSourceCommand, Result<AdminSourceDto>>
 {
     public async ValueTask<Result<AdminSourceDto>> Handle(UpsertAdminSourceCommand command, CancellationToken cancellationToken)
@@ -52,6 +53,7 @@ public sealed class UpsertAdminSourceHandler(
                 changed,
                 dto.AllowedPrincipals.Count));
 
+            cacheMutationTracker?.MarkDirty("admin-source-upsert");
             await unitOfWork.CommitAsync(cancellationToken);
             await snapshotProvider.RefreshAsync(cancellationToken);
             retrievalCache?.InvalidateAll();

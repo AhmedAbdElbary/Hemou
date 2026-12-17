@@ -1,7 +1,9 @@
 using Hemou.Application.Audit;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Audit;
+using Hemou.Infrastructure.Backplane;
 using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
@@ -41,7 +43,10 @@ public static class AuditServiceRegistration
         services.AddScoped<IUnitOfWork>(sp => new OutboxUnitOfWorkDecorator(
             sp.GetRequiredService<EfCoreUnitOfWork>(),
             sp.GetRequiredService<IIntegrationEventOutbox>(),
-            sp.GetRequiredService<IDbSession>()));
+            sp.GetRequiredService<IDbSession>(),
+            sp.GetService<IRetrievalCache>(),
+            sp.GetService<IRetrievalCacheMutationTracker>(),
+            sp.GetService<IRetrievalCacheEpochStore>()));
 
         if (runtime.RunsWorker)
         {

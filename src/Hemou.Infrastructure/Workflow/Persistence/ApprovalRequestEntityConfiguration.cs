@@ -76,6 +76,7 @@ public sealed class ApprovalRequestEntityConfiguration : IEntityTypeConfiguratio
         builder.Property(x => x.ExecutedAtUtc).HasColumnName("executed_at");
         builder.Property(x => x.DecisionNote).HasColumnName("decision_note");
         builder.Property(x => x.CreatedAtUtc).HasColumnName("created_at").IsRequired();
+        builder.Property(x => x.StatusUpdatedAtUtc).HasColumnName("status_updated_at").IsRequired();
         builder.Property(x => x.RowVersion).HasColumnName("row_version").IsConcurrencyToken().IsRequired();
     }
 }

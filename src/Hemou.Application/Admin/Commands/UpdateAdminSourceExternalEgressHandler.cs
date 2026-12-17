@@ -14,7 +14,8 @@ public sealed class UpdateAdminSourceExternalEgressHandler(
     IAdminConfigurationSnapshotProvider snapshotProvider,
     IUnitOfWork unitOfWork,
     IIntegrationEventOutbox outbox,
-    IRetrievalCache? retrievalCache = null)
+    IRetrievalCache? retrievalCache = null,
+    IRetrievalCacheMutationTracker? cacheMutationTracker = null)
     : ICommandHandler<UpdateAdminSourceExternalEgressCommand, Result<AdminSourceDto>>
 {
     public async ValueTask<Result<AdminSourceDto>> Handle(
@@ -69,6 +70,7 @@ public sealed class UpdateAdminSourceExternalEgressHandler(
                 changed,
                 dto.AllowedPrincipals.Count));
 
+            cacheMutationTracker?.MarkDirty("admin-source-egress");
             await unitOfWork.CommitAsync(cancellationToken);
             await snapshotProvider.RefreshAsync(cancellationToken);
             retrievalCache?.InvalidateAll();
