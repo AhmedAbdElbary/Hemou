@@ -1,0 +1,106 @@
+name: Deploy Course to GitHub Pages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/course/**"
+      - "docs/screenshots/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    branches: [develop, master]
+    paths:
+      - "docs/course/**"
+      - "docs/screenshots/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Stage static course site
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          cp -r docs/course _site/course
+          cp -r docs/screenshots _site/screenshots
+          touch _site/.nojekyll
+          cat <<'EOF' > _site/index.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="refresh" content="0; url=./course/">
+            <title>Hemou Architecture &amp; Engineering Course</title>
+            <script>
+              window.location.replace('./course/' + window.location.search + window.location.hash);
+            </script>
+          </head>
+          <body>
+            <p><a href="./course/">Open Hemou Interactive Course</a></p>
+          </body>
+          </html>
+          EOF
+
+      - name: Validate staged course bundle
+        run: |
+          set -euo pipefail
+          test -f _site/index.html
+          test -f _site/course/index.html
+          test -f _site/.nojekyll
+
+          for js_file in _site/course/app.js _site/course/data/*.js; do
+            node --check "$js_file"
+          done
+
+          refs=$(grep -rhoE '\.\./screenshots/[A-Za-z0-9._-]+\.png' _site/course/data/*.js | sort -u)
+          test -n "$refs"
+          for ref in $refs; do
+            target="_site/screenshots/${ref#../screenshots/}"
+            test -f "$target" || { echo "Missing staged screenshot: $target" >&2; exit 1; }
+          done
+
+          if grep -niE 'https?://' _site/index.html _site/course/index.html; then
+            echo "Unexpected external URL found in staged HTML." >&2
+            exit 1
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          include-hidden-files: true
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
