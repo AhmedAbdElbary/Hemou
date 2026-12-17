@@ -129,7 +129,14 @@ public sealed class AdminConfigurationReadStore(
                     d.Name,
                     d.DisplayLabel,
                     d.ClassifierRules.Select(r => new AdminClassifierRuleDto(r.Pattern, r.Weight)).ToArray(),
-                    d.FieldSchemas.Select(f => new AdminFieldSchemaDto(f.Name, f.DataType.ToString(), f.Required, f.ValidatorKey, f.IsPersonalData)).ToArray()),
+                    d.FieldSchemas.Select(f => new AdminFieldSchemaDto(
+                        f.Name,
+                        f.DataType.ToString(),
+                        f.Required,
+                        f.ValidationRegex,
+                        f.IsPersonalData,
+                        f.NormalizerKey,
+                        f.ValidatorKey)).ToArray()),
                 StringComparer.OrdinalIgnoreCase);
 
         await using var conn = await dataSource.OpenConnectionAsync(ct);

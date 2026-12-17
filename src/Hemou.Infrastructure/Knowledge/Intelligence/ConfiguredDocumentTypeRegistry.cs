@@ -135,13 +135,35 @@ public sealed class ConfiguredDocumentTypeRegistry : IDocumentTypeRegistry
                     return new ClassifierRule(kind, r.Pattern, r.Weight);
                 }).ToArray();
 
-                var fields = d.Fields.Select(f => new FieldSchemaDefinition(
-                    f.Name,
-                    Enum.TryParse<FieldDataType>(f.DataType, true, out var dt) ? dt : FieldDataType.String,
-                    f.Required,
-                    f.ValidationRegex,
-                    null,
-                    f.IsPersonalData)).ToArray();
+                var baselineFieldsByName = baseline?.FieldSchemas
+                    .ToDictionary(bf => bf.Name, StringComparer.OrdinalIgnoreCase);
+
+                var fields = d.Fields.Select(f =>
+                {
+                    FieldSchemaDefinition? baselineField = null;
+                    baselineFieldsByName?.TryGetValue(f.Name, out baselineField);
+
+                    var validatorKey = !string.IsNullOrWhiteSpace(f.ValidatorKey)
+                        ? f.ValidatorKey.Trim()
+                        : baselineField?.ValidatorKey;
+
+                    var normalizerKey = !string.IsNullOrWhiteSpace(f.NormalizerKey)
+                        ? f.NormalizerKey.Trim()
+                        : baselineField?.NormalizerKey;
+
+                    var validationRegex = !string.IsNullOrWhiteSpace(f.ValidationRegex)
+                        ? f.ValidationRegex.Trim()
+                        : baselineField?.ValidationRegex;
+
+                    return new FieldSchemaDefinition(
+                        f.Name,
+                        Enum.TryParse<FieldDataType>(f.DataType, true, out var dt) ? dt : FieldDataType.String,
+                        f.Required,
+                        validatorKey,
+                        normalizerKey,
+                        f.IsPersonalData,
+                        validationRegex);
+                }).ToArray();
 
                 types[d.Name] = new DocumentTypeDefinition(
                     d.Name,

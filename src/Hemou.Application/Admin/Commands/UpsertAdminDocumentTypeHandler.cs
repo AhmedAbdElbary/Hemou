@@ -40,9 +40,16 @@ public sealed class UpsertAdminDocumentTypeHandler(
 
             if (!string.IsNullOrWhiteSpace(field.ValidationRegex))
             {
+                if (field.ValidationRegex.Length > 256)
+                {
+                    return Result.Failure<AdminDocumentTypeDto>(new DomainError(
+                        "admin.invalid_regex",
+                        $"validationRegex on field '{field.Name}' exceeds maximum length of 256 characters."));
+                }
+
                 try
                 {
-                    _ = new Regex(field.ValidationRegex, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+                    _ = new Regex(field.ValidationRegex, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
                 }
                 catch (ArgumentException)
                 {

@@ -5,4 +5,6 @@ public sealed record AdminFieldSchemaDto(
     string DataType,
     bool Required,
     string? ValidationRegex,
-    bool IsPersonalData);
+    bool IsPersonalData,
+    string? NormalizerKey = null,
+    string? ValidatorKey = null);

@@ -88,7 +88,8 @@ public sealed class LayeredMetadataExtractor(
             var (isValid, normalized) = validatorRegistry.ValidateAndNormalize(
                 candidate.Value,
                 schema.ValidatorKey,
-                schema.NormalizerKey);
+                schema.NormalizerKey,
+                schema.ValidationRegex);
 
             var finalConfidence = isValid ? candidate.Confidence : Math.Min(candidate.Confidence, 0.45);
             var finalField = candidate with
