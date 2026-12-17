@@ -1,0 +1,93 @@
+using System.Diagnostics;
+using Hemou.Application.Audit.Contracts;
+using Hemou.Application.Common;
+using Hemou.SharedKernel;
+using Mediator;
+
+namespace Hemou.Application.Admin.Commands;
+
+public sealed class UpsertAdminIndexProfileHandler(
+    IAdminConfigurationRepository repository,
+    IAdminParserCatalog parserCatalog,
+    IUnitOfWork unitOfWork,
+    IIntegrationEventOutbox outbox,
+    IAdminConfigurationReadStore? readStore = null,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null)
+    : ICommandHandler<UpsertAdminIndexProfileCommand, Result<AdminIndexProfileDto>>
+{
+    public async ValueTask<Result<AdminIndexProfileDto>> Handle(
+        UpsertAdminIndexProfileCommand command,
+        CancellationToken cancellationToken)
+    {
+        var req = command.Request;
+        if (string.IsNullOrWhiteSpace(command.Name) ||
+            string.IsNullOrWhiteSpace(req.EmbeddingModel) ||
+            req.EmbeddingDimensions is < 64 or > 4096 ||
+            req.TargetTokens <= 0 ||
+            req.MaxTokens < req.TargetTokens ||
+            req.OverlapTokens < 0 ||
+            req.OverlapTokens >= req.TargetTokens)
+        {
+            return Result.Failure<AdminIndexProfileDto>(new DomainError(
+                "admin.invalid_index_profile",
+                "Invalid index profile token/dimension parameters."));
+        }
+
+        var expectedDims = parserCatalog.GetExpectedDimensionsForModel(req.EmbeddingModel);
+        if (expectedDims.HasValue && expectedDims.Value != req.EmbeddingDimensions)
+        {
+            return Result.Failure<AdminIndexProfileDto>(new DomainError(
+                "admin.embedding_dimension_mismatch",
+                $"Embedding model '{req.EmbeddingModel}' requires {expectedDims.Value} dimensions, got {req.EmbeddingDimensions}."));
+        }
+
+        var trimmedName = command.Name.Trim();
+        if (readStore is not null)
+        {
+            var (embeddingId, extractionId, ocrId, validationError) =
+                await AdminIndexProfileProviderBindingValidator.ValidateAsync(
+                    readStore,
+                    trimmedName,
+                    req.EmbeddingDimensions,
+                    req.EmbeddingProviderId,
+                    req.ExtractionProviderId,
+                    req.OcrProviderId,
+                    cancellationToken);
+            if (validationError is not null)
+                return Result.Failure<AdminIndexProfileDto>(validationError);
+
+            req = req with
+            {
+                EmbeddingProviderId = embeddingId,
+                ExtractionProviderId = extractionId,
+                OcrProviderId = ocrId
+            };
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        try
+        {
+            var (dto, changed) = await repository.UpsertIndexProfileAsync(trimmedName, req, cancellationToken);
+            outbox.Enqueue(new AdminChangeAuditedV1(
+                Guid.NewGuid(),
+                DateTimeOffset.UtcNow,
+                Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D"),
+                command.ActorPrincipal,
+                "AdminIndexProfileUpserted",
+                $"index-profile:{trimmedName}",
+                changed,
+                0));
+
+            await unitOfWork.CommitAsync(cancellationToken);
+            if (snapshotProvider is not null)
+                await snapshotProvider.RefreshAsync(cancellationToken);
+
+            return Result.Success(dto);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+}

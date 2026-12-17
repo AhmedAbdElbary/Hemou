@@ -1,10 +1,37 @@
-using System.Net.ServerSentEvents;
-using System.Runtime.CompilerServices;
 using Hemou.Api.Configuration;
-using Hemou.Core.Retrieval;
+using Hemou.Api.Endpoints;
+using Hemou.Api.Middleware;
+using Hemou.Application;
+using Hemou.Application.Conversation;
+using Hemou.Api;
+using Hemou.Infrastructure.Admin;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Caching;
+using Hemou.Infrastructure.Evaluation;
+using Hemou.Infrastructure.Conversation;
+using Hemou.Infrastructure.Deployment;
+using Hemou.Infrastructure.Health;
+using Hemou.Infrastructure.Identity;
+using Hemou.Infrastructure.Resilience;
+using Hemou.Infrastructure.Workflow;
+using Hemou.Infrastructure.Knowledge.Chunking;
+using Hemou.Infrastructure.Knowledge.Classification;
+using Hemou.Infrastructure.Knowledge.Extraction;
+using Hemou.Infrastructure.Knowledge.Formats;
+using Hemou.Infrastructure.Knowledge.Ingestion;
+using Hemou.Infrastructure.Knowledge.Intelligence;
+using Hemou.Infrastructure.Knowledge.Ocr;
+using Hemou.Infrastructure.Knowledge.Parsing;
+using Hemou.Infrastructure.Knowledge.Queries;
+using Hemou.Infrastructure.Knowledge.Revisions;
+using Hemou.Infrastructure.Knowledge.Storage;
+using Hemou.Infrastructure.Persistence;
+using Hemou.Infrastructure.Retrieval;
+using Hemou.Infrastructure.Security;
+using Hemou.Infrastructure.SoftwareKnowledge;
+using Mediator;
 using Microsoft.AspNetCore.Cors.Infrastructure;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -13,12 +40,43 @@ builder.Services.AddProblemDetails();
 
 // Return empty 400s (rendered as ProblemDetails by status-code pages) instead of throwing, so Development never shows exception text.
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false);
+builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
+builder.Services.AddHemouApplication();
 builder.Services.AddHemouAi(builder.Configuration);
+builder.Services.AddHemouDeployment(builder.Configuration);
+builder.Services.AddHemouPersistence(builder.Configuration);
+builder.Services.AddHemouAuditAndOutbox(builder.Configuration);
+builder.Services.AddHemouObservability(builder.Configuration);
+builder.Services.AddHemouResilience(builder.Configuration);
+builder.Services.AddHemouCaching(builder.Configuration);
+builder.Services.AddHemouGuardrails(builder.Configuration);
+builder.Services.AddHemouSecurityHardening(builder.Configuration);
+builder.Services.AddHemouAdmin();
+builder.Services.AddHemouEvaluation(builder.Configuration);
+builder.Services.AddHemouKnowledgeStorage(builder.Configuration);
+builder.Services.AddHemouKnowledgeFormats(builder.Configuration);
+builder.Services.AddHemouKnowledgeOcr(builder.Configuration);
+builder.Services.AddHemouKnowledgeParsing(builder.Configuration);
+builder.Services.AddHemouKnowledgeIntelligence(builder.Configuration);
+builder.Services.AddHemouKnowledgeClassification(builder.Configuration);
+builder.Services.AddHemouKnowledgeExtraction(builder.Configuration);
+builder.Services.AddHemouKnowledgeRevisions(builder.Configuration);
+builder.Services.AddHemouKnowledgeChunking(builder.Configuration);
+builder.Services.AddHemouKnowledgeIngestion(builder.Configuration);
+builder.Services.AddHemouKnowledgeQueries(builder.Configuration);
+builder.Services.AddHemouRetrieval(builder.Configuration);
+builder.Services.AddHemouSoftwareKnowledge(builder.Configuration);
+builder.Services.AddHemouConversation();
+builder.Services.AddHemouHealth(builder.Configuration);
+builder.Services.AddHemouIdentity(builder.Configuration);
+builder.Services.AddHemouWorkflow(builder.Configuration);
 
 builder.Services.AddOptions<ChatSettings>()
     .Bind(builder.Configuration.GetSection(ChatSettings.SectionName))
     .ValidateDataAnnotations()
     .ValidateOnStart();
+
+builder.Services.AddSingleton<IConversationRagSettingsProvider, ConfiguredConversationRagSettingsProvider>();
 
 builder.Services.AddOptions<CorsSettings>()
     .Bind(builder.Configuration.GetSection(CorsSettings.SectionName))
@@ -28,151 +86,67 @@ builder.Services.AddOptions<CorsSettings>()
 builder.Services.AddCors();
 builder.Services.AddOptions<CorsOptions>()
     .Configure<IOptions<CorsSettings>>((o, cors) => o.AddDefaultPolicy(p =>
-        p.WithOrigins(cors.Value.AllowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+        p.WithOrigins(cors.Value.AllowedOrigins)
+            .WithHeaders("Authorization", "Content-Type", "Accept", "Last-Event-ID")
+            .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")));
 
 var app = builder.Build();
 
-if (!app.Environment.IsDevelopment())
-    app.UseExceptionHandler();
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (Exception ex) when (!context.Response.HasStarted)
+    {
+        var redactor = context.RequestServices.GetService<Hemou.Application.Audit.Contracts.IPiiRedactor>();
+        var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+        var safeMessage = redactor is null ? ex.GetType().Name : redactor.RedactText(ex.Message);
+        logger.LogError("Unhandled request error ({ExceptionType}): {Message}", ex.GetType().Name, safeMessage);
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await context.Response.WriteAsJsonAsync(new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status500InternalServerError,
+            Title = "An unexpected error occurred."
+        });
+    }
+});
 
+app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseStatusCodePages();
 app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
 
-app.MapGet("/api/health/ai", async (
-    IEmbeddingGenerator<string, Embedding<float>> embedder,
-    IOptions<AiProviderOptions> aiOptions,
-    CancellationToken ct) =>
+var runtimeOptions = app.Services.GetRequiredService<IOptions<RuntimeOptions>>().Value;
+if (runtimeOptions.RunsApi)
 {
-    var ai = aiOptions.Value;
-    GeneratedEmbeddings<Embedding<float>> sample;
-    try
-    {
-        sample = await embedder.GenerateAsync(["hemou-health-check"], cancellationToken: ct);
-    }
-    catch (Exception ex) when (!ct.IsCancellationRequested)
-    {
-        return AiProviderUnavailable(ex, ai.Endpoint);
-    }
+    app.MapIdentityEndpoints();
+    app.MapIngestionEndpoints();
+    app.MapKnowledgeEndpoints();
+    app.MapCodeEndpoints();
+    app.MapApiContractEndpoints();
+    app.MapGraphEndpoints();
+    app.MapReviewEndpoints();
+    app.MapConversationEndpoints();
+    app.MapApprovalEndpoints();
+    app.MapAuditEndpoints();
+    app.MapEvaluationEndpoints();
+    app.MapAdminEndpoints();
+    app.MapPrivacyEndpoints();
+}
 
-    var actualDims = sample[0].Vector.Length;
+app.MapHealthEndpoints();
 
-    return actualDims != ai.EmbeddingDimensions
-        ? Results.Problem($"Embedding dimension mismatch: configured {ai.EmbeddingDimensions}, model returned {actualDims}.")
-        : Results.Ok(new { Service = "Hemou", ai.Provider, ai.ChatModel, ai.EmbeddingModel, Dimensions = actualDims });
-});
+ProductionConfigStartupValidator.EnsureValid(app.Configuration, app.Environment, app.Logger);
+_ = app.Services.GetRequiredService<IOptions<CachingOptions>>().Value;
+_ = app.Services.GetRequiredService<IOptions<BlobStoreOptions>>().Value;
 
-app.MapPost("/api/chat/stream", async (
-    ChatRequest request,
-    IChatClient chatClient,
-    IOptions<AiProviderOptions> aiOptions,
-    IOptions<ChatSettings> chatSettings,
-    ILogger<Program> logger,
-    CancellationToken ct) =>
-{
-    var chat = chatSettings.Value;
-    if (string.IsNullOrWhiteSpace(request.Message) || request.Message.Length > chat.MaxMessageLength)
-        return Results.ValidationProblem(new Dictionary<string, string[]>
-        {
-            ["message"] = [$"Message must be between 1 and {chat.MaxMessageLength} characters."]
-        });
-
-    var ai = aiOptions.Value;
-    List<ChatMessage> messages =
-    [
-        new(ChatRole.System, chat.SystemPrompt),
-        new(ChatRole.User, request.Message)
-    ];
-
-    var options = new ChatOptions { Temperature = ai.Temperature };
-    var updates = chatClient.GetStreamingResponseAsync(messages, options, ct).GetAsyncEnumerator(ct);
-
-    // Pull until the first token so provider failures can still be reported as a 503 before SSE headers are sent.
-    string? firstToken = null;
-    try
-    {
-        while (firstToken is null && await updates.MoveNextAsync())
-        {
-            if (!string.IsNullOrEmpty(updates.Current.Text))
-                firstToken = updates.Current.Text;
-        }
-    }
-    catch (Exception) when (ct.IsCancellationRequested)
-    {
-        await updates.DisposeAsync();
-        return Results.Empty;
-    }
-    catch (Exception ex)
-    {
-        await updates.DisposeAsync();
-        logger.LogError(ex, "AI provider failed before the first token was streamed.");
-        return AiProviderUnavailable(ex, ai.Endpoint);
-    }
-
-    return TypedResults.ServerSentEvents(
-        StreamTokensAsync(updates, firstToken, ai.ChatModel, logger, ct));
-});
+if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
+    app.Services.GetRequiredService<DbMigrationRunner>().RunMigrations();
 
 app.Run();
 
-static async IAsyncEnumerable<SseItem<ChatStreamEvent>> StreamTokensAsync(
-    IAsyncEnumerator<ChatResponseUpdate> updates,
-    string? firstToken,
-    string modelId,
-    ILogger logger,
-    [EnumeratorCancellation] CancellationToken ct)
-{
-    try
-    {
-        if (firstToken is not null)
-            yield return new SseItem<ChatStreamEvent>(
-                new ChatStreamEvent("delta", firstToken, modelId), eventType: "delta");
-
-        var failed = false;
-        while (true)
-        {
-            string? text;
-            try
-            {
-                if (!await updates.MoveNextAsync())
-                    break;
-
-                text = updates.Current.Text;
-            }
-            catch (Exception) when (ct.IsCancellationRequested)
-            {
-                yield break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "AI provider failed after streaming started.");
-                failed = true;
-                break;
-            }
-
-            if (!string.IsNullOrEmpty(text))
-                yield return new SseItem<ChatStreamEvent>(
-                    new ChatStreamEvent("delta", text, modelId), eventType: "delta");
-        }
-
-        yield return failed
-            ? new SseItem<ChatStreamEvent>(
-                new ChatStreamEvent("error", "The AI provider stopped responding. Please try again.", modelId),
-                eventType: "error")
-            : new SseItem<ChatStreamEvent>(
-                new ChatStreamEvent("done", ModelId: modelId), eventType: "done");
-    }
-    finally
-    {
-        await updates.DisposeAsync();
-    }
-}
-
-static IResult AiProviderUnavailable(Exception ex, string endpoint) =>
-    Results.Problem(
-        detail: ex switch
-        {
-            HttpRequestException { StatusCode: null } => $"AI provider unreachable at {endpoint}",
-            HttpRequestException { StatusCode: { } status } => $"AI provider at {endpoint} returned {(int)status} ({status})",
-            _ => $"AI provider at {endpoint} failed to respond"
-        },
-        statusCode: StatusCodes.Status503ServiceUnavailable);
+public partial class Program;

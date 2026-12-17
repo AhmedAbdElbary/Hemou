@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      Hemou__Ingestion__Sources__0__Name: demo-corpus
+      Hemou__Ingestion__Sources__0__Kind: LocalFolder
+      Hemou__Ingestion__Sources__0__RootPath: /app/samples/demo-corpus
+      Hemou__Ingestion__Sources__0__IndexProfile: docs
+      Hemou__Ingestion__Sources__0__AllowedPrincipals__0: group:engineering
+    volumes:
+      - ./samples/demo-corpus:/app/samples/demo-corpus:ro

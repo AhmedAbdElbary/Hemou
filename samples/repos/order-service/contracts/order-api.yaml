@@ -1,0 +1,179 @@
+openapi: 3.1.0
+info:
+  title: Order API
+  version: 1.0.0
+  description: >-
+    Synthetic Order Service contract for the Hemou M9 demo. POST /api/v1/orders is implemented by
+    OrdersController.CreateOrder (src/Orders/OrdersController.cs) and validated by
+    OrderValidator.Validate (src/Orders/OrderValidator.cs).
+servers:
+  - url: https://orders.example.invalid
+# Root security: every operation inherits bearerAuth unless it declares its own `security`.
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/orders:
+    post:
+      operationId: createOrder
+      summary: Validate and submit a new order
+      description: >-
+        Validated by OrderValidator.Validate: customerId is required, currency must be a 3-letter
+        ISO-4217 code, 1-100 line items, non-negative unit prices, positive quantities, and a
+        maximum order total of 500000.
+      # OR alternatives: OAuth2 with orders:write, OR (API key AND mutual TLS) combined.
+      security:
+        - oauth2: ["orders:write"]
+        - apiKeyAuth: []
+          mtls: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+      responses:
+        '201':
+          description: Order accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderCreated'
+        '400':
+          description: Validation failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrors'
+  /api/v1/orders/{id}:
+    get:
+      operationId: getOrder
+      summary: Get an order by id
+      # No operation-level security: inherits the root bearerAuth requirement.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          description: Order not found.
+  /api/v1/orders/{id}/cancel:
+    post:
+      operationId: cancelOrder
+      summary: Cancel an order
+      # Operation override: HTTP basic OR OpenID Connect with the orders.cancel scope.
+      security:
+        - basicAuth: []
+        - oidc: [openid, orders.cancel]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Order cancelled.
+  /health:
+    get:
+      operationId: getHealth
+      summary: Liveness probe
+      # Explicit anonymous override of the root requirement.
+      security: []
+      responses:
+        '200':
+          description: Service is healthy.
+components:
+  securitySchemes:
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    basicAuth:
+      type: http
+      scheme: basic
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://login.example.invalid/oauth2/token
+          scopes:
+            orders:read: Read orders
+            orders:write: Create and update orders
+    oidc:
+      type: openIdConnect
+      openIdConnectUrl: https://login.example.invalid/.well-known/openid-configuration
+    mtls:
+      type: mutualTLS
+  schemas:
+    CreateOrderRequest:
+      type: object
+      required: [customerId, currency, items]
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: ISO-4217 currency code.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/OrderLineItem'
+    OrderLineItem:
+      type: object
+      required: [sku, quantity, unitPrice]
+      properties:
+        sku:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+        unitPrice:
+          type: number
+          minimum: 0
+    OrderCreated:
+      type: object
+      required: [order_id]
+      properties:
+        order_id:
+          type: string
+          format: uuid
+    Order:
+      type: object
+      required: [order_id, customerId, currency, items]
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+        currency:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderLineItem'
+    ValidationErrors:
+      type: object
+      properties:
+        errors:
+          type: array
+          items:
+            type: string

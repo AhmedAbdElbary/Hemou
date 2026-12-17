@@ -1,0 +1,78 @@
+<section class="jobs-page">
+  <header class="page-header">
+    <h1>Ingestion Jobs</h1>
+    <button type="button" class="refresh-btn" (click)="loadJobs()">Refresh</button>
+  </header>
+
+  <div class="actions-bar">
+    <input
+      type="text"
+      class="source-input"
+      placeholder="Source name (e.g. docs-dev)"
+      [value]="sourceInput()"
+      (input)="onSourceInput($event)"
+      aria-label="Source name" />
+
+    <button type="button" class="start-sync-btn" (click)="startSync()">Start Sync</button>
+
+    <label class="checkbox-label">
+      <input type="checkbox" [checked]="onlyOutdated()" (change)="onOnlyOutdatedChange($event)" />
+      Only outdated
+    </label>
+
+    <button type="button" class="reprocess-btn" (click)="reprocess()">Reprocess</button>
+  </div>
+
+  @if (statusMessage(); as msg) {
+    <div class="alert info" role="status">{{ msg }}</div>
+  }
+
+  @if (errorMessage(); as error) {
+    <div class="alert error" role="alert">{{ error }}</div>
+  }
+
+  @if (isLoading() && jobs().length === 0) {
+    <p class="state-msg">Loading ingestion jobs...</p>
+  } @else if (jobs().length === 0) {
+    <p class="state-msg empty">No ingestion jobs yet.</p>
+  } @else {
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Source</th>
+            <th>Kind</th>
+            <th>Status</th>
+            <th>Discovered</th>
+            <th>Processed</th>
+            <th>Skipped</th>
+            <th>Failed</th>
+            <th>Deleted</th>
+            <th>Embed Calls</th>
+            <th>Requested</th>
+            <th>Completed</th>
+            <th>Error</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (job of jobs(); track job.id) {
+            <tr>
+              <td>{{ job.source }}</td>
+              <td>{{ job.kind }}</td>
+              <td>{{ job.status }}</td>
+              <td>{{ job.discovered }}</td>
+              <td>{{ job.processed }}</td>
+              <td>{{ job.skipped }}</td>
+              <td>{{ job.failed }}</td>
+              <td>{{ job.deleted }}</td>
+              <td>{{ job.embeddingCalls }}</td>
+              <td>{{ job.requestedAtUtc | date:'short' }}</td>
+              <td>{{ job.completedAtUtc ? (job.completedAtUtc | date:'short') : '—' }}</td>
+              <td class="error-text">{{ job.errorMessage ?? '—' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</section>

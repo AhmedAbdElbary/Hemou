@@ -1,10 +1,78 @@
 <Solution>
+  <Folder Name="/docs/">
+    <File Path="docs/architecture.md" />
+    <File Path="docs/assumptions-and-decisions.md" />
+    <File Path="docs/configuration.md" />
+    <File Path="docs/domain-model.md" />
+    <File Path="docs/PRD.md" />
+    <File Path="docs/security.md" />
+  </Folder>
+  <Folder Name="/docs/adr/">
+    <File Path="docs/adr/0001-ddd-clean-architecture-modular-monolith.md" />
+    <File Path="docs/adr/0002-mediator-library-choice.md" />
+    <File Path="docs/adr/0003-cqrs-efcore-write-dapper-read-dbup.md" />
+    <File Path="docs/adr/0004-open-file-model-blob-store.md" />
+    <File Path="docs/adr/0005-postgres-skip-locked-queue.md" />
+  </Folder>
+  <Folder Name="/docs/db/">
+    <File Path="docs/db/erd.md" />
+  </Folder>
+  <Folder Name="/docs/milestones/">
+    <File Path="docs/milestones/M000-foundation.md" />
+    <File Path="docs/milestones/M001-ingestion-core-open-file-model.md" />
+    <File Path="docs/milestones/M002-document-intelligence.md" />
+    <File Path="docs/milestones/M003-hybrid-search-cited-answers.md" />
+    <File Path="docs/milestones/M004-identity-authorized-tools.md" />
+    <File Path="docs/milestones/M005-workflows-approvals.md" />
+    <File Path="docs/milestones/M006-audit-observability-evaluation.md" />
+    <File Path="docs/milestones/M007-more-formats-hardening.md" />
+    <File Path="docs/milestones/M008-code-knowledge-track-b.md" />
+    <File Path="docs/milestones/M009-api-contracts-query-router.md" />
+    <File Path="docs/milestones/M010-service-graph-graphrag.md" />
+    <File Path="docs/milestones/M011-production-readiness.md" />
+    <File Path="docs/milestones/README.md" />
+  </Folder>
+  <Folder Name="/docs/plans/">
+    <File Path="docs/plans/assumptions-register.md" />
+    <File Path="docs/plans/credit-timing-audit.md" />
+    <File Path="docs/plans/delivery-plan.md" />
+    <File Path="docs/plans/m002-prep-digest.md" />
+    <File Path="docs/plans/m003-prep-digest.md" />
+    <File Path="docs/plans/m004-prep-digest.md" />
+    <File Path="docs/plans/m005-prep-digest.md" />
+    <File Path="docs/plans/m006-prep-digest.md" />
+    <File Path="docs/plans/m007-prep-digest.md" />
+    <File Path="docs/plans/m008-prep-digest.md" />
+    <File Path="docs/plans/m009-prep-digest.md" />
+    <File Path="docs/plans/m010-prep-digest.md" />
+    <File Path="docs/plans/m011-prep-digest.md" />
+    <File Path="docs/plans/README.md" />
+  </Folder>
   <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
     <File Path="docker-compose.yml" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Hemou.Api/Hemou.Api.csproj" />
-    <Project Path="src/Hemou.Core/Hemou.Core.csproj" />
+    <Project Path="src/Hemou.Application/Hemou.Application.csproj" />
+    <Project Path="src/Hemou.Domain/Hemou.Domain.csproj" />
     <Project Path="src/Hemou.Infrastructure/Hemou.Infrastructure.csproj" />
+    <Project Path="src/Hemou.MockInternalApi/Hemou.MockInternalApi.csproj" />
+    <Project Path="src/Hemou.ParseWorker/Hemou.ParseWorker.csproj" />
+    <Project Path="src/Hemou.SharedKernel/Hemou.SharedKernel.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hemou.Api.Tests/Hemou.Api.Tests.csproj" />
+    <Project Path="tests/Hemou.Application.Tests/Hemou.Application.Tests.csproj" />
+    <Project Path="tests/Hemou.Architecture.Tests/Hemou.Architecture.Tests.csproj" />
+    <Project Path="tests/Hemou.CorpusGenerator.Tests/Hemou.CorpusGenerator.Tests.csproj" />
+    <Project Path="tests/Hemou.Domain.Tests/Hemou.Domain.Tests.csproj" />
+    <Project Path="tests/Hemou.Infrastructure.Tests/Hemou.Infrastructure.Tests.csproj" />
+    <Project Path="tests/Hemou.MockInternalApi.Tests/Hemou.MockInternalApi.Tests.csproj" />
+    <Project Path="tests/Hemou.Performance.Tests/Hemou.Performance.Tests.csproj" />
+    <Project Path="tests/Hemou.Security.Tests/Hemou.Security.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Hemou.CorpusGenerator/Hemou.CorpusGenerator.csproj" />
   </Folder>
 </Solution>

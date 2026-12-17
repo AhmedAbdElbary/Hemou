@@ -1,0 +1,148 @@
+<section class="code-explorer">
+  <header class="code-header">
+    <h1>{{ i18n.t('code.title') }}</h1>
+    <p class="code-subtitle">{{ i18n.t('code.subtitle') }}</p>
+  </header>
+
+  <div class="code-layout">
+    <aside class="repo-sidebar" [attr.aria-label]="i18n.t('code.repos.heading')">
+      <h2>{{ i18n.t('code.repos.heading') }}</h2>
+      @if (reposLoading()) {
+        <p class="muted">{{ i18n.t('code.repos.loading') }}</p>
+      } @else if (reposError()) {
+        <p class="error-banner" role="alert">{{ reposError() }}</p>
+      } @else if (repositories().length === 0) {
+        <p class="muted">{{ i18n.t('code.repos.empty') }}</p>
+      } @else {
+        <ul class="repo-list">
+          @for (repo of repositories(); track repo.id) {
+            <li>
+              <button
+                type="button"
+                class="repo-item"
+                [class.selected]="selectedRepo() === repo.name"
+                (click)="selectRepository(repo.name)">
+                <span class="repo-name">{{ repo.name }}</span>
+                <span class="repo-meta">{{ repo.branch }} · {{ shortSha(repo.lastSyncedCommitSha) }}</span>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </aside>
+
+    <div class="code-main">
+      <form class="search-bar" (submit)="searchSymbols($event)">
+        <input
+          type="search"
+          class="search-input"
+          [value]="query()"
+          [placeholder]="i18n.t('code.search.placeholder')"
+          [attr.aria-label]="i18n.t('code.search.label')"
+          (input)="onQueryInput($event)" />
+
+        <select
+          class="filter-select"
+          [value]="selectedRepo()"
+          [attr.aria-label]="i18n.t('code.search.repoFilter')"
+          (change)="onRepoChange($event)">
+          <option value="">{{ i18n.t('code.search.allRepos') }}</option>
+          @for (repo of repositories(); track repo.id) {
+            <option [value]="repo.name">{{ repo.name }}</option>
+          }
+        </select>
+
+        <select
+          class="filter-select"
+          [value]="selectedLanguage()"
+          [attr.aria-label]="i18n.t('code.search.languageFilter')"
+          (change)="onLanguageChange($event)">
+          <option value="">{{ i18n.t('code.search.allLanguages') }}</option>
+          <option value="csharp">C#</option>
+          <option value="typescript">TypeScript</option>
+          <option value="javascript">JavaScript</option>
+          <option value="python">Python</option>
+          <option value="go">Go</option>
+        </select>
+
+        <select
+          class="filter-select"
+          [value]="selectedKind()"
+          [attr.aria-label]="i18n.t('code.search.kindFilter')"
+          (change)="onKindChange($event)">
+          <option value="">{{ i18n.t('code.search.allKinds') }}</option>
+          <option value="class">Class</option>
+          <option value="interface">Interface</option>
+          <option value="method">Method</option>
+          <option value="function">Function</option>
+          <option value="struct">Struct</option>
+          <option value="enum">Enum</option>
+        </select>
+
+        <button type="submit" class="search-btn">{{ i18n.t('code.search.button') }}</button>
+      </form>
+
+      <div class="results-and-preview">
+        <section class="symbol-results" [attr.aria-label]="i18n.t('code.results.heading')">
+          @if (symbolsLoading()) {
+            <p class="muted">{{ i18n.t('code.search.loading') }}</p>
+          } @else if (symbolsError()) {
+            <p class="error-banner" role="alert">{{ symbolsError() }}</p>
+          } @else if (hasSearched() && symbols().length === 0) {
+            <p class="muted">{{ i18n.t('code.results.empty') }}</p>
+          } @else if (symbols().length > 0) {
+            <ul class="symbol-list">
+              @for (sym of symbols(); track sym.id) {
+                <li class="symbol-card">
+                  <button type="button" class="symbol-btn" (click)="openSymbolPreview(sym)">
+                    <div class="symbol-top">
+                      <span class="kind-badge">{{ sym.kind }}</span>
+                      <span class="symbol-fqn">{{ sym.fullyQualifiedName }}</span>
+                    </div>
+                    <code class="symbol-sig">{{ sym.signature }}</code>
+                    @if (sym.docComment) {
+                      <p class="symbol-doc">{{ sym.docComment }}</p>
+                    }
+                    <div class="symbol-citation">{{ sym.citation }}</div>
+                  </button>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="muted">{{ i18n.t('code.results.hint') }}</p>
+          }
+        </section>
+
+        <section class="snapshot-panel" [attr.aria-label]="i18n.t('code.preview.heading')">
+          @if (snapshotLoading()) {
+            <p class="muted">{{ i18n.t('code.preview.loading') }}</p>
+          } @else if (snapshotError()) {
+            <div class="error-banner" role="alert" data-testid="snapshot-error">
+              {{ snapshotError() }}
+            </div>
+          } @else if (snapshot(); as snap) {
+            <header class="snapshot-header">
+              <span class="snapshot-path">{{ snap.repositoryName }} / {{ snap.relativePath }}</span>
+              <span class="snapshot-meta">
+                {{ snap.language }} · {{ shortSha(snap.commitSha) }} · {{ snap.lineCount }} lines
+              </span>
+            </header>
+            <div class="snapshot-code" role="region" [attr.aria-label]="snap.relativePath">
+              @for (line of snap.lines; track $index; let idx = $index) {
+                <div
+                  class="code-line"
+                  [class.line-highlighted]="isLineHighlighted(idx + 1)"
+                  [attr.data-line]="idx + 1">
+                  <span class="line-num">{{ idx + 1 }}</span>
+                  <span class="line-text">{{ line }}</span>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="muted">{{ i18n.t('code.preview.empty') }}</p>
+          }
+        </section>
+      </div>
+    </div>
+  </div>
+</section>

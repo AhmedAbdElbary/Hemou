@@ -1,0 +1,143 @@
+groups:
+  - name: hemou-slo-availability
+    rules:
+      - alert: HemouApiDown
+        expr: up{job="otel-collector"} == 0 or absent(http_server_request_duration_seconds_count)
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+        annotations:
+          summary: "Hemou API telemetry missing or OTel collector down"
+          description: "Either the OTel collector scrape target is down or no HTTP server request metrics are present."
+
+      - alert: HemouErrorBudgetBurnFast
+        expr: |
+          (
+            sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[1h]))
+            /
+            sum(rate(http_server_request_duration_seconds_count[1h]))
+          ) > 0.0144
+          and
+          (
+            sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            /
+            sum(rate(http_server_request_duration_seconds_count[5m]))
+          ) > 0.0144
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+          burn_rate: "14.4x"
+        annotations:
+          summary: "Hemou fast 99.9% error budget burn (14.4x)"
+          description: "5xx error rate exceeds 1.44% across both 1h and 5m windows, burning 2% of the 30-day error budget per hour."
+
+      - alert: HemouErrorBudgetBurnSlow
+        expr: |
+          (
+            sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[6h]))
+            /
+            sum(rate(http_server_request_duration_seconds_count[6h]))
+          ) > 0.006
+          and
+          (
+            sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[30m]))
+            /
+            sum(rate(http_server_request_duration_seconds_count[30m]))
+          ) > 0.006
+        for: 15m
+        labels:
+          severity: warning
+          slo: availability
+          burn_rate: "6x"
+        annotations:
+          summary: "Hemou slow 99.9% error budget burn (6x)"
+          description: "5xx error rate exceeds 0.6% across both 6h and 30m windows, burning 5% of the 30-day error budget in 6 hours."
+
+      - alert: HemouHigh5xxRate
+        expr: |
+          (
+            sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            /
+            sum(rate(http_server_request_duration_seconds_count[5m]))
+          ) > 0.001
+        for: 5m
+        labels:
+          severity: warning
+          slo: availability
+        annotations:
+          summary: "Hemou HTTP 5xx rate above 0.1% SLO threshold"
+          description: "5xx response ratio over the last 5m exceeded 0.1%."
+
+  - name: hemou-slo-latency
+    rules:
+      - alert: HemouSearchLatencyP95High
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route="/api/knowledge/documents"}[5m]))
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          slo: latency
+        annotations:
+          summary: "Hemou search p95 latency above 500 ms SLO"
+          description: "95th percentile latency on /api/knowledge/documents exceeded 0.5s over 5m."
+
+  - name: hemou-queues-and-ops
+    rules:
+      - alert: HemouOutboxQueueDepthHigh
+        expr: hemou_outbox_pending_messages > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hemou transactional outbox backlog high"
+          description: "Pending outbox messages exceeded 100 for 5m."
+
+      - alert: HemouIngestionQueueDepthHigh
+        expr: hemou_ingestion_jobs_pending > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hemou ingestion queue backlog high"
+          description: "Pending ingestion jobs exceeded 50 for 10m."
+
+      - alert: HemouIngestionFailures
+        expr: increase(hemou_ingestion_jobs_failed_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hemou document ingestion failures detected"
+          description: "One or more ingestion jobs failed in the last 15 minutes."
+
+      - alert: HemouTlsCertificateExpiringSoon
+        expr: (hemou_tls_cert_expiry_timestamp_seconds - time()) < 14 * 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hemou TLS certificate expires in less than 14 days"
+          description: "The active TLS certificate will expire within 14 days."
+
+      - alert: HemouBackupStale
+        expr: (time() - hemou_backup_last_success_timestamp_seconds) > 26 * 3600
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Hemou backup is stale (>26h)"
+          description: "Time since last successful backup exceeded 26 hours (Hemou:Backup:MaxAgeAlertHours)."
+
+      - alert: HemouBackupFailed
+        expr: hemou_backup_last_status == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Hemou latest backup job failed"
+          description: "The most recent backup script reported failure (hemou_backup_last_status == 0)."

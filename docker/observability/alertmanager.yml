@@ -1,0 +1,29 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: hemou-webhook
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  # Replace url with your incident webhook endpoint in production (e.g. PagerDuty/Slack/Teams bridge)
+  - name: hemou-webhook
+    webhook_configs:
+      - url: http://127.0.0.1:9999/webhook
+        send_resolved: true
+
+inhibit_rules:
+  - source_matchers:
+      - alertname = "HemouApiDown"
+    target_matchers:
+      - severity =~ "warning|critical"
+      - alertname != "HemouApiDown"
+    equal: ["job"]
+
+  - source_matchers:
+      - alertname = "HemouErrorBudgetBurnFast"
+    target_matchers:
+      - alertname = "HemouErrorBudgetBurnSlow"

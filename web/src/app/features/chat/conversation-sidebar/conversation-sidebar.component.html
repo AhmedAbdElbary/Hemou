@@ -1,0 +1,54 @@
+<aside class="sidebar" [attr.aria-label]="i18n.t('chat.conversationsHeading')">
+  <div class="sidebar-header">
+    <h2>{{ i18n.t('chat.conversationsHeading') }}</h2>
+    <button type="button" class="new-chat-btn" (click)="newChat.emit()">
+      {{ i18n.t('chat.newChat') }}
+    </button>
+  </div>
+
+  <ul class="conv-list">
+    @for (conv of conversations(); track conv.id) {
+      <li class="conv-item" [class.active]="conv.id === activeId()">
+        @if (editingId() === conv.id) {
+          <div class="rename-row">
+            <input
+              type="text"
+              [value]="editTitle()"
+              [attr.aria-label]="i18n.t('chat.rename')"
+              (input)="onEditInput($event)"
+              (keydown.enter)="saveRename(conv.id)"
+              (keydown.escape)="cancelRename()" />
+            <button type="button" (click)="saveRename(conv.id)">{{ i18n.t('chat.saveTitle') }}</button>
+            <button type="button" (click)="cancelRename()">{{ i18n.t('chat.cancel') }}</button>
+          </div>
+        } @else {
+          <button
+            type="button"
+            class="conv-select"
+            [attr.aria-current]="conv.id === activeId() ? 'true' : null"
+            (click)="selectConversation.emit(conv.id)">
+            {{ conv.title }}
+          </button>
+          <div class="conv-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              [attr.aria-label]="i18n.t('chat.rename') + ' ' + conv.title"
+              (click)="startRename(conv)">
+              {{ i18n.t('chat.rename') }}
+            </button>
+            <button
+              type="button"
+              class="icon-btn danger"
+              [attr.aria-label]="i18n.t('chat.delete') + ' ' + conv.title"
+              (click)="deleteConversation.emit(conv.id)">
+              {{ i18n.t('chat.delete') }}
+            </button>
+          </div>
+        }
+      </li>
+    } @empty {
+      <li class="empty-list">{{ i18n.t('chat.noConversations') }}</li>
+    }
+  </ul>
+</aside>

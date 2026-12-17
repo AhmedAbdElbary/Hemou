@@ -1,0 +1,24 @@
+<div class="pdf-viewer-frame">
+  @if (!pdfUrl()) {
+    <p class="viewer-placeholder">{{ i18n.t('preview.pdfPlaceholder') }}</p>
+  } @else {
+    @if (isRendering()) {
+      <p class="viewer-status">{{ i18n.t('preview.pdfRenderingPage') }} {{ pageNumber() }}...</p>
+    }
+    @if (renderError(); as err) {
+      <p class="viewer-error">{{ err }}</p>
+    }
+    <div class="canvas-container">
+      <canvas #pdfCanvas></canvas>
+      @if (overlayStyle(); as style) {
+        <div
+          class="bbox-overlay"
+          [style.left]="style.left"
+          [style.top]="style.top"
+          [style.width]="style.width"
+          [style.height]="style.height"
+          [attr.aria-label]="i18n.t('preview.highlightRegionLabel')"></div>
+      }
+    </div>
+  }
+</div>

@@ -1,16 +1,43 @@
 :host {
   display: block;
-  height: 100dvh;
+  height: 100%;
+}
+
+.chat-shell {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
 }
 
 .chat {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
-  max-width: 800px;
-  margin: 0 auto;
   padding: 0 16px;
   box-sizing: border-box;
+}
+
+.redacted-banner {
+  font-size: 0.85rem;
+  color: #92400e;
+  background: #fef3c7;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #fcd34d;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .chat-header h1 {
@@ -68,6 +95,13 @@
 .empty {
   font-size: 0.85rem;
   color: #64748b;
+}
+
+.impact-link {
+  display: inline-block;
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+  color: #4338ca;
 }
 
 .composer {

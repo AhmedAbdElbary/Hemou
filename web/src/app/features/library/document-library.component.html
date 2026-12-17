@@ -1,0 +1,131 @@
+<section class="library-page">
+  <header class="page-header">
+    <h1>Document Library</h1>
+    <button type="button" class="refresh-btn" (click)="loadDocuments()">Refresh</button>
+  </header>
+
+  @if (canUpload()) {
+    <app-document-upload (uploaded)="loadDocuments()" />
+  }
+
+  <div class="filters">
+    <input
+      type="search"
+      class="search-input"
+      placeholder="Search by file name or title..."
+      [value]="searchFilter()"
+      (input)="onSearchInput($event)"
+      aria-label="Search documents" />
+
+    <input
+      type="text"
+      class="source-input"
+      placeholder="Source (e.g. docs-dev)"
+      [value]="sourceFilter()"
+      (change)="onSourceChange($event)"
+      aria-label="Filter by source" />
+
+    <select class="status-select" [value]="statusFilter()" (change)="onStatusChange($event)" aria-label="Filter by status">
+      <option value="">All statuses</option>
+      @for (s of statuses; track s) {
+        <option [value]="s">{{ s }}</option>
+      }
+    </select>
+
+    <select class="level-select" [value]="levelFilter()" (change)="onLevelChange($event)" aria-label="Filter by level">
+      <option value="">All levels</option>
+      @for (l of levels; track l) {
+        <option [value]="l">{{ l }}</option>
+      }
+    </select>
+
+    <select class="type-select" [value]="documentTypeFilter()" (change)="onDocumentTypeChange($event)" aria-label="Filter by document type">
+      <option value="">All types</option>
+      @for (t of documentTypes; track t) {
+        <option [value]="t">{{ t }}</option>
+      }
+    </select>
+
+    <select class="revision-select" [value]="revisionFilter()" (change)="onRevisionFilterChange($event)" aria-label="Filter by revision status">
+      <option value="current">Current revisions</option>
+      <option value="superseded">Superseded revisions</option>
+      <option value="all">All revisions</option>
+    </select>
+
+    <input
+      type="text"
+      class="meta-key-input"
+      placeholder="Metadata key (e.g. equipment_tag)"
+      [value]="metadataKeyFilter()"
+      (change)="onMetadataKeyChange($event)"
+      aria-label="Filter by metadata key" />
+
+    <input
+      type="text"
+      class="meta-val-input"
+      placeholder="Metadata value (e.g. P-101)"
+      [value]="metadataValueFilter()"
+      (change)="onMetadataValueChange($event)"
+      aria-label="Filter by metadata value" />
+  </div>
+
+  @if (errorMessage(); as error) {
+    <div class="alert error" role="alert">{{ error }}</div>
+  }
+
+  @if (isLoading()) {
+    <p class="state-msg">Loading documents...</p>
+  } @else if (documents().length === 0) {
+    <p class="state-msg empty">No documents found.</p>
+  } @else {
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th><button type="button" class="sort-btn" (click)="toggleSort('title')">Title</button></th>
+            <th><button type="button" class="sort-btn" (click)="toggleSort('fileName')">File</button></th>
+            <th>Source</th>
+            <th><button type="button" class="sort-btn" (click)="toggleSort('status')">Status</button></th>
+            <th><button type="button" class="sort-btn" (click)="toggleSort('level')">Level</button></th>
+            <th>Type</th>
+            <th><button type="button" class="sort-btn" (click)="toggleSort('sizeBytes')">Size</button></th>
+            <th><button type="button" class="sort-btn" (click)="toggleSort('updatedAt')">Updated</button></th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (doc of documents(); track doc.id) {
+            <tr (click)="selectDocument(doc)" [class.selected]="selectedDetail()?.id === doc.id">
+              <td>{{ doc.title }}</td>
+              <td>{{ doc.fileName }}</td>
+              <td>{{ doc.source }}</td>
+              <td>{{ doc.status }}</td>
+              <td>{{ doc.level }}</td>
+              <td>{{ doc.documentType }}</td>
+              <td>{{ formatBytes(doc.sizeBytes) }}</td>
+              <td>{{ doc.updatedAtUtc | date:'short' }}</td>
+              <td>
+                <button type="button" class="download-btn" (click)="downloadDocument(doc, $event)">Download</button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pagination">
+      <button type="button" class="prev-page" [disabled]="page() <= 1" (click)="goToPage(page() - 1)">Previous</button>
+      <span>Page {{ page() }} of {{ totalPages() }} ({{ totalCount() }} total)</span>
+      <button type="button" class="next-page" [disabled]="page() >= totalPages()" (click)="goToPage(page() + 1)">Next</button>
+    </div>
+  }
+
+  @if (detailLoading()) {
+    <p class="state-msg">Loading document detail...</p>
+  } @else if (selectedDetail(); as detail) {
+    <app-document-detail
+      [detail]="detail"
+      (selectRevision)="selectDocumentById($event)"
+      (downloadRequested)="downloadDocument($event)" />
+  }
+</section>

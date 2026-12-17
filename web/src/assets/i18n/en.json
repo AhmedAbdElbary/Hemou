@@ -1,0 +1,334 @@
+{
+  "app": {
+    "title": "Hemou"
+  },
+  "chat": {
+    "newChat": "New chat",
+    "conversationsHeading": "Conversations",
+    "noConversations": "No saved conversations yet.",
+    "rename": "Rename",
+    "delete": "Delete",
+    "saveTitle": "Save",
+    "cancel": "Cancel",
+    "emptyState": "Ask Hemou a question to get started.",
+    "thinking": "Thinking…",
+    "stopped": "(stopped)",
+    "you": "You",
+    "assistant": "Hemou",
+    "composerPlaceholder": "Type a message. Enter to send, Shift+Enter for a new line.",
+    "composerLabel": "Message",
+    "send": "Send",
+    "stop": "Stop",
+    "redactedNotice": "Access to a cited source was revoked; this response has been redacted.",
+    "errors": {
+      "assistantError": "The assistant reported an error.",
+      "requestFailedPrefix": "Request failed (HTTP",
+      "unreachable": "Could not reach the Hemou API. Check that the backend is running and try again.",
+      "streamGeneric": "Something went wrong while streaming the response.",
+      "noDetails": "No details provided.",
+      "sessionExpiredMidStream": "Your session expired while streaming. Please sign in again."
+    },
+    "filters": {
+      "scope": "Scope",
+      "scopeAuto": "Auto (Router)",
+      "scopeDocs": "Docs",
+      "scopeCode": "Code",
+      "scopeApiSpecs": "API Specs",
+      "documentType": "Document type",
+      "allTypes": "All types",
+      "types": {
+        "drawing": "Drawing",
+        "technicalSpecification": "TechnicalSpecification",
+        "certificate": "Certificate",
+        "generic": "Generic"
+      },
+      "source": "Source",
+      "sourcePlaceholder": "e.g. docs-dev",
+      "includeSuperseded": "Include superseded revisions"
+    },
+    "citations": {
+      "heading": "Sources",
+      "page": "p.",
+      "rev": "Rev",
+      "openPreview": "Open source preview",
+      "profiles": {
+        "docs": "Docs",
+        "code": "Code",
+        "apiSpecs": "API Specs"
+      }
+    }
+  },
+  "preview": {
+    "title": "Source Preview",
+    "close": "Close preview",
+    "download": "Download original",
+    "loading": "Loading preview…",
+    "unavailable": "Preview is unavailable or access was denied.",
+    "pdfPlaceholder": "Select a document to preview.",
+    "pdfRenderingPage": "Rendering PDF page",
+    "pdfCanvasUnavailable": "Canvas 2D context unavailable.",
+    "pdfRenderFailed": "Unable to render PDF preview in this environment.",
+    "highlightRegionLabel": "Highlighted extraction region"
+  },
+  "nav": {
+    "chat": "Chat",
+    "library": "Library",
+    "code": "Code",
+    "contracts": "API Contracts",
+    "impact": "Impact Explorer",
+    "approvals": "Approvals",
+    "review": "Review",
+    "jobs": "Jobs",
+    "privacy": "Privacy"
+  },
+  "code": {
+    "title": "Code Explorer",
+    "subtitle": "Search symbols and inspect commit-pinned source snapshots.",
+    "repos": {
+      "heading": "Repositories",
+      "loading": "Loading repositories…",
+      "empty": "No repositories available.",
+      "error": "Could not load repositories."
+    },
+    "search": {
+      "label": "Search code symbols",
+      "placeholder": "Search symbols, methods, or classes…",
+      "repoFilter": "Filter by repository",
+      "allRepos": "All repositories",
+      "languageFilter": "Filter by language",
+      "allLanguages": "All languages",
+      "kindFilter": "Filter by symbol kind",
+      "allKinds": "All kinds",
+      "button": "Search",
+      "loading": "Searching symbols…",
+      "error": "Could not search code symbols."
+    },
+    "results": {
+      "heading": "Symbol results",
+      "empty": "No matching symbols found.",
+      "hint": "Enter a symbol query or choose a filter to search indexed code."
+    },
+    "preview": {
+      "heading": "Snapshot preview",
+      "loading": "Loading snapshot…",
+      "empty": "Select a symbol result or open a code citation to inspect its snapshot.",
+      "notAvailable": "Snapshot is not available or you do not have access."
+    },
+    "citations": {
+      "heading": "Code sources",
+      "openPreview": "Open code snapshot"
+    }
+  },
+  "contracts": {
+    "title": "API Contracts",
+    "subtitle": "Browse indexed OpenAPI endpoints, AsyncAPI channels, and Protobuf RPCs and messages.",
+    "kinds": {
+      "OpenApi": "OpenAPI",
+      "AsyncApi": "AsyncAPI",
+      "Protobuf": "Protobuf"
+    },
+    "filters": {
+      "kind": "Filter by contract kind",
+      "allKinds": "All kinds",
+      "path": "Filter by path",
+      "pathPlaceholder": "Filter by path…",
+      "apply": "Filter"
+    },
+    "list": {
+      "heading": "Contracts",
+      "loading": "Loading contracts…",
+      "empty": "No contracts available.",
+      "error": "Could not load API contracts.",
+      "operations": "operations"
+    },
+    "pager": {
+      "label": "Contract pages",
+      "previous": "Previous",
+      "next": "Next",
+      "page": "Page",
+      "total": "total"
+    },
+    "detail": {
+      "heading": "Contract detail",
+      "loading": "Loading contract…",
+      "empty": "Select a contract to inspect its operations, schemas, and auth requirements.",
+      "notAvailable": "Contract is not available or you do not have access.",
+      "commit": "commit"
+    },
+    "security": {
+      "heading": "Security schemes",
+      "none": "No security schemes declared.",
+      "name": "Name",
+      "type": "Type",
+      "details": "Details"
+    },
+    "operations": {
+      "httpEndpoints": "HTTP endpoints",
+      "asyncChannels": "Async channels",
+      "rpcMethods": "RPC methods",
+      "messageSchemas": "Message schemas",
+      "channel": "Channel",
+      "rpc": "RPC",
+      "message": "Message",
+      "empty": "This contract has no operations."
+    },
+    "auth": {
+      "label": "Auth",
+      "unknown": "Unknown (not declared)",
+      "anonymous": "Anonymous (explicit)",
+      "or": "OR",
+      "and": "AND"
+    },
+    "schema": {
+      "request": "Request schema",
+      "response": "Response schema"
+    },
+    "citations": {
+      "heading": "API contract sources",
+      "openContract": "Open API contract"
+    }
+  },
+  "impact": {
+    "title": "Impact Explorer",
+    "framing": "Showing potentially affected services within the indexed snapshot visible to you.",
+    "openInExplorer": "Open in Impact Explorer",
+    "kinds": {
+      "Service": "Service",
+      "Endpoint": "Endpoint",
+      "Channel": "Channel",
+      "EventMessage": "Event message",
+      "Schema": "Schema",
+      "DataStore": "Data store"
+    },
+    "provenance": {
+      "declared": "Declared",
+      "inferred": "Inferred",
+      "unresolved": "Unresolved"
+    },
+    "search": {
+      "heading": "Find a starting node",
+      "label": "Search graph nodes",
+      "placeholder": "Service, endpoint, channel, event…",
+      "button": "Search",
+      "loading": "Searching nodes…",
+      "empty": "No matching nodes found.",
+      "error": "Could not search graph nodes.",
+      "results": "Matching nodes"
+    },
+    "direction": {
+      "label": "Direction",
+      "upstream": "Upstream",
+      "downstream": "Downstream",
+      "both": "Both"
+    },
+    "depth": {
+      "label": "Depth",
+      "max": "max",
+      "applied": "Applied depth",
+      "requested": "requested"
+    },
+    "refresh": "Refresh",
+    "results": {
+      "heading": "Impact results",
+      "loading": "Loading impact…",
+      "empty": "Search for a node and select it to explore its dependencies."
+    },
+    "truncation": {
+      "banner": "Results are truncated by workload bounds:",
+      "reasons": {
+        "depth": "the maximum traversal depth was reached.",
+        "nodes": "the node limit was reached.",
+        "edges": "the edge limit was reached.",
+        "timeout": "the query time limit was reached.",
+        "unknown": "a workload limit was reached."
+      }
+    },
+    "graph": {
+      "label": "Dependency graph. Use the tables below for an accessible list of nodes and edges.",
+      "unavailable": "The graph view is unavailable; use the tables below."
+    },
+    "table": {
+      "nodes": "Affected nodes",
+      "edges": "Dependencies",
+      "name": "Name",
+      "kind": "Kind",
+      "provenance": "Provenance",
+      "hop": "Hop",
+      "confidence": "Confidence",
+      "dependency": "From → To",
+      "evidence": "Evidence"
+    },
+    "evidence": {
+      "open": "View evidence",
+      "heading": "Edge evidence",
+      "close": "Close",
+      "loading": "Loading evidence…",
+      "notFound": "Evidence not found or not visible to you.",
+      "error": "Could not load edge evidence.",
+      "stale": "The source has changed since this snapshot was indexed; the evidence below is pinned to the indexed commit.",
+      "repository": "Repository",
+      "path": "Path",
+      "commit": "Commit",
+      "lines": "Lines",
+      "noSnippet": "No snippet available for this evidence.",
+      "openCode": "Open commit-pinned source"
+    },
+    "errors": {
+      "notFound": "Node not found or not visible to you.",
+      "generic": "Could not load impact results. Please try again."
+    }
+  },
+  "auth": {
+    "signIn": "Sign in",
+    "signOut": "Sign out",
+    "signedInAs": "Signed in as",
+    "reloginPrompt": "Your session expired. Please sign in again to continue."
+  },
+  "upload": {
+    "heading": "Upload document",
+    "dropHint": "Drag and drop a PDF, Markdown, or text file here, or choose a file.",
+    "chooseFile": "Choose file",
+    "uploading": "Uploading…",
+    "detectedType": "Detected format",
+    "jobStatus": "Ingestion job status",
+    "failed": "Upload failed."
+  },
+  "toolCall": {
+    "prefix": "Tool",
+    "statusSucceeded": "Succeeded",
+    "statusFailed": "Failed"
+  },
+  "approvals": {
+    "inboxTitle": "Approvals Inbox",
+    "pendingTab": "Pending",
+    "historyTab": "History",
+    "loading": "Loading approvals…",
+    "empty": "No approval requests found.",
+    "version": "Version",
+    "requester": "Requester",
+    "expires": "Expires in",
+    "viewWorkflow": "View workflow",
+    "beforeState": "Before",
+    "afterState": "After",
+    "executedResult": "Execution result",
+    "reconfirmationNotice": "Diff updated (edited or target version drifted). Review the new diff and confirm to execute.",
+    "reauthorizationNotice": "Session reauthorization is required before this approved action can be retried.",
+    "editedArgsLabel": "Edited arguments (JSON)",
+    "decisionNoteLabel": "Decision note",
+    "decisionNotePlaceholder": "Optional decision note",
+    "approve": "Approve",
+    "editAndApprove": "Edit & Approve",
+    "submitEdit": "Save edit & review diff",
+    "confirm": "Confirm",
+    "reject": "Reject",
+    "reauthorizeAndRetry": "Reauthorize & Retry",
+    "sodRequesterHint": "Separation of duties: you requested this action, so another Approver must decide it.",
+    "reauthorizeFailed": "Could not refresh your session token. Please sign in again.",
+    "actionFailed": "Approval decision failed.",
+    "backToInbox": "Back to Approvals",
+    "workflowTitle": "Workflow Run",
+    "workflowNotFound": "Workflow run not found or access denied.",
+    "status": "Status",
+    "stepsHeading": "Steps"
+  }
+}

@@ -1,0 +1,35 @@
+asyncapi: 2.6.0
+info:
+  title: Order Events
+  version: 1.0.0
+servers:
+  prod:
+    url: broker.example.test
+    protocol: kafka
+    security:
+      - saslScram: []
+channels:
+  orders/created:
+    subscribe:
+      operationId: onOrderCreated
+      summary: Order created
+      message:
+        $ref: '#/components/messages/OrderCreated'
+    publish:
+      message:
+        payload:
+          type: object
+          properties:
+            command:
+              type: string
+components:
+  securitySchemes:
+    saslScram:
+      type: scramSha256
+  messages:
+    OrderCreated:
+      payload:
+        type: object
+        properties:
+          orderId:
+            type: string

@@ -1,0 +1,164 @@
+<aside class="detail-panel" aria-label="Document detail">
+  <div class="detail-header">
+    <div>
+      <h2>{{ detail().title }}</h2>
+      <div class="badges">
+        <span class="badge type">{{ detail().documentType }}</span>
+        <span class="badge status">{{ detail().status }}</span>
+        @if (detail().revisionLabel) {
+          <span class="badge rev">Rev {{ detail().revisionLabel }}</span>
+        }
+        <span class="badge" [class.current]="detail().isCurrentRevision">
+          {{ detail().isCurrentRevision ? 'Current' : 'Superseded' }}
+        </span>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="preview-btn" (click)="previewOpen.set(true)">
+        Preview
+      </button>
+      <button type="button" class="download-btn" (click)="downloadRequested.emit(detail())">
+        Download Original
+      </button>
+    </div>
+  </div>
+
+  @if (previewOpen()) {
+    <app-source-preview-drawer
+      [documentId]="detail().id"
+      (closed)="previewOpen.set(false)" />
+  }
+
+  <div class="tabs" role="tablist">
+    <button
+      type="button"
+      role="tab"
+      [attr.aria-selected]="activeTab() === 'overview'"
+      [class.active]="activeTab() === 'overview'"
+      (click)="setTab('overview')">
+      Overview & Metadata
+    </button>
+    <button
+      type="button"
+      role="tab"
+      [attr.aria-selected]="activeTab() === 'chunks'"
+      [class.active]="activeTab() === 'chunks'"
+      (click)="setTab('chunks')">
+      Chunks (Admin)
+    </button>
+  </div>
+
+  @if (activeTab() === 'overview') {
+    <section class="section">
+      <h3>Extracted Metadata</h3>
+      @if (detail().extractedFields.length === 0) {
+        <p class="muted">No extracted fields recorded.</p>
+      } @else {
+        <table class="meta-table">
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Value</th>
+              <th>Confidence</th>
+              <th>Method</th>
+              <th>Flags</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (f of detail().extractedFields; track f.id) {
+              <tr>
+                <td class="mono">{{ f.fieldName }}</td>
+                <td>{{ f.normalizedValue ?? f.value }}</td>
+                <td>
+                  <span class="conf-badge" [class]="confidenceClass(f.confidence)">
+                    {{ f.confidence * 100 | number:'1.0-0' }}%
+                  </span>
+                </td>
+                <td>{{ f.method }}</td>
+                <td>
+                  @if (f.isPersonalData) {
+                    <span class="pill pii">PII</span>
+                  }
+                  @if (f.isHumanCorrected) {
+                    <span class="pill corrected">Corrected v{{ f.version }}</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    </section>
+
+    <section class="section">
+      <h3>Revision History</h3>
+      @if (detail().revisionHistory.length === 0) {
+        <p class="muted">Standalone document (no revision group).</p>
+      } @else {
+        <ul class="rev-list">
+          @for (rev of detail().revisionHistory; track rev.documentId) {
+            <li>
+              <button
+                type="button"
+                class="rev-link"
+                [class.active]="rev.documentId === detail().id"
+                (click)="selectRevision.emit(rev.documentId)">
+                Rev {{ rev.revisionLabel ?? '—' }} · {{ rev.fileName }}
+                <span>({{ rev.isCurrentRevision ? 'Current' : 'Superseded' }} · {{ rev.status }})</span>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="section">
+      <h3>Processing History</h3>
+      <dl class="proc-grid">
+        <dt>External ID</dt><dd>{{ detail().externalId }}</dd>
+        <dt>MIME Type</dt><dd>{{ detail().detectedMimeType }}</dd>
+        <dt>Parser</dt><dd>{{ detail().parserName ?? '—' }} {{ detail().parserVersion ?? '' }}</dd>
+        <dt>Classifier</dt><dd>{{ detail().classificationMethod ?? '—' }} v{{ detail().classifierVersion ?? '—' }} @if (detail().classificationConfidence !== null) { ({{ detail().classificationConfidence! * 100 | number:'1.0-0' }}%) }</dd>
+        <dt>Extractor Version</dt><dd>{{ detail().extractorVersion ?? '—' }}</dd>
+        <dt>Embedding Model</dt><dd>{{ detail().embeddingModel ?? '—' }}</dd>
+        <dt>Index Profile</dt><dd>{{ detail().indexProfile ?? '—' }}</dd>
+        <dt>Updated</dt><dd>{{ detail().updatedAtUtc | date:'medium' }}</dd>
+        <dt>Content Hash</dt><dd class="mono">{{ detail().contentHash }}</dd>
+      </dl>
+      @if (detail().warnings.length > 0) {
+        <h4>Warnings</h4>
+        <ul>
+          @for (w of detail().warnings; track w) {
+            <li>{{ w }}</li>
+          }
+        </ul>
+      }
+    </section>
+  } @else {
+    <section class="section">
+      <h3>Indexed Chunks</h3>
+      @if (chunksLoading()) {
+        <p class="muted">Loading chunks...</p>
+      } @else if (chunksError(); as err) {
+        <p class="error-text">{{ err }}</p>
+      } @else if (chunks().length === 0) {
+        <p class="muted">No chunks indexed for this document.</p>
+      } @else {
+        <div class="chunks-list">
+          @for (chunk of chunks(); track chunk.id) {
+            <article class="chunk-card">
+              <header>
+                <strong>#{{ chunk.ordinal }}</strong>
+                <span>{{ chunk.documentType }}</span>
+                <span>{{ chunk.isCurrentRevision ? 'Current' : 'Superseded' }}</span>
+                <span>{{ chunk.tokenCount }} tokens</span>
+              </header>
+              <pre>{{ chunk.content }}</pre>
+              <div class="mono locator">Locator: {{ chunk.locatorJson }}</div>
+            </article>
+          }
+        </div>
+      }
+    </section>
+  }
+</aside>

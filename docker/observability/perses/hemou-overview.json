@@ -1,0 +1,86 @@
+{
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "hemou-overview",
+    "project": "hemou"
+  },
+  "spec": {
+    "display": {
+      "name": "Hemou Production SLO Overview"
+    },
+    "duration": "1h",
+    "panels": {
+      "httpErrorRate": {
+        "kind": "Panel",
+        "spec": {
+          "display": { "name": "HTTP 5xx Error Rate" },
+          "plugin": { "kind": "TimeSeriesChart", "spec": {} },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[5m])) / sum(rate(http_server_request_duration_seconds_count[5m]))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "searchLatencyP95": {
+        "kind": "Panel",
+        "spec": {
+          "display": { "name": "Search p95 Latency (s)" },
+          "plugin": { "kind": "TimeSeriesChart", "spec": {} },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=\"/api/knowledge/documents\"}[5m])))"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "queueDepth": {
+        "kind": "Panel",
+        "spec": {
+          "display": { "name": "Outbox & Ingestion Pending" },
+          "plugin": { "kind": "TimeSeriesChart", "spec": {} },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "hemou_outbox_pending_messages"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "hemou_ingestion_jobs_pending"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

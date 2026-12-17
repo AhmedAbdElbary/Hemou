@@ -1,0 +1,38 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.top-nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.brand {
+  font-weight: 700;
+  margin-right: 8px;
+}
+
+.top-nav a {
+  text-decoration: none;
+  color: #334155;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.top-nav a.active {
+  background: #e2e8f0;
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.shell-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}

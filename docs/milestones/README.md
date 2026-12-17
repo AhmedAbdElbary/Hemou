@@ -12,18 +12,18 @@ Every milestone spec uses a consistent 10-section structure (Target, Entry crite
 
 | Milestone | Title | Release Tag | User Stories | Primary PRD IDs | ACs | Effort Estimate | Status |
 | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :--- |
-| **[M0](M0-foundation.md)** | Foundation (As-Built Record) | `v0.1.0` | — | 2 | 6 | Completed (`00c4601`) | Done (DDD migrated in M1) |
-| **[M1](M1-ingestion-core-open-file-model.md)** | Ingestion Core & Open File Model (+ DDD Refactor) | `v0.2.0` | Foundation for US-1–US-4 | 32 | 13 | 34–46 h (~4–5.5 wks) | Planned |
-| **[M2](M2-document-intelligence.md)** | Document Intelligence | `v0.3.0` | US-4 (foundation for US-1–US-3) | 12 | 11 | 28–36 h (~3.5–4.5 wks) | Planned |
-| **[M3](M3-hybrid-search-cited-answers.md)** | Hybrid Search & Cited Answers | `v0.4.0` | US-1, US-2, US-3 | 12 | 9 | 26–34 h (~3–4 wks) | Planned |
-| **[M4](M4-identity-authorized-tools.md)** | Identity & Authorized Tools | `v0.5.0` | Foundation for US-5 | 11 | 8 | 28–36 h (~3.5–4.5 wks) | Planned |
-| **[M5](M5-workflows-approvals.md)** | Workflows & Approvals | `v0.6.0` | US-5 | 5 | 6 | 24–32 h (~3–4 wks) | Planned |
-| **[M6](M6-audit-observability-evaluation.md)** | Audit, Observability & Evaluation | `v0.7.0` | Supports US-5 | 9 | 7 | 24–32 h (~3–4 wks) | Planned |
-| **[M7](M7-more-formats-hardening.md)** | More Formats, OCR & Enterprise Hardening | `v0.8.0` | US-6 | 7 | 7 | 28–36 h (~3.5–4.5 wks) | Planned |
-| **[M8](M8-code-knowledge-track-b.md)** | Code Knowledge (Track B) | `v0.9.0` | Foundation for US-7 | 2 | 4 | 24–32 h (~3–4 wks) | Planned |
-| **[M9](M9-api-contracts-query-router.md)** | API Contracts & Query Router | `v0.10.0` | Advances US-7 | 2 | 4 | 20–28 h (~2.5–3.5 wks) | Planned |
-| **[M10](M10-service-graph-graphrag.md)** | Service Dependency Graph & GraphRAG | `v0.11.0` | US-7 | 1 | 4 | 24–32 h (~3–4 wks) | Planned |
-| **[M11](M11-production-readiness.md)** | Production Readiness | `v1.0.0` | Operationalizes US-1–US-7 & PG-1–PG-8 | 7 | 7 | 28–36 h (~3.5–4.5 wks) | Planned |
+| **[M0](M000-foundation.md)** | Foundation (As-Built Record) | `v0.1.0` | — | 2 | 6 | Completed (`00c4601`) | Done (DDD migrated in M1) |
+| **[M1](M001-ingestion-core-open-file-model.md)** | Ingestion Core & Open File Model (+ DDD Refactor) | `v0.2.0` | Foundation for US-1–US-4 | 32 | 13 | 34–46 h (~4–5.5 wks) | Planned |
+| **[M2](M002-document-intelligence.md)** | Document Intelligence | `v0.3.0` | US-4 (foundation for US-1–US-3) | 12 | 11 | 28–36 h (~3.5–4.5 wks) | Planned |
+| **[M3](M003-hybrid-search-cited-answers.md)** | Hybrid Search & Cited Answers | `v0.4.0` | US-1, US-2, US-3 | 12 | 9 | 26–34 h (~3–4 wks) | Planned |
+| **[M4](M004-identity-authorized-tools.md)** | Identity & Authorized Tools | `v0.5.0` | Foundation for US-5 | 11 | 8 | 28–36 h (~3.5–4.5 wks) | Planned |
+| **[M5](M005-workflows-approvals.md)** | Workflows & Approvals | `v0.6.0` | US-5 | 5 | 6 | 24–32 h (~3–4 wks) | Planned |
+| **[M6](M006-audit-observability-evaluation.md)** | Audit, Observability & Evaluation | `v0.7.0` | Supports US-5 | 9 | 7 | 24–32 h (~3–4 wks) | Planned |
+| **[M7](M007-more-formats-hardening.md)** | More Formats, OCR & Enterprise Hardening | `v0.8.0` | US-6 | 7 | 7 | 28–36 h (~3.5–4.5 wks) | Planned |
+| **[M8](M008-code-knowledge-track-b.md)** | Code Knowledge (Track B) | `v0.9.0` | Foundation for US-7 | 2 | 4 | 24–32 h (~3–4 wks) | Planned |
+| **[M9](M009-api-contracts-query-router.md)** | API Contracts & Query Router | `v0.10.0` | Advances US-7 | 2 | 4 | 20–28 h (~2.5–3.5 wks) | Planned |
+| **[M10](M010-service-graph-graphrag.md)** | Service Dependency Graph & GraphRAG | `v0.11.0` | US-7 | 1 | 4 | 24–32 h (~3–4 wks) | Planned |
+| **[M11](M011-production-readiness.md)** | Production Readiness | `v1.0.0` | Operationalizes US-1–US-7 & PG-1–PG-8 | 7 | 7 | 28–36 h (~3.5–4.5 wks) | Planned |
 | **Total** | **12 milestones (M0–M11)** | `v0.1.0`–`v1.0.0` | **US-1 through US-7** | **102 / 102** | **86** | **288–380 h (M1–M11)** | **0 unassigned IDs** |
 
 ---

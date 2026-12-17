@@ -52,7 +52,8 @@ flowchart TB
 
     K -->|Same-UoW Public Contract (X1):<br/>IRetrievalProjectionWriter| R
     R -.->|Integration Event:<br/>DocumentIndexingCompleted / DocumentRemovedFromIndex| K
-    SW -->|Integration Events (Outbox):<br/>CodeUnitReadyForIndexing / ApiContractReadyForIndexing / ServiceGraphUpdated| R
+    SW -->|Integration Events (Outbox):<br/>CodeUnitIndexedV1 / CodeUnitRemovedV1 / RepositoryAclChangedV1 / ApiContractReadyForIndexing| R
+    R -->|Public Read Contract (M10):<br/>IServiceGraphReadService| SW
     C -->|Application Query Contract| R
     C -->|Application Command Contract| W
     ID -->|Principal / Policy Contract| K
@@ -69,7 +70,7 @@ flowchart TB
 
 ### Why Software Knowledge (Track B) Is a Separate Bounded Context
 Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather than a sub-context inside Knowledge because:
-1. Its ubiquitous language (`Repository`, `CommitSha`, `CodeSymbol`, `ApiOperation`, `ServiceNode`, `ServiceEdge`, `BlastRadius`) is fundamentally different from engineering document control (`Drawing`, `TitleBlock`, `RevisionGroup`, `Certificate`, `ReviewItem`).
+1. Its ubiquitous language (`Repository`, `CommitSha`, `CodeSymbol`, `ApiOperation`, `NodeAssertion`, `GraphEdge`, `BlastRadius`) is fundamentally different from engineering document control (`Drawing`, `TitleBlock`, `RevisionGroup`, `Certificate`, `ReviewItem`).
 2. Its sync lifecycle (Git commit-diff incremental sync, AST symbol extraction, dependency graph rebuilding) does not share invariants with engineering document ingestion or human metadata review.
 3. Keeping it separate prevents `Knowledge` aggregates from accumulating software-only state while letting both contexts feed `Retrieval` uniformly via index projections (`docs`, `code`, `api_specs`) and integration events.
 
@@ -94,7 +95,7 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 | **AuditEntry** | Audit | Append-only, hash-chained record linking to the previous entry's SHA-256 hash to provide tamper evidence. |
 | **EvalRun** | Evaluation | Automated quality measurement run against a golden dataset computing faithfulness, recall, citation precision, and metadata accuracy. |
 | **Repository** | Software Knowledge | Tracked Git repository with commit sync cursor, branch, and repository-level ACL mapping. |
-| **ServiceGraph** | Software Knowledge | Directed dependency graph of `ServiceNode` and `ServiceEdge` entries (HTTP, gRPC, messaging, DB) supporting GraphRAG and blast-radius analysis. |
+| **ServiceGraph** | Software Knowledge | Directed dependency graph of canonical nodes (services, endpoints, channels, events, schemas, datastores), repository-owned `NodeAssertion`s, and `GraphEdge`s (HTTP, gRPC, AMQP/Kafka, SQL) supporting GraphRAG and blast-radius analysis. An edge `from → to` means `from` depends on `to`; impact follows edges upstream. |
 
 ---
 
@@ -116,7 +117,7 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 | `DataSubjectRequest` | **Confirmed Aggregate Root (M11)** | Identity & Access | Tracks GDPR-style DSR `Export` / `Delete` lifecycle and authorization invariants (self-service or audited `Admin`); coordinates cross-context deletion/redaction via the M6 outbox without breaking the audit chain. |
 | `EvalRun` | **Confirmed Aggregate Root** | Evaluation | Owns its `EvalResult` items and threshold pass/fail verdict for a golden dataset run. |
 | `Repository` | **Confirmed Aggregate Root** | Software Knowledge | Owns Git sync cursor (`LastSyncedCommit`), branch, and repo ACL mapping (M8). |
-| `ServiceNode` / `ServiceEdge` | **Confirmed Aggregate Root (`ServiceNode` with outgoing edges)** | Software Knowledge | Keeps graph mutations bounded per service node while allowing recursive/AGE blast-radius queries on the read side (M10). |
+| `RepositoryGraphSlice` | **Confirmed Aggregate Root** | Software Knowledge | One repository's graph contribution at one commit (node assertions + edges). Repository-scoped writes avoid contention on shared canonical nodes; blast radius is read with recursive SQL CTEs (M10, [ADR 0014](adr/0014-postgres-service-graph-and-graphrag.md)). |
 
 ---
 
@@ -142,8 +143,10 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
   - `DocumentMetadataProjection` (M3): owned by Retrieval; stores document type, source, revision status, ACL, and type-specific metadata fields required for `FR-RET-3` filters and `FR-RET-6` structured queries, updated atomically with Knowledge under Decision X1 so Retrieval never joins into Knowledge tables.
   - `IndexProfile` (M0/M1/M3/M8/M9): VO holding model, dimensions, FTS config, chunking budget, and hybrid weights (`docs`, `code`, `api_specs`).
   - `QueryRoutingPlan` (M3 seam, M9 full): VO selecting target profiles, metadata filters, and structured-vs-hybrid execution.
-- **Public Application Contracts & Services:** `IRetrievalProjectionWriter` (public Application contract invoked by Knowledge inside the shared UoW transaction under Decision X1 for atomic chunk + metadata projection replace, ACL sync, revision-status flip, and removal), `IHybridSearchReadStore` (Dapper/raw SQL), `IMetadataQueryReadStore` (allow-listed parameterized Dapper query against Retrieval's `DocumentMetadataProjection`), `IReranker`, `IQueryRouter`.
-- **Queries:** `HybridSearchQuery` (M3), `StructuredMetadataQuery` (M3), `RouteQueryCommand`/`Query` (M9), `GraphAugmentedSearchQuery` (M10).
+  - `RoutingReason` (M9): enum recording why a plan was chosen (`ManualOverride`, `StructuredMetadata`, `ApiIntent`, `EventIntent`, `RpcIntent`, `CodeIntent`, `DocsIntent`, `MixedIntent`, `LlmClassified`, `Fallback`).
+  - **M9 router:** `RuleAndLlmQueryRouter` (`IQueryRouter`) applies manual chat `scopes` first, then deterministic rules; optional LLM classification (`Hemou:Retrieval:Router:EnableLlmClassification`) is off by default and falls back to configured default profiles. Each routed profile runs as a separate ACL-pre-filtered hybrid branch with its own embeddings, fused with rank-only RRF (ADR 0013).
+- **Public Application Contracts & Services:** `IRetrievalProjectionWriter` (public Application contract invoked by Knowledge inside the shared UoW transaction under Decision X1 for atomic chunk + metadata projection replace, ACL sync, revision-status flip, and removal), `IHybridSearchReadStore` (Dapper/raw SQL), `IMetadataQueryReadStore` (allow-listed parameterized Dapper query against Retrieval's `DocumentMetadataProjection`), `IReranker`, `IQueryRouter`, `IGraphRagExpander` (M10; reads the graph only through `IServiceGraphReadService`).
+- **Queries:** `HybridSearchQuery` (M3), `StructuredMetadataQuery` (M3), `RouteQueryCommand`/`Query` (M9). M10 GraphRAG expansion runs inside chat retrieval for `ImpactIntent` questions rather than as a separate query.
 
 ### 5.3 Conversation Context (`M0` baseline, `M3`, `M4`, `M6`)
 - **Aggregates:**
@@ -189,9 +192,17 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 
 ### 5.8 Software Knowledge Context — Track B (`M8`, `M9`, `M10`)
 - **Aggregates:**
-  - `Repository` (M8): root `Repository`; VOs: `RepositoryId`, `GitRemoteUrl`, `BranchName`, `CommitSha`, `AccessControlList`. **Invariants:** incremental sync advances `LastSyncedCommit` only after atomic symbol indexing succeeds; ACL is non-empty.
-  - `ApiContract` (M9): root `ApiContract`; child entities: `ApiOperation`, `ApiEvent`, `ApiSchema`; VOs: `ContractFormat` (`OpenApi`, `AsyncApi`, `Protobuf`), `ContractVersion`. **Invariants:** parsed strictly without executing external `$ref` network calls.
-  - `ServiceNode` (M10): root `ServiceNode`; child entities: `ServiceEdge` (direction, protocol: `Http`/`Grpc`/`Messaging`/`Database`, contract ref); VOs: `ServiceName`, `EdgeKind`. **Invariants:** no self-duplicate identical edges; edges carry source evidence provenance.
-- **Integration Events:** `CodeSymbolsIndexed` (M8 → Retrieval `code` profile), `ApiContractsIndexed` (M9 → Retrieval `api_specs` profile), `ServiceGraphUpdated` (M10 → Retrieval GraphRAG).
-- **Commands / Queries:** `SyncGitRepositoryCommand` (M8), `IngestApiContractCommand` (M9), `RebuildServiceGraphCommand` (M10); `GetBlastRadiusQuery` (M10, recursive SQL / AGE read handler), `ListRepositoriesQuery` (M8), `ListApiOperationsQuery` (M9).
-- **Repositories:** `IRepositoryStore`, `IApiContractRepository`, `IServiceNodeRepository`.
+  - `Repository` (M8): root `Repository`; VOs: `RepoId`, `RemoteUrl`, `Branch`, `CommitSha`, `AclFingerprint`, `AccessControlList`. **Invariants:** incremental sync advances `LastSyncedCommitSha` only after indexing succeeds; detects ACL-only changes separately from commits without re-embedding; never exposes raw Git credentials.
+  - `CodeUnit` (M8): root `CodeUnit`; VOs: `CodeUnitId`, `RepositoryId`, `RelativePath`, `Language`, `FileHash`, `SymbolDescriptor` (`SymbolKind`, `FullyQualifiedName`, `Signature`, `LineRange`, `DocComment`). **Invariants:** `LineRange` requires `StartLine >= 1` and `StartLine <= EndLine`; strictly inherits `Repository.AccessControlList`.
+  - `ApiContract` (M9): root `ApiContract`; VOs: `ApiContractId`, `ContractKind` (`OpenApi`, `AsyncApi`, `Protobuf`), `ContractVersion`, `DependencyFingerprint`, `ApiContractDefinition`, `SecuritySchemeDefinition` (`SecuritySchemeType`: apiKey, http basic/bearer, oauth2 with scopes, openIdConnect, mutualTLS), `ApiOperationDescriptor` (`ApiOperationKind`: `HttpEndpoint`, `AsyncChannel`, `RpcMethod`, `MessageSchema`), `EffectiveAuthRequirement` (`AuthRequirementKind`: `Unknown`, `Anonymous`, `Requirements` as OR of `AuthRequirementAlternative` AND-groups of `AuthSchemeRequirement` with scopes), `AccessControlList`. **Invariants:** parsed only from the immutable commit snapshot (`ImmutableSnapshotRefResolver`: no URIs, absolute/UNC paths, or symlink escapes; bounded size/depth/time); missing security declarations are `Unknown` and never `Anonymous` (only an explicit `security: []` is anonymous); re-indexed only when `FileHash` or `DependencyFingerprint` changes; strictly inherits `Repository.AccessControlList` (ACL-only changes do not re-embed).
+  - `RepositoryGraphSlice` (M10): root `RepositoryGraphSlice` (one repository at one commit); entities: `NodeAssertion` (canonical key, node kind, display name, `GraphProvenance` `Declared`/`Inferred`/`Unresolved`, confidence, evidence), `GraphEdge` (from/to canonical keys, `GraphEdgeKind` `Calls`/`Publishes`/`Consumes`/`OwnsEndpoint`/`OwnsSchema`/`UsesPayloadSchema`/`ReadsWrites`, `GraphProtocol` `http`/`grpc`/`amqp`/`kafka`/`sql`/`other`); VOs: `CanonicalNodeKey`, `EvidenceLocator` (repository, path, line range, commit SHA). Canonical identity lives in `service_nodes` rows shared across repositories. **Invariants:** nodes merge only on an identical canonical key or configured alias; one assertion per key (declared > inferred > unresolved) and one edge per (from, to, kind, protocol); no self-loops; every edge carries commit-pinned evidence; a write is applied only if its `acl_version` is not older than the stored slice, and a removal leaves a tombstone.
+- **Integration Events:** `CodeUnitIndexedV1`, `CodeUnitRemovedV1`, `RepositoryAclChangedV1` (M8 → Retrieval `code` profile), `ApiContractIndexedV1`, `ApiContractRemovedV1`, `ApiContractAclChangedV1` (M9 → Retrieval `api_specs` profile via outbox). M10 adds no integration event: Retrieval GraphRAG reads the graph live through the public `IServiceGraphReadService` contract.
+- **Commands / Queries:** `SyncRepositoryCommand` (M8), `SyncRepositoryContractsCommand` (M9), `RebuildRepositoryGraphSliceCommand` (M10); `ListRepositoriesQuery` (M8), `SearchCodeSymbolsQuery` (M8), `GetCodeSnapshotSourceQuery` (M8), `ListApiContractsQuery`, `GetApiContractQuery` (M9); `IServiceGraphReadService` (M10: `SearchNodesAsync`, `GetImpactAsync` via bounded recursive SQL CTE with per-hop ACL, `GetEdgeEvidenceAsync`, `GetLimits`).
+- **Repositories:** `IRepositoryStore`, `ICodeUnitRepository`, `IApiContractRepository`, `IServiceGraphRepository` (M10, Dapper, per-repository advisory lock).
+
+### 5.9 External AI Ingestion Governance (`M12`)
+- **Domain Value Objects & Policies:**
+  - `DataClassification` (`Public` | `Internal` | `Confidential` | `Restricted`, default `Internal`) on `admin_sources`, inherited by ingested documents.
+  - `ExternalAiEgressPolicy`: evaluates `(source, provider, stage, hasLocalFallback, dimensionsMatch)` → `Allow` | `FallbackLocal` | `Deny(reason)`. External egress is allowed only when `allow_external_ai_egress = true` and classification is `Public` or `Internal`.
+  - `RedactedSecret`: non-leaking secret wrapper (`ToString()` → `"***"`) resolved from `env:NAME` or `file:NAME` via `ISecretResolver`.
+- **Integration Events:** `ExternalAiIngestionAuditedV1` (provider ID/kind, model, stage, source, document ID, token counts, latency, outcome/denial reason; zero prompts, keys, or query strings).

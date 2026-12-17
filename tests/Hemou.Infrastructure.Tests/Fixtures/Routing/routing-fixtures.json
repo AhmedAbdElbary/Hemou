@@ -1,0 +1,253 @@
+[
+  {
+    "id": "impact-what-breaks-if-event-changes",
+    "query": "What breaks if I change the OrderPlaced event?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-blast-radius",
+    "query": "What is the blast radius of changing order.placed?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-who-consumes",
+    "query": "Who consumes order.placed?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-affected-services-restricted-to-permitted",
+    "query": "Which affected services would need a redeploy?",
+    "defaultProfiles": [ "docs", "api_specs" ],
+    "expected": { "profiles": [ "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-manual-override-wins",
+    "query": "Who depends on billing-service?",
+    "scopes": [ "docs" ],
+    "expected": { "profiles": [ "docs" ], "reason": "ManualOverride" }
+  },
+  {
+    "id": "structured-certificates-60-days",
+    "query": "Which certificates expire in the next 60 days?",
+    "expected": {
+      "profiles": [ "docs" ],
+      "reason": "StructuredMetadata",
+      "useStructuredQuery": true,
+      "typedFilter": { "documentType": "Certificate" },
+      "structuredPredicates": [ { "field": "expiry_date", "operator": "WithinDays", "value": "60" } ]
+    }
+  },
+  {
+    "id": "structured-certificates-default-window-keeps-source-and-superseded",
+    "query": "Show certificates expiring soon",
+    "filter": { "source": "vendor-a", "includeSuperseded": true },
+    "expected": {
+      "profiles": [ "docs" ],
+      "reason": "StructuredMetadata",
+      "useStructuredQuery": true,
+      "typedFilter": { "documentType": "Certificate", "source": "vendor-a", "includeSuperseded": true },
+      "structuredPredicates": [ { "field": "expiry_date", "operator": "WithinDays", "value": "30" } ]
+    }
+  },
+  {
+    "id": "structured-certificate-expiry-within-7-days",
+    "query": "certificate expiry within 7 days",
+    "expected": {
+      "profiles": [ "docs" ],
+      "reason": "StructuredMetadata",
+      "useStructuredQuery": true,
+      "typedFilter": { "documentType": "Certificate" },
+      "structuredPredicates": [ { "field": "expiry_date", "operator": "WithinDays", "value": "7" } ]
+    }
+  },
+  {
+    "id": "api-http-method-and-path",
+    "query": "What does POST /api/v1/orders return?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "ApiIntent" }
+  },
+  {
+    "id": "api-endpoint-keyword",
+    "query": "Which endpoint creates a shipment?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "ApiIntent" }
+  },
+  {
+    "id": "api-operation-id",
+    "query": "What is the operationId for listing invoices?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "ApiIntent" }
+  },
+  {
+    "id": "api-openapi-payload-schema",
+    "query": "Describe the payload schema for refunds in the OpenAPI spec",
+    "expected": { "profiles": [ "api_specs" ], "reason": "ApiIntent" }
+  },
+  {
+    "id": "api-swagger",
+    "query": "Where is the swagger file for the billing service?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "ApiIntent" }
+  },
+  {
+    "id": "api-endpoint-plus-implementation",
+    "query": "How is POST /api/v1/orders validated by the handler implementation?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "MixedIntent" }
+  },
+  {
+    "id": "event-published",
+    "query": "Which events are published when an order ships?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "EventIntent" }
+  },
+  {
+    "id": "event-dotted-topic-subscribers",
+    "query": "Who subscribes to order.created?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "EventIntent" }
+  },
+  {
+    "id": "event-dotted-topic-only",
+    "query": "What fields are in payments.refund.completed?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "EventIntent" }
+  },
+  {
+    "id": "event-asyncapi-channels",
+    "query": "List the AsyncAPI channels for inventory",
+    "expected": { "profiles": [ "api_specs" ], "reason": "EventIntent" }
+  },
+  {
+    "id": "event-plus-consumer-handler",
+    "query": "Which handler consumes order.created?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "MixedIntent" }
+  },
+  {
+    "id": "rpc-grpc-service",
+    "query": "Which gRPC service exposes GetCustomer?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "RpcIntent" }
+  },
+  {
+    "id": "rpc-protobuf-message",
+    "query": "Show the protobuf message ChargeRequest",
+    "expected": { "profiles": [ "api_specs" ], "reason": "RpcIntent" }
+  },
+  {
+    "id": "rpc-proto-file",
+    "query": "What does the shipping .proto define?",
+    "expected": { "profiles": [ "api_specs" ], "reason": "RpcIntent" }
+  },
+  {
+    "id": "code-class",
+    "query": "Where is the OrderService class defined?",
+    "expected": { "profiles": [ "code" ], "reason": "CodeIntent" }
+  },
+  {
+    "id": "code-call-expression",
+    "query": "Explain what CalculateDiscount() does",
+    "expected": { "profiles": [ "code" ], "reason": "CodeIntent" }
+  },
+  {
+    "id": "code-file-extension",
+    "query": "What does InvoiceRepository.cs do?",
+    "expected": { "profiles": [ "code" ], "reason": "CodeIntent" }
+  },
+  {
+    "id": "code-camel-case-identifier",
+    "query": "How does PaymentGateway retry failed charges?",
+    "expected": { "profiles": [ "code" ], "reason": "CodeIntent" }
+  },
+  {
+    "id": "docs-policy",
+    "query": "What is the travel expense policy?",
+    "expected": { "profiles": [ "docs" ], "reason": "DocsIntent" }
+  },
+  {
+    "id": "docs-clause-revision",
+    "query": "Summarize clause 4.2 of the quality manual revision C",
+    "expected": { "profiles": [ "docs" ], "reason": "DocsIntent" }
+  },
+  {
+    "id": "docs-procedure-typed-filter-passthrough",
+    "query": "What is the onboarding procedure for contractors?",
+    "filter": { "documentType": "Procedure", "source": "hr" },
+    "expected": {
+      "profiles": [ "docs" ],
+      "reason": "DocsIntent",
+      "typedFilter": { "documentType": "Procedure", "source": "hr" }
+    }
+  },
+  {
+    "id": "mixed-embedding-profiles-docs-and-code",
+    "query": "Which policy document governs how the OrderController validates refunds?",
+    "expected": { "profiles": [ "docs", "code" ], "reason": "MixedIntent" }
+  },
+  {
+    "id": "ambiguous-falls-back-to-all-profiles",
+    "query": "Tell me about refunds",
+    "expected": { "profiles": [ "docs", "code", "api_specs" ], "reason": "Fallback" }
+  },
+  {
+    "id": "ambiguous-abbreviation-is-not-a-topic",
+    "query": "e.g. how do I reset my password?",
+    "expected": { "profiles": [ "docs", "code", "api_specs" ], "reason": "Fallback" }
+  },
+  {
+    "id": "auto-scope-behaves-like-no-override",
+    "query": "What is the travel expense policy?",
+    "scopes": [ "auto", "code" ],
+    "expected": { "profiles": [ "docs" ], "reason": "DocsIntent" }
+  },
+  {
+    "id": "manual-override-single",
+    "query": "Tell me about refunds",
+    "scopes": [ "code" ],
+    "expected": { "profiles": [ "code" ], "reason": "ManualOverride" }
+  },
+  {
+    "id": "manual-override-multi-keeps-order",
+    "query": "Which events are published when an order ships?",
+    "scopes": [ "docs", "api_specs" ],
+    "filter": { "documentType": "Policy" },
+    "expected": {
+      "profiles": [ "docs", "api_specs" ],
+      "reason": "ManualOverride",
+      "typedFilter": { "documentType": "Policy" }
+    }
+  },
+  {
+    "id": "manual-override-normalizes-case-and-duplicates",
+    "query": "Tell me about refunds",
+    "scopes": [ " Code ", "code" ],
+    "expected": { "profiles": [ "code" ], "reason": "ManualOverride" }
+  },
+  {
+    "id": "manual-docs-override-keeps-structured-metadata",
+    "query": "Which certificates expire in the next 14 days?",
+    "scopes": [ "docs" ],
+    "expected": {
+      "profiles": [ "docs" ],
+      "reason": "ManualOverride",
+      "useStructuredQuery": true,
+      "typedFilter": { "documentType": "Certificate" },
+      "structuredPredicates": [ { "field": "expiry_date", "operator": "WithinDays", "value": "14" } ]
+    }
+  },
+  {
+    "id": "manual-code-override-disables-structured-metadata",
+    "query": "Which certificates expire in the next 14 days?",
+    "scopes": [ "code" ],
+    "expected": { "profiles": [ "code" ], "reason": "ManualOverride" }
+  },
+  {
+    "id": "restricted-defaults-fallback-when-intent-not-permitted",
+    "query": "Which events are published when an order ships?",
+    "defaultProfiles": [ "docs", "code" ],
+    "expected": { "profiles": [ "docs", "code" ], "reason": "Fallback" }
+  },
+  {
+    "id": "restricted-defaults-skip-structured-without-docs",
+    "query": "Which certificates expire in the next 60 days?",
+    "defaultProfiles": [ "api_specs" ],
+    "expected": { "profiles": [ "api_specs" ], "reason": "Fallback" }
+  },
+  {
+    "id": "unconfigured-index-profiles-are-not-permitted",
+    "query": "Tell me about refunds",
+    "configuredProfiles": [ "docs" ],
+    "expected": { "profiles": [ "docs" ], "reason": "Fallback" }
+  }
+]
