@@ -39,14 +39,22 @@ public static class ApprovalEndpoints
 
         app.MapPost("/api/approvals/{id:guid}/decision", async (
             Guid id,
-            DecideApprovalHttpRequest request,
+            DecideApprovalHttpRequest? request,
             IMediator mediator,
             CancellationToken ct) =>
         {
+            if (request is null || request.Action is null || !Enum.IsDefined(request.Action.Value))
+            {
+                return Results.Problem(
+                    title: "Bad Request",
+                    detail: "A valid approval decision action is required.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
             var result = await mediator.Send(
                 new DecideApprovalCommand(
                     id,
-                    request.Action,
+                    request.Action.Value,
                     request.ExpectedRowVersion,
                     request.ExpectedPayloadHash,
                     request.EditedArgsJson,

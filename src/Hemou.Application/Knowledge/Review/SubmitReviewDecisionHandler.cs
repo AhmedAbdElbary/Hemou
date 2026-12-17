@@ -31,6 +31,9 @@ public sealed class SubmitReviewDecisionHandler(
         SubmitReviewDecisionCommand command,
         CancellationToken cancellationToken)
     {
+        if (!Enum.IsDefined(command.Decision))
+            return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.InvalidDecision", "A valid review decision is required."));
+
         if (command.CallerPrincipals.Count == 0)
             return Result.Failure<ReviewItemDto>(new DomainError("ReviewItem.NotFound", "Review item was not found."));
 

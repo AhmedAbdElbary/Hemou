@@ -402,6 +402,73 @@ public sealed class ReviewAndDocumentIntelligenceEndpointsTests(ApiPostgresFixtu
     }
 
     [Fact]
+    public async Task SubmitReviewDecision_RejectsOmittedOrUndefinedDecision_With400_AndLeavesItemPending()
+    {
+        var corpusDir = Path.Combine(_tempRoot, "invalid-review-decision");
+        Directory.CreateDirectory(corpusDir);
+
+        var dwgGen = new DrawingPdfGenerator();
+        var dwgPath = Path.Combine(corpusDir, "dwg.pdf");
+        await File.WriteAllBytesAsync(dwgPath, dwgGen.Generate(
+            TitleBlockTemplateSpec.IsoA3Standard,
+            new Dictionary<string, string> { ["drawing_number"] = $"4444-ME-DWG-{Random.Shared.Next(100, 999)}", ["revision"] = "BAD-REV", ["drawing_title"] = "Invalid Enum Test" },
+            ["1. Note."], ["1 | P-101 | Pump | 1 | SS"], ["BAD-REV | 2026-01-01 | Init | J.S."]));
+
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        using var factory = CreateConfiguredFactory(["group:engineering"], new Dictionary<string, string?>());
+        using var client = CreateDocControllerClient(factory);
+
+        Guid reviewId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var svc = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+            await uow.BeginAsync();
+            var docId = (await svc.IngestFileAsync(
+                new IngestFileItem("dwg.pdf", "dwg.pdf", () => File.OpenRead(dwgPath)),
+                new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, corpusDir, "docs", ["group:engineering"]))).DocumentId!.Value;
+            await uow.SaveChangesAsync();
+            await uow.CommitAsync();
+
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            reviewId = await conn.ExecuteScalarAsync<Guid>(
+                "SELECT id FROM knowledge.review_items WHERE document_id = @id LIMIT 1;",
+                new { id = docId });
+        }
+
+        foreach (var rawJson in new[] { "{}", """{"decision":null}""", """{"decision":99}""" })
+        {
+            using var content = new StringContent(rawJson, System.Text.Encoding.UTF8, "application/json");
+            using var resp = await client.PostAsync($"/api/review/items/{reviewId}/decision", content);
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        }
+
+        // Handler also fails closed when invoked directly via Mediator with an undefined enum value.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var mediator = scope.ServiceProvider.GetRequiredService<Mediator.IMediator>();
+            var handlerResult = await mediator.Send(new SubmitReviewDecisionCommand(
+                reviewId,
+                (ReviewDecision)99,
+                "user:doccontrol-1",
+                null,
+                null,
+                null,
+                ["group:engineering"]));
+            Assert.True(handlerResult.IsFailure);
+            Assert.Equal("ReviewItem.InvalidDecision", handlerResult.Error.Code);
+
+            var connFactory = scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>();
+            await using var conn = await connFactory.OpenConnectionAsync();
+            var status = await conn.ExecuteScalarAsync<string>(
+                "SELECT status FROM knowledge.review_items WHERE id = @id;",
+                new { id = reviewId });
+            Assert.Equal("Pending", status);
+        }
+    }
+
+    [Fact]
     public async Task SubmitReviewDecision_WhenProjectionWriterThrows_RollsBackReviewItemFieldAndChunks()
     {
         var corpusDir = Path.Combine(_tempRoot, "rollback-decision");

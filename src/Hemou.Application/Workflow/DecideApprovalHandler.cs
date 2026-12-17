@@ -36,6 +36,13 @@ public sealed class DecideApprovalHandler(
         DecideApprovalCommand command,
         CancellationToken cancellationToken)
     {
+        if (!Enum.IsDefined(command.Action))
+        {
+            return Result.Failure<DecideApprovalOutcomeDto>(new DomainError(
+                "workflow.invalid_action",
+                "A valid approval decision action is required."));
+        }
+
         var user = currentUserAccessor.GetCurrentCallerIdentity();
         if (user is null)
         {
