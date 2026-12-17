@@ -20,7 +20,7 @@
     "@angular/compiler": "^21.2.0",
     "@angular/core": "^21.2.0",
     "@angular/forms": "^21.2.0",
-    "@angular/platform-browser": "^21.2.0",
+    "@angular/platform-browser": "^22.3.3",
     "@angular/router": "^21.2.0",
     "angular-auth-oidc-client": "^22.0.3",
     "cytoscape": "^3.35.1",
