@@ -23,7 +23,7 @@
 | **Automated Verification** | **1,113** passing .NET tests across 8 non-performance assemblies (plus [`Hemou.Performance.Tests`](tests/Hemou.Performance.Tests/) & **4** JMeter load plans), **120** Angular Vitest tests across **39** spec files, **11** Playwright E2E tests across **10** spec files, **76**-question [golden eval dataset](eval/golden-dataset.json) (`v1.2.0`) with deterministic CI `eval-smoke` gate, and 6-job [CI pipeline](.github/workflows/ci.yml) verified on `v1.1.1`. |
 | **Data & Retrieval** | Open file-type model with SHA-256 content-addressed blobs (Local FS / SeaweedFS S3), isolated out-of-process `Hemou.ParseWorker` + optional Tesseract OCR, atomic Knowledge→Retrieval revision sync (Decision X1), SQL ACL-pre-filtered `pgvector` partial HNSW + Postgres FTS + RRF (`k=60`) + ONNX cross-encoder reranking with inline citations & abstention. |
 | **Track B Software Intelligence** | Bounded hardened `git` sync, syntax-only Roslyn (`C#`) + `TreeSitter.DotNet` (`TS`/`JS`/`Python`/`Go`) AST indexing (`/code`), OpenAPI 3.0/3.1 + AsyncAPI 2.x/3.x + Protobuf contract parsing with deterministic-first query router (`/contracts`), and PostgreSQL recursive-CTE Service Dependency Graph & GraphRAG (`/impact`). |
-| **Production & External AI Governance** | Digest-pinned non-root read-only containers, cap-free Caddy TLS 1.2/1.3, permissive OTel/Prometheus/Alertmanager/Aspire observability, DR/PITR/chaos [runbooks](docs/runbooks/), **M12** per-stage External AI ingestion (connect-time SSRF guard & always-on PII redactor), and **O1 A1** Runtime Role Split (`All`, `Api`, `Worker`) + Postgres `LISTEN/NOTIFY` backplane. |
+| **Production & External AI Governance** | Non-root read-only containers (digest-pinned third-party base images), cap-free Caddy TLS 1.2/1.3, permissive OTel/Prometheus/Alertmanager/Aspire observability, DR/PITR/chaos [runbooks](docs/runbooks/), **M12** per-stage External AI ingestion (connect-time SSRF guard & always-on PII redactor), and **O1 A1** Runtime Role Split (`All`, `Api`, `Worker`) + Postgres `LISTEN/NOTIFY` backplane. |
 
 ---
 
@@ -94,7 +94,7 @@ flowchart TB
 - **Service Dependency Graph & GraphRAG (`/impact`):** Static extraction of services, HTTP/gRPC endpoints, AMQP/Kafka channels/events, schemas, and datastores into per-repository graph slices with `declared`/`inferred`/`unresolved` provenance and commit-pinned evidence. Bounded PostgreSQL `WITH RECURSIVE` traversal enforces per-hop ACLs, cycle guards, depth/node/edge/timeout caps, and explicit truncation, feeding GraphRAG impact queries and the lazy-loaded Cytoscape.js **Impact Explorer**.
 
 ### Pillar 4 — Production Operations, External AI Governance & Runtime Split
-- **Hardened Production Operations:** Identical digest-pinned, non-root, read-only-root-FS images across local and production Compose (`cap_drop: ALL`, memory caps); cap-free Caddy TLS 1.2/1.3 reverse proxy with HSTS; fail-fast `ProductionConfigStartupValidator`, `DatabasePreflightChecker`, and DbUp pre-migration backup gate; permissive observability stack (OTel Collector, Prometheus, Alertmanager, Aspire Dashboard) with tested SLO alert rules; backup/restore, PITR, DR, chaos scripts (`scripts/ops/`), and Apache JMeter load plans (`tests/Hemou.LoadTests/`).
+- **Hardened Production Operations:** Identical non-root, read-only-root-FS application images built from digest-pinned third-party base images across local and production Compose (`cap_drop: ALL`, memory caps); cap-free Caddy TLS 1.2/1.3 reverse proxy with HSTS; fail-fast `ProductionConfigStartupValidator`, `DatabasePreflightChecker`, and DbUp pre-migration backup gate; permissive observability stack (OTel Collector, Prometheus, Alertmanager, Aspire Dashboard) with tested SLO alert rules; backup/restore, PITR, DR, chaos scripts (`scripts/ops/`), and Apache JMeter load plans (`tests/Hemou.LoadTests/`).
 - **M12 External AI Ingestion & Egress Governance:** Per-profile, per-stage (`Embedding`, `Extraction`, `Ocr`) routing between local Ollama and external API-key providers (OpenAI, Azure OpenAI, OpenAI-compatible, external HTTP OCR) with default-deny source classification (`Public`/`Internal` opt-in; `Confidential`/`Restricted` rejected), `env:`/`file:` reference-only secrets (`RedactedSecret`), connect-time IP re-validation (`SocketsHttpHandler.ConnectCallback`) against SSRF/DNS rebinding, always-on pre-egress `ExternalEgressPiiRedactor`, embedding-dimension guards, and durable pre-egress outbox auditing.
 - **O1 A1 Runtime Role Split & Postgres Backplane:** `Hemou:Runtime:Role` (`All` | `Api` | `Worker`) enables independent horizontal scaling of stateless HTTP/SSE API replicas and background workers without adding Redis or RabbitMQ. A PostgreSQL `LISTEN/NOTIFY` backplane relays Worker→API approval SSE events (`hemou_approval_events`) across split roles and handles fail-closed retrieval cache invalidation (`hemou_cache_epoch`, with optional retrieval caching currently gated to `Role=All`), while `FOR UPDATE SKIP LOCKED` and host advisory leases coordinate jobs and workflow dispatches.
 
@@ -111,13 +111,13 @@ flowchart TB
 | **Admin, Audit, Eval & Health** | `/api/admin/*` (sources, jobs/retry, formats, types, profiles, AI providers + `POST /api/admin/ai-providers/{id}/test-connection`, `PUT /api/admin/index-profiles/{name}/providers`, `PUT /api/admin/sources/{name}/external-egress`, `GET /api/admin/access-review`), `GET /api/audit`, `POST /api/eval/runs`, `GET /api/health`, `GET /api/health/ai` |
 
 ```bash
-# Enable Apache-2.0 SeaweedFS S3-compatible blob store
+# Start optional Apache-2.0 SeaweedFS S3 service (configure Hemou:BlobStore:Provider=S3 to use it)
 docker compose -f docker-compose.yml -f docker-compose.local.yml --profile s3 up -d
 
-# Enable isolated concurrency-1 Tesseract OCR worker (off by default for 4.8 GB RAM budget)
+# Start optional isolated concurrency-1 Tesseract OCR service (set Hemou:Ocr:Enabled=true to activate; off by default for 4.8 GB RAM budget)
 docker compose -f docker-compose.yml -f docker-compose.local.yml --profile ocr up -d
 
-# Enable permissive observability stack (OTel Collector, Prometheus, Alertmanager, Aspire Dashboard)
+# Start optional permissive observability stack (OTel Collector, Prometheus, Alertmanager, Aspire Dashboard)
 docker compose -f docker-compose.yml -f docker-compose.local.yml --profile observability up -d
 ```
 
@@ -156,7 +156,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml --profile obser
 
 ## Quick Start
 
-> **Prerequisites:** .NET 10 SDK and Docker Engine / Docker Desktop with ~4.8 GB RAM allocated for CPU-only local models (plus `python3` if running `scripts/demo.sh`).
+> **Prerequisites:** .NET 10 SDK and Docker Engine / Docker Desktop with ~4.8 GB RAM allocated for CPU-only local models (plus `curl` and `python3` if running `scripts/demo.sh`).
 
 ### 3-Command Local Stack
 
