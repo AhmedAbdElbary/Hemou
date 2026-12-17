@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using Hemou.Api.Tests.Fakes;
 using Hemou.Application.Identity.Contracts;
@@ -10,6 +11,7 @@ using Hemou.Application.Workflow;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Workflow;
 using Hemou.SharedKernel;
+using Mediator;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
@@ -106,6 +108,59 @@ public sealed class ApprovalLeaseStatusMappingTests
         var body = await response.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(body);
         Assert.Equal(expectedCode, doc.RootElement.GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"action":null,"expectedRowVersion":0,"expectedPayloadHash":"ignored"}""")]
+    [InlineData("""{"action":99,"expectedRowVersion":0,"expectedPayloadHash":"ignored"}""")]
+    public async Task DecideApprovalEndpoint_RejectsOmittedOrUndefinedAction_With400_AndNeverExecutesWriteTool(string rawJsonBody)
+    {
+        var approval = CreatePendingApproval();
+        var executor = new CountingWriteToolExecutor(approval.Diff);
+
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(b =>
+        {
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IApprovalRequestRepository>();
+                services.RemoveAll<IDocumentAclChecker>();
+                services.RemoveAll<IWriteToolExecutor>();
+                services.AddSingleton<IApprovalRequestRepository>(new SingleApprovalRepository(approval));
+                services.AddSingleton<IDocumentAclChecker>(new AllowAllAclChecker());
+                services.AddSingleton<IWriteToolExecutor>(executor);
+            });
+        });
+
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            IssueApproverToken("approver-1", "changerequests:read changerequests:write"));
+
+        var body = rawJsonBody
+            .Replace("\"expectedRowVersion\":0", $"\"expectedRowVersion\":{approval.RowVersion}", StringComparison.Ordinal)
+            .Replace("\"ignored\"", JsonSerializer.Serialize(approval.PayloadHash), StringComparison.Ordinal);
+
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        using var response = await client.PostAsync($"/api/approvals/{approval.Id.Value}/decision", content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, executor.ExecuteCalls);
+        Assert.Equal(0, executor.BuildDiffCalls);
+        Assert.Equal(ApprovalStatus.Pending, approval.Status);
+
+        // Handler also fails closed when invoked directly via Mediator with an undefined enum value.
+        using var scope = factory.Services.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var handlerResult = await mediator.Send(new DecideApprovalCommand(
+            approval.Id.Value,
+            (ApprovalDecisionAction)99,
+            approval.RowVersion,
+            approval.PayloadHash));
+        Assert.True(handlerResult.IsFailure);
+        Assert.Equal("workflow.invalid_action", handlerResult.Error.Code);
+        Assert.Equal(ApprovalStatus.Pending, approval.Status);
     }
 
     private static ApprovalRequest CreatePendingApproval()
@@ -220,5 +275,30 @@ public sealed class ApprovalLeaseStatusMappingTests
             string resolvedUserToken,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("Should not execute when lease was not acquired.");
+    }
+
+    private sealed class CountingWriteToolExecutor(ActionDiff diff) : IWriteToolExecutor
+    {
+        public int BuildDiffCalls { get; private set; }
+        public int ExecuteCalls { get; private set; }
+
+        public Task<Result<ActionDiff>> BuildDiffAsync(
+            string toolName,
+            string validatedArgsJson,
+            string resolvedUserToken,
+            CancellationToken cancellationToken = default)
+        {
+            BuildDiffCalls++;
+            return Task.FromResult(Result.Success(diff));
+        }
+
+        public Task<Result<WriteToolExecutionResult>> ExecuteApprovedAsync(
+            ApprovalRequest approval,
+            string resolvedUserToken,
+            CancellationToken cancellationToken = default)
+        {
+            ExecuteCalls++;
+            throw new NotSupportedException("Write tool must never execute for invalid approval actions.");
+        }
     }
 }

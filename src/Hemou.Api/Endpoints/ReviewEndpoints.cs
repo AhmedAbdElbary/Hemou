@@ -28,11 +28,19 @@ public static class ReviewEndpoints
 
         group.MapPost("/{id:guid}/decision", async (
             Guid id,
-            SubmitReviewDecisionRequest request,
+            SubmitReviewDecisionRequest? request,
             IMediator mediator,
             ICurrentUserAccessor currentUserAccessor,
             CancellationToken ct) =>
         {
+            if (request is null || request.Decision is null || !Enum.IsDefined(request.Decision.Value))
+            {
+                return Results.Problem(
+                    title: "Bad Request",
+                    detail: "A valid review decision is required.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
+
             var user = currentUserAccessor.GetRequiredUser();
             var principals = user.AllPrincipals.Select(p => p.ToString()).ToArray();
             var reviewer = user.UserPrincipal.ToString();
@@ -42,7 +50,7 @@ public static class ReviewEndpoints
                 var result = await mediator.Send(
                     new SubmitReviewDecisionCommand(
                         id,
-                        request.Decision,
+                        request.Decision.Value,
                         reviewer,
                         request.CorrectedValue,
                         request.DecisionNote,

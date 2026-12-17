@@ -3,7 +3,7 @@ using Hemou.Application.Workflow.Contracts;
 namespace Hemou.Api.Endpoints;
 
 public sealed record DecideApprovalHttpRequest(
-    ApprovalDecisionAction Action,
+    ApprovalDecisionAction? Action,
     int ExpectedRowVersion,
     string ExpectedPayloadHash,
     string? EditedArgsJson = null,
