@@ -30,10 +30,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         if (!string.IsNullOrWhiteSpace(authOptions.Authority))
             options.Authority = authOptions.Authority;
 
-        var validIssuers = authOptions.ValidIssuers
-            .Where(i => !string.IsNullOrWhiteSpace(i))
-            .Select(i => i.Trim())
-            .ToArray();
+        var validIssuers = ResolveValidIssuers(authOptions);
 
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -179,6 +176,32 @@ app.MapPatch("/work-orders/{id}", async (
 }).RequireAuthorization("RequireWorkOrdersWrite");
 
 app.Run();
+
+static string[] ResolveValidIssuers(MockInternalApiAuthOptions authOptions)
+{
+    var issuers = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var issuer in authOptions.ValidIssuers)
+    {
+        if (!string.IsNullOrWhiteSpace(issuer))
+            issuers.Add(issuer.Trim());
+    }
+
+    if (!string.IsNullOrWhiteSpace(authOptions.PublicAuthority))
+    {
+        var publicIssuer = authOptions.PublicAuthority.Trim().TrimEnd('/');
+        var authorityIssuer = string.IsNullOrWhiteSpace(authOptions.Authority)
+            ? null
+            : authOptions.Authority.Trim().TrimEnd('/');
+
+        if (!string.IsNullOrEmpty(authorityIssuer))
+            issuers.Add(authorityIssuer);
+
+        if (!string.IsNullOrEmpty(publicIssuer))
+            issuers.Add(publicIssuer);
+    }
+
+    return [.. issuers];
+}
 
 static void ConfigureScopePolicy(AuthorizationPolicyBuilder policy, string requiredScope)
 {

@@ -42,9 +42,15 @@ public static class AiServiceRegistration
             var client = opts.ChatProvider switch
             {
                 "GitHubCopilot" or "CopilotSdk" => sp.GetRequiredService<GitHubCopilotChatAdapter>(),
-                "OpenAI" => new OpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), opts),
-                "AzureOpenAI" => new AzureOpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), opts),
-                _ => CreateChatClient(opts, httpFactory)
+                "OpenAI" => new OpenAiChatAdapter(
+                    httpFactory.CreateClient("HemouAi"),
+                    opts,
+                    logger: sp.GetService<ILogger<OpenAiChatAdapter>>()),
+                "AzureOpenAI" => new AzureOpenAiChatAdapter(
+                    httpFactory.CreateClient("HemouAi"),
+                    opts,
+                    logger: sp.GetService<ILogger<AzureOpenAiChatAdapter>>()),
+                _ => CreateChatClient(opts, httpFactory, sp)
             };
 
             var pipelines = sp.GetService<HemouResiliencePipelines>();
@@ -88,11 +94,20 @@ public static class AiServiceRegistration
         return services;
     }
 
-    private static IChatClient CreateChatClient(AiProviderOptions o, IHttpClientFactory httpFactory) => o.Provider switch
+    private static IChatClient CreateChatClient(
+        AiProviderOptions o,
+        IHttpClientFactory httpFactory,
+        IServiceProvider sp) => o.Provider switch
     {
         "Ollama" => new OllamaApiClient(new Uri(o.Endpoint), o.ChatModel),
-        "OpenAI" => new OpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), o),
-        "AzureOpenAI" => new AzureOpenAiChatAdapter(httpFactory.CreateClient("HemouAi"), o),
+        "OpenAI" => new OpenAiChatAdapter(
+            httpFactory.CreateClient("HemouAi"),
+            o,
+            logger: sp.GetService<ILogger<OpenAiChatAdapter>>()),
+        "AzureOpenAI" => new AzureOpenAiChatAdapter(
+            httpFactory.CreateClient("HemouAi"),
+            o,
+            logger: sp.GetService<ILogger<AzureOpenAiChatAdapter>>()),
         _ => throw new InvalidOperationException($"Unsupported AI provider: {o.Provider}")
     };
 

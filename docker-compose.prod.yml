@@ -61,6 +61,7 @@ services:
   mock-internal-api:
     environment:
       MockInternalApi__Auth__Authority: ${HEMOU_PROD_AUTH_AUTHORITY:?HEMOU_PROD_AUTH_AUTHORITY is required}
+      MockInternalApi__Auth__PublicAuthority: ${HEMOU_PROD_PUBLIC_AUTH_AUTHORITY:-}
       MockInternalApi__Auth__RequireHttpsMetadata: "true"
 
   caddy:

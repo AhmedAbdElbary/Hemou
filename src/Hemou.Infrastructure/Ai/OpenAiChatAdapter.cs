@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace Hemou.Infrastructure.Ai;
 
@@ -6,7 +7,8 @@ public sealed class OpenAiChatAdapter(
     HttpClient httpClient,
     AiProviderOptions options,
     string? authScheme = null,
-    string? authHeaderName = null) : IChatClient
+    string? authHeaderName = null,
+    ILogger? logger = null) : IChatClient
 {
     public Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
@@ -45,7 +47,8 @@ public sealed class OpenAiChatAdapter(
             TimeSpan.FromSeconds(options.RequestTimeoutSeconds),
             cancellationToken,
             authScheme,
-            authHeaderName);
+            authHeaderName,
+            logger);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>

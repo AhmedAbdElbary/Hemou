@@ -109,13 +109,55 @@ public sealed class MockInternalApiAuthTests
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
     }
 
-    private static WebApplicationFactory<MockInternalApiMarker> CreateFactory(string[]? validAudiences = null) =>
+    [Fact]
+    public async Task Endpoints_AcceptJwtIssuedByPublicAuthority_WhenPublicAuthorityDiffersFromAuthority()
+    {
+        const string internalAuthority = "https://internal-idp.example.internal/realms/hemou/";
+        const string publicAuthority = "https://login.example.com/realms/hemou/";
+
+        using var factory = CreateFactory(
+            authority: internalAuthority,
+            publicAuthority: publicAuthority,
+            validIssuers: []);
+        using var client = factory.CreateClient();
+
+        var publicToken = IssueToken(
+            "engineer-public",
+            "hemou-api",
+            "assets:read",
+            issuer: "https://login.example.com/realms/hemou");
+        using (var req = new HttpRequestMessage(HttpMethod.Get, "/assets/P-101"))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", publicToken);
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
+        var untrustedToken = IssueToken(
+            "evil-user",
+            "hemou-api",
+            "assets:read",
+            issuer: "https://untrusted.example.com/realms/hemou");
+        using (var req = new HttpRequestMessage(HttpMethod.Get, "/assets/P-101"))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", untrustedToken);
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+    }
+
+    private static WebApplicationFactory<MockInternalApiMarker> CreateFactory(
+        string[]? validAudiences = null,
+        string? authority = null,
+        string? publicAuthority = null,
+        string[]? validIssuers = null) =>
         new WebApplicationFactory<MockInternalApiMarker>().WithWebHostBuilder(b =>
         {
             var audiences = validAudiences ?? ["hemou-api", "hemou-internal-api"];
+            var issuers = validIssuers ?? [Issuer];
             b.UseEnvironment("Production");
-            b.UseSetting("MockInternalApi:Auth:Authority", string.Empty);
-            b.UseSetting("MockInternalApi:Auth:ValidIssuers:0", Issuer);
+            b.UseSetting("MockInternalApi:Auth:Authority", authority ?? string.Empty);
+            b.UseSetting("MockInternalApi:Auth:PublicAuthority", publicAuthority ?? string.Empty);
             b.UseSetting("MockInternalApi:Auth:RequireHttpsMetadata", "false");
             b.UseSetting("MockInternalApi:Auth:ClockSkewSeconds", "5");
             b.ConfigureAppConfiguration((_, cfg) =>
@@ -126,6 +168,8 @@ public sealed class MockInternalApiAuthTests
                     ["MockInternalApi:Auth:ValidAudiences:0"] = fallback,
                     ["MockInternalApi:Auth:ValidAudiences:1"] = audiences.Length > 1 ? audiences[1] : fallback
                 };
+                for (var i = 0; i < issuers.Length; i++)
+                    dict[$"MockInternalApi:Auth:ValidIssuers:{i}"] = issuers[i];
                 cfg.AddInMemoryCollection(dict);
             });
             b.ConfigureServices(services =>
@@ -143,7 +187,8 @@ public sealed class MockInternalApiAuthTests
         string sub,
         string audience,
         string scope,
-        TimeSpan? lifetime = null)
+        TimeSpan? lifetime = null,
+        string? issuer = null)
     {
         var now = DateTime.UtcNow;
         var effectiveLifetime = lifetime ?? TimeSpan.FromMinutes(15);
@@ -151,7 +196,7 @@ public sealed class MockInternalApiAuthTests
         var expires = now.Add(effectiveLifetime);
 
         var token = new JwtSecurityToken(
-            issuer: Issuer,
+            issuer: issuer ?? Issuer,
             audience: audience,
             claims:
             [

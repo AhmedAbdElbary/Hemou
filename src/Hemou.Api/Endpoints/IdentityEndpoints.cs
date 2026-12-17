@@ -9,12 +9,14 @@ public static class IdentityEndpoints
 {
     public static void MapIdentityEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/identity/oidc-config", (IOptions<AuthOptions> authOptions) =>
+        app.MapGet("/api/identity/oidc-config", (HttpResponse response, IOptions<AuthOptions> authOptions) =>
         {
             var opts = authOptions.Value;
             var authority = !string.IsNullOrWhiteSpace(opts.PublicAuthority)
                 ? opts.PublicAuthority.Trim()
                 : opts.Authority.Trim();
+
+            response.Headers.CacheControl = "public, max-age=300";
 
             return Results.Ok(new
             {
@@ -22,7 +24,9 @@ public static class IdentityEndpoints
                 clientId = opts.BrowserClientId,
                 scope = opts.BrowserScope
             });
-        }).AllowAnonymous();
+        })
+        .AllowAnonymous()
+        .DisableRateLimiting();
 
         app.MapGet("/api/me", async (
             IMediator mediator,
