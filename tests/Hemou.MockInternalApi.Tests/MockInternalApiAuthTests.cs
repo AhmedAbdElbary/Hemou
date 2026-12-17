@@ -133,6 +133,18 @@ public sealed class MockInternalApiAuthTests
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         }
 
+        var publicExactToken = IssueToken(
+            "engineer-public-slash",
+            "hemou-api",
+            "assets:read",
+            issuer: publicAuthority);
+        using (var req = new HttpRequestMessage(HttpMethod.Get, "/assets/P-101"))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", publicExactToken);
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
         var untrustedToken = IssueToken(
             "evil-user",
             "hemou-api",

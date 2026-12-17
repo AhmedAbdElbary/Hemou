@@ -14,23 +14,15 @@ internal sealed class StreamingToolCallAccumulator
 
     public void Append(ToolCallDto delta)
     {
-        AppendFragment(_id, delta.Id);
-        AppendFragment(_name, delta.Function?.Name);
+        if (!string.IsNullOrEmpty(delta.Id))
+            _id.Append(delta.Id);
+
+        if (!string.IsNullOrEmpty(delta.Function?.Name))
+            _name.Append(delta.Function.Name);
 
         if (!string.IsNullOrEmpty(delta.Function?.Arguments))
             _arguments.Append(delta.Function.Arguments);
     }
 
     public string GetArgumentsJson() => _arguments.ToString();
-
-    private static void AppendFragment(StringBuilder target, string? fragment)
-    {
-        if (string.IsNullOrEmpty(fragment))
-            return;
-
-        if (target.Length > 0 && string.Equals(target.ToString(), fragment, StringComparison.Ordinal))
-            return;
-
-        target.Append(fragment);
-    }
 }

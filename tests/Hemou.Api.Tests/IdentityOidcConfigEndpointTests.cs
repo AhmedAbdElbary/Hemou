@@ -90,7 +90,7 @@ public sealed class IdentityOidcConfigEndpointTests
         });
         using var client = factory.CreateClient();
 
-        // Browser token issued with normalized PublicAuthority issuer
+        // Browser token issued with normalized PublicAuthority issuer (without trailing slash)
         var publicToken = TestJwtTokenIssuer.IssueToken(
             "browser-user",
             ["Reader"],
@@ -98,6 +98,18 @@ public sealed class IdentityOidcConfigEndpointTests
         using (var req = new HttpRequestMessage(HttpMethod.Get, "/api/me"))
         {
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", publicToken);
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
+        // Browser token issued with exact configured PublicAuthority issuer (preserving trailing slash)
+        var publicExactToken = TestJwtTokenIssuer.IssueToken(
+            "browser-user-slash",
+            ["Reader"],
+            issuer: publicAuthority);
+        using (var req = new HttpRequestMessage(HttpMethod.Get, "/api/me"))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", publicExactToken);
             using var resp = await client.SendAsync(req);
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         }

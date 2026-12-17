@@ -168,6 +168,8 @@ internal static class OpenAiWireProtocol
                         "Discarding {ToolCallCount} pending streaming tool call(s) due to finish_reason '{FinishReason}'.",
                         discardedCount,
                         choice.FinishReason);
+                    throw new InvalidOperationException(
+                        $"Upstream streaming tool call did not complete (finish_reason='{choice.FinishReason}').");
                 }
             }
 
@@ -198,6 +200,8 @@ internal static class OpenAiWireProtocol
             logger?.LogWarning(
                 "Discarding {ToolCallCount} pending streaming tool call(s) because the SSE stream reached EOF without [DONE] or a completion finish_reason.",
                 discardedCount);
+            throw new InvalidOperationException(
+                "Upstream streaming response ended prematurely before completing pending tool calls.");
         }
     }
 

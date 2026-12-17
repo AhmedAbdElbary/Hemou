@@ -194,12 +194,12 @@ public sealed class AiProviderPortabilityTests
     }
 
     [Fact]
-    public async Task OpenAiChatAdapter_Streaming_AccumulatesSplitToolCallIdAndNameAndHandlesExactRepeats()
+    public async Task OpenAiChatAdapter_Streaming_ConcatenatesSplitToolCallIdAndNameIncludingEqualFragments()
     {
         const string sse =
-            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_\",\"type\":\"function\",\"function\":{\"name\":\"get_asset_\",\"arguments\":\"{\\\"tag\\\":\"}}]}}]}\n\n" +
-            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"split_1\",\"function\":{\"name\":\"details\",\"arguments\":\"\\\"P-101\\\"\"}}]}}]}\n\n" +
-            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_split_1\",\"function\":{\"name\":\"get_asset_details\",\"arguments\":\"}\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_\",\"type\":\"function\",\"function\":{\"name\":\"get_\",\"arguments\":\"{\\\"tag\\\":\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_\",\"function\":{\"name\":\"get_\",\"arguments\":\"\\\"P-101\\\"\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"7\",\"function\":{\"name\":\"asset\",\"arguments\":\"}\"}}]}}]}\n\n" +
             "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
             "data: [DONE]\n\n";
 
@@ -214,15 +214,15 @@ public sealed class AiProviderPortabilityTests
         }
 
         var toolCall = Assert.Single(updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>());
-        Assert.Equal("call_split_1", toolCall.CallId);
-        Assert.Equal("get_asset_details", toolCall.Name);
+        Assert.Equal("call_call_7", toolCall.CallId);
+        Assert.Equal("get_get_asset", toolCall.Name);
         Assert.Equal("P-101", toolCall.Arguments?["tag"]?.ToString());
     }
 
     [Theory]
     [InlineData("length")]
     [InlineData("content_filter")]
-    public async Task OpenAiChatAdapter_Streaming_DiscardsPendingToolCallsOnIncompleteOrFilteredFinish(string finishReason)
+    public async Task OpenAiChatAdapter_Streaming_DiscardsPendingToolCallsAndThrowsOnIncompleteOrFilteredFinish(string finishReason)
     {
         var sse =
             "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_trunc\",\"type\":\"function\",\"function\":{\"name\":\"search_documents\",\"arguments\":\"{\\\"query\\\":\\\"P-101\\\"}\"}}]}}]}\n\n" +
@@ -234,18 +234,22 @@ public sealed class AiProviderPortabilityTests
         using var http = new HttpClient(handler);
         var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions(), logger: logger);
 
-        var updates = new List<ChatResponseUpdate>();
-        await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Search")]))
+        var emittedToolCalls = new List<FunctionCallContent>();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
-            updates.Add(update);
-        }
+            await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Search")]))
+            {
+                emittedToolCalls.AddRange(update.Contents.OfType<FunctionCallContent>());
+            }
+        });
 
-        Assert.Empty(updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>());
+        Assert.Empty(emittedToolCalls);
+        Assert.Contains(finishReason, ex.Message, StringComparison.Ordinal);
         Assert.Contains(logger.Warnings, w => w.Contains(finishReason, StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task OpenAiChatAdapter_Streaming_DiscardsPendingToolCallsOnPrematureEofWithoutDone()
+    public async Task OpenAiChatAdapter_Streaming_DiscardsPendingToolCallsAndThrowsOnPrematureEofWithoutDone()
     {
         const string sse =
             "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_eof\",\"type\":\"function\",\"function\":{\"name\":\"list_assets\",\"arguments\":\"{}\"}}]}}]}\n\n";
@@ -255,13 +259,17 @@ public sealed class AiProviderPortabilityTests
         using var http = new HttpClient(handler);
         var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions(), logger: logger);
 
-        var updates = new List<ChatResponseUpdate>();
-        await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "List")]))
+        var emittedToolCalls = new List<FunctionCallContent>();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
-            updates.Add(update);
-        }
+            await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "List")]))
+            {
+                emittedToolCalls.AddRange(update.Contents.OfType<FunctionCallContent>());
+            }
+        });
 
-        Assert.Empty(updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>());
+        Assert.Empty(emittedToolCalls);
+        Assert.Contains("prematurely", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(logger.Warnings, w => w.Contains("EOF", StringComparison.Ordinal));
     }
 

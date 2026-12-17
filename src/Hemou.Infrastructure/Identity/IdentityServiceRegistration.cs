@@ -124,18 +124,23 @@ public static class IdentityServiceRegistration
 
         if (!string.IsNullOrWhiteSpace(authOptions.PublicAuthority))
         {
-            var publicIssuer = authOptions.PublicAuthority.Trim().TrimEnd('/');
-            var authorityIssuer = string.IsNullOrWhiteSpace(authOptions.Authority)
-                ? null
-                : authOptions.Authority.Trim().TrimEnd('/');
-
-            if (!string.IsNullOrEmpty(authorityIssuer))
-                issuers.Add(authorityIssuer);
-
-            if (!string.IsNullOrEmpty(publicIssuer))
-                issuers.Add(publicIssuer);
+            AddIssuerAliases(issuers, authOptions.Authority);
+            AddIssuerAliases(issuers, authOptions.PublicAuthority);
         }
 
         return [.. issuers];
+    }
+
+    private static void AddIssuerAliases(HashSet<string> issuers, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return;
+
+        var trimmed = value.Trim();
+        issuers.Add(trimmed);
+
+        var withoutTrailingSlash = trimmed.TrimEnd('/');
+        if (!string.IsNullOrEmpty(withoutTrailingSlash))
+            issuers.Add(withoutTrailingSlash);
     }
 }
