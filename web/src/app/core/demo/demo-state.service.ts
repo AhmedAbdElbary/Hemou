@@ -94,6 +94,7 @@ export class DemoStateService {
   private readonly uploadedBlobs = new Map<string, Blob>();
   private readonly uploadedBytes = new Map<string, Uint8Array<ArrayBuffer>>();
   private readonly jobRetries = new Map<string, number>();
+  private readonly dsrExports = new Map<string, string>();
 
   private readonly approvalListeners = new Set<(evt: ApprovalStatusChangedEvent) => void>();
   private nextId = 1000;
@@ -141,6 +142,13 @@ export class DemoStateService {
     signal?: AbortSignal,
     filter?: ChatFilterOptions,
   ): AsyncIterable<ChatStreamEvent> {
+    const throwIfAborted = () => {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+    };
+    throwIfAborted();
+
     const now = new Date().toISOString();
     let conv = conversationId ? this.conversations.find((c) => c.id === conversationId) : undefined;
     if (!conv) {
@@ -165,12 +173,6 @@ export class DemoStateService {
     conv.updatedAtUtc = now;
 
     const reply = this.buildDemoChatReply(conv.id, message, filter);
-
-    const throwIfAborted = () => {
-      if (signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
-    };
 
     for (const toolCall of reply.toolCalls) {
       throwIfAborted();
@@ -274,14 +276,14 @@ export class DemoStateService {
           case 'sizebytes':
             cmp = a.sizeBytes - b.sizeBytes;
             break;
+          case 'createdat':
           case 'createdatutc':
             cmp = compareStr(a.createdAtUtc, b.createdAtUtc);
             break;
+          case 'updatedat':
           case 'updatedatutc':
-            cmp = compareStr(a.updatedAtUtc, b.updatedAtUtc);
-            break;
           default:
-            cmp = compareStr(a.title, b.title);
+            cmp = compareStr(a.updatedAtUtc, b.updatedAtUtc);
             break;
         }
         return cmp * sortDirection;
@@ -562,9 +564,42 @@ export class DemoStateService {
     return { id };
   }
 
-  reprocess(source?: string | null): { jobIds: string[]; queuedJobIds: string[] } {
-    const job = this.startJob(source ?? 'all-sources');
-    return { jobIds: [job.id], queuedJobIds: [job.id] };
+  reprocess(source?: string | null, onlyOutdated = false): { jobIds: string[]; queuedJobIds: string[] } {
+    const sourceKey = source?.trim() || null;
+    const eligible = this.documents.filter((d) => {
+      if (sourceKey && d.source.toLowerCase() !== sourceKey.toLowerCase()) return false;
+      if (onlyOutdated && !d.isOutdated) return false;
+      return true;
+    });
+
+    if (onlyOutdated && eligible.length === 0 && !sourceKey) {
+      return { jobIds: [], queuedJobIds: [] };
+    }
+
+    for (const doc of eligible) {
+      doc.isOutdated = false;
+    }
+
+    const now = new Date().toISOString();
+    const id = `job-demo-${++this.nextId}`;
+    this.jobs.unshift({
+      id,
+      source: sourceKey ?? 'all-sources',
+      kind: onlyOutdated ? 'ReprocessOutdated' : 'ReprocessAll',
+      status: 'Completed',
+      discovered: eligible.length,
+      processed: eligible.length,
+      skipped: 0,
+      failed: 0,
+      deleted: 0,
+      embeddingCalls: eligible.length * 3,
+      requestedAtUtc: now,
+      startedAtUtc: now,
+      heartbeatAtUtc: now,
+      completedAtUtc: now,
+      errorMessage: null,
+    });
+    return { jobIds: [id], queuedJobIds: [id] };
   }
 
   // --- Approvals & Workflows ---
@@ -1018,14 +1053,62 @@ export class DemoStateService {
       redactedApprovals,
       redactedPiiFields,
     });
+    if (payload.type === 'Export') {
+      this.dsrExports.set(dsr.id, this.buildDsrExportJson(dsr.id, targetSubject));
+    }
     return dsr;
   }
 
   downloadDsrExportBlob(id: string): Blob {
+    const cached = this.dsrExports.get(id);
+    if (cached) {
+      return new Blob([cached], { type: 'application/json;charset=utf-8' });
+    }
     const dsr = this.getDsr(id);
-    return new Blob(
-      [JSON.stringify({ requestId: id, subjectId: dsr?.subjectId ?? DEMO_USER.subject, exportedInDemo: true }, null, 2)],
-      { type: 'application/json;charset=utf-8' },
+    const subjectId = dsr?.subjectId ?? DEMO_USER.subject;
+    return new Blob([this.buildDsrExportJson(id, subjectId)], {
+      type: 'application/json;charset=utf-8',
+    });
+  }
+
+  private buildDsrExportJson(requestId: string, subjectId: string): string {
+    const normalizedSubject = subjectId.toLowerCase();
+    const principal = `user:${normalizedSubject}`;
+    const conversations =
+      normalizedSubject === DEMO_USER.subject.toLowerCase() ? this.conversations : [];
+    const approvals = this.approvals.filter(
+      (a) =>
+        a.requesterPrincipal.toLowerCase() === principal ||
+        a.approverPrincipal?.toLowerCase() === principal ||
+        a.executorPrincipal?.toLowerCase() === principal,
+    );
+    const auditEntries = this.auditEntries.filter(
+      (e) => e.actorPrincipal.toLowerCase() === principal,
+    );
+    const extractedPiiFields = this.documents.flatMap((d) =>
+      d.extractedFields
+        .filter(
+          (f) =>
+            f.isPersonalData &&
+            (f.value.toLowerCase().includes(normalizedSubject) ||
+              f.correctedBy?.toLowerCase() === principal),
+        )
+        .map((f) => ({ documentId: d.id, fieldName: f.fieldName, value: f.value })),
+    );
+
+    return JSON.stringify(
+      {
+        requestId,
+        subjectId,
+        exportedAtUtc: new Date().toISOString(),
+        exportedInDemo: true,
+        conversations,
+        approvals,
+        auditEntries,
+        extractedPiiFields,
+      },
+      null,
+      2,
     );
   }
 
@@ -1187,11 +1270,13 @@ export class DemoStateService {
 
   private buildDemoChatReply(conversationId: string, message: string, filter?: ChatFilterOptions) {
     const lower = message.toLowerCase();
-    const wantsWriteTool =
+    const wantsWorkOrder = /\bwork\s*order\b|\bwo-\d+\b/i.test(message);
+    const wantsChangeRequest =
       lower.includes('change request') ||
-      lower.includes('work order') ||
       lower.includes('create cr') ||
+      /\bcr-\d+\b/i.test(message) ||
       lower.includes('approve');
+    const wantsWriteTool = wantsWorkOrder || wantsChangeRequest;
 
     const normalizedScopes = normalizeScopes(filter?.scopes);
     const activeScopes = normalizedScopes.join(', ');
@@ -1273,31 +1358,42 @@ export class DemoStateService {
     if (wantsWriteTool) {
       const now = new Date().toISOString();
       const seq = ++this.nextId;
-      const approvalId = `approval-cr-${seq}`;
+      const requesterPrincipal = `user:${DEMO_USER.subject}`;
+      const woMatch = /\b(WO-\d+)\b/i.exec(message);
+      const targetWorkOrder = woMatch ? woMatch[1].toUpperCase() : 'WO-410';
+      const toolName = wantsWorkOrder ? 'update_work_order' : 'create_change_request';
+      const approvalId = wantsWorkOrder ? `approval-wo-${seq}` : `approval-cr-${seq}`;
       const workflowRunId = `wf-run-${seq}`;
-      const afterArgs = {
-        assetTag: 'P-101',
-        title: `Change Request #${seq} — Pump Skid P-101`,
-        summary: message.trim().slice(0, 140) || 'Schedule Rev B nozzle alignment & 100% RT per SP-200.',
-      };
+      const targetResource = wantsWorkOrder ? targetWorkOrder : 'P-101';
+      const targetVersionETag = wantsWorkOrder ? '"etag-wo410-v3"' : '"etag-p101-v3"';
+      const beforeState = wantsWorkOrder
+        ? { workOrderId: targetWorkOrder, status: 'Open', notes: 'Pending NDT/PMI sign-off' }
+        : { assetTag: 'P-101', nozzleN2Orientation: 'North (Rev A)', openChangeRequests: this.approvals.length };
+      const afterArgs = wantsWorkOrder
+        ? {
+            workOrderId: targetWorkOrder,
+            status: 'Scheduled',
+            notes: message.trim().slice(0, 140) || 'Scheduled 100% RT & PMI per SP-200 Clause 4.2.',
+          }
+        : {
+            assetTag: 'P-101',
+            title: `Change Request #${seq} — Pump Skid P-101`,
+            summary: message.trim().slice(0, 140) || 'Schedule Rev B nozzle alignment & 100% RT per SP-200.',
+          };
       const involvedDocIds = docMatchesFilters ? ['doc-dwg-101', 'doc-spec-200'] : [];
       const freshApproval: ApprovalDetailDto = {
         id: approvalId,
         workflowRunId,
-        toolName: 'create_change_request',
-        targetResource: 'P-101',
-        targetVersionETag: '"etag-p101-v3"',
-        beforeStateJson: JSON.stringify(
-          { assetTag: 'P-101', nozzleN2Orientation: 'North (Rev A)', openChangeRequests: this.approvals.length },
-          null,
-          2,
-        ),
+        toolName,
+        targetResource,
+        targetVersionETag,
+        beforeStateJson: JSON.stringify(beforeState, null, 2),
         afterStateJson: JSON.stringify(afterArgs, null, 2),
         finalValidatedArgsJson: JSON.stringify(afterArgs),
         editedArgsJson: null,
         involvedDocumentIds: involvedDocIds,
         status: 'Pending',
-        requesterPrincipal: 'user:jordan.lee',
+        requesterPrincipal,
         approverPrincipal: null,
         executorPrincipal: null,
         idempotencyKey: `idem-${approvalId}`,
@@ -1309,21 +1405,22 @@ export class DemoStateService {
         executedAtUtc: null,
         decisionNote: null,
         rowVersion: 1,
-        separationOfDutiesEnforced: true,
+        // Disabled for self-drafted interactive demo items so a single visitor can test approval end-to-end.
+        separationOfDutiesEnforced: false,
       };
       const freshWorkflow: WorkflowRunDto = {
         id: workflowRunId,
         conversationId,
-        requesterPrincipal: 'user:jordan.lee',
+        requesterPrincipal,
         involvedDocumentIds: involvedDocIds,
         status: 'WaitingForApproval',
         steps: [
           {
             id: `step-${seq}-1`,
             ordinal: 1,
-            stepName: 'Compute Action Diff (create_change_request)',
+            stepName: `Compute Action Diff (${toolName})`,
             status: 'Completed',
-            summaryJson: JSON.stringify({ targetResource: 'P-101', approvalId }),
+            summaryJson: JSON.stringify({ targetResource, approvalId }),
             createdAtUtc: now,
           },
           {
@@ -1331,7 +1428,7 @@ export class DemoStateService {
             ordinal: 2,
             stepName: 'Await Human Approver Decision',
             status: 'WaitingForApproval',
-            summaryJson: JSON.stringify({ approvalId }),
+            summaryJson: JSON.stringify({ approvalId, separationOfDutiesEnforced: false }),
             createdAtUtc: now,
           },
         ],
@@ -1348,13 +1445,22 @@ export class DemoStateService {
       const writeCitations = selectedCitations.slice(0, 1);
       const citationNote =
         writeCitations.length > 0 ? ` grounded in \`${writeCitations[0].title}\` [1]` : ` (scopes: \`${activeScopes}\`)`;
+      const actionLabel = wantsWorkOrder
+        ? `**Work Order update** draft (\`${approvalId}\`) for **${targetWorkOrder}**`
+        : `**Change Request** draft (\`${approvalId}\`) for **Pump Skid P-101**`;
 
       return {
         toolCalls: [
-          { toolName: 'get_asset_details', summary: 'Fetched Pump Skid P-101 (etag-p101-v3)', status: 'Succeeded' },
-          { toolName: 'create_change_request', summary: `Staged write diff (${approvalId}) awaiting human approval`, status: 'PendingApproval' },
+          {
+            toolName: wantsWorkOrder ? 'get_work_order' : 'get_asset_details',
+            summary: wantsWorkOrder
+              ? `Fetched ${targetWorkOrder} (${targetVersionETag})`
+              : 'Fetched Pump Skid P-101 (etag-p101-v3)',
+            status: 'Succeeded',
+          },
+          { toolName, summary: `Staged write diff (${approvalId}) awaiting human approval`, status: 'PendingApproval' },
         ],
-        text: `I prepared a fresh human-in-the-loop **Change Request** draft (\`${approvalId}\`) for **Pump Skid P-101**${citationNote}. Review the before/after diff below and approve, edit, or reject it directly in this card (or open **Approvals**).`,
+        text: `I prepared a fresh human-in-the-loop ${actionLabel}${citationNote}. Review the before/after diff below and approve, edit, or reject it directly in this card (separation of duties is relaxed for self-drafted static demo items).`,
         citations: writeCitations,
         approvalRequired: {
           approvalId: freshApproval.id,

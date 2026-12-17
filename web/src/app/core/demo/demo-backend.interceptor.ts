@@ -74,8 +74,8 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
     return ok(state.listDocuments(params));
   }
   if (method === 'POST' && path === '/api/knowledge/documents/reprocess') {
-    const body = req.body as { source?: string | null } | null;
-    return ok({ jobIds: state.reprocess(body?.source).jobIds }, 202);
+    const body = req.body as { source?: string | null; onlyOutdated?: boolean } | null;
+    return ok({ jobIds: state.reprocess(body?.source, body?.onlyOutdated ?? false).jobIds }, 202);
   }
   const docSubMatch = /^\/api\/knowledge\/documents\/([^/]+)(?:\/(preview|chunks|download))?$/.exec(path);
   if (docSubMatch && method === 'GET') {
@@ -120,6 +120,40 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
     const fileName = fileBlob ? fileBlob.name : 'demo-upload.md';
     const mimeType = fileBlob ? fileBlob.type : 'text/markdown';
     const size = fileBlob ? fileBlob.size : 1024;
+    const maxUploadBytes = state.getAdminSettings().maxUploadBytes;
+
+    if (size > maxUploadBytes) {
+      return throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 413,
+            statusText: 'Payload Too Large',
+            url: path,
+            error: {
+              title: 'Payload Too Large',
+              detail: `Uploaded file exceeds maximum allowed size of ${maxUploadBytes} bytes.`,
+            },
+          }),
+      );
+    }
+
+    const ext = fileName.includes('.') ? `.${fileName.split('.').pop()!.toLowerCase()}` : '.txt';
+    const allowedDemoExtensions = new Set(['.pdf', '.md', '.txt', '.yaml', '.yml', '.json', '.cs', '.ts']);
+    if (!allowedDemoExtensions.has(ext)) {
+      return throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 415,
+            statusText: 'Unsupported Media Type',
+            url: path,
+            error: {
+              title: 'Unsupported Media Type',
+              detail: `File format '${ext}' requires the full backend ParseWorker; the static GitHub Pages demo supports PDF and UTF-8 text/code formats.`,
+            },
+          }),
+      );
+    }
+
     if (fileBlob) {
       return from(fileBlob.arrayBuffer()).pipe(
         map((ab) => {
@@ -329,8 +363,8 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
     if (method === 'PUT') return ok(state.updateAdminSettings(req.body as never));
   }
   if (path === '/api/admin/reprocess' && method === 'POST') {
-    const body = req.body as { source?: string | null } | null;
-    return ok({ queuedJobIds: state.reprocess(body?.source).queuedJobIds }, 202);
+    const body = req.body as { source?: string | null; onlyOutdated?: boolean } | null;
+    return ok({ queuedJobIds: state.reprocess(body?.source, body?.onlyOutdated ?? false).queuedJobIds }, 202);
   }
 
   return notFound(path);

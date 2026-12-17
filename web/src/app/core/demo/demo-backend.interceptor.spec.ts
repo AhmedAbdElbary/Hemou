@@ -275,8 +275,24 @@ describe('demoBackendInterceptor & DemoStateService', () => {
     }
     expect(unmatchedFilter.filter((e) => e.type === 'citation')).toHaveLength(0);
 
-    // 6. Privacy Delete DSR actually deletes demo user conversations in memory
-    expect((await firstValueFrom(http.get<ConversationSummaryDto[]>('/api/chat/conversations'))).length).toBeGreaterThan(0);
+    // 6. Privacy Export includes real subject records, and Delete DSR clears conversations for subsequent exports
+    const exportBefore = await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Export',
+        subjectId: null,
+        reason: 'Pre-delete export',
+      }),
+    );
+    const beforeBlob = await firstValueFrom(
+      http.get(`/api/privacy/data-subject-requests/${exportBefore.id}/export`, { responseType: 'blob' }),
+    );
+    const beforeExportJson = JSON.parse(await beforeBlob.text()) as {
+      conversations: unknown[];
+      auditEntries: unknown[];
+    };
+    expect(beforeExportJson.conversations.length).toBeGreaterThan(0);
+    expect(beforeExportJson.auditEntries.length).toBeGreaterThan(0);
+
     await firstValueFrom(
       http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
         type: 'Delete',
@@ -285,5 +301,90 @@ describe('demoBackendInterceptor & DemoStateService', () => {
       }),
     );
     expect(await firstValueFrom(http.get<ConversationSummaryDto[]>('/api/chat/conversations'))).toHaveLength(0);
+
+    const exportAfter = await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Export',
+        subjectId: null,
+        reason: 'Post-delete export',
+      }),
+    );
+    const afterBlob = await firstValueFrom(
+      http.get(`/api/privacy/data-subject-requests/${exportAfter.id}/export`, { responseType: 'blob' }),
+    );
+    const afterExportJson = JSON.parse(await afterBlob.text()) as { conversations: unknown[] };
+    expect(afterExportJson.conversations).toHaveLength(0);
+  });
+
+  it('rejects oversized and .docx uploads without reading bytes, skips mutations on pre-aborted chat, honors onlyOutdated & API date sort keys, and stages work order drafts for demo requester', async () => {
+    // 1. Oversized upload rejected with 413 before reading arrayBuffer()
+    const oversizedFile = new File(['x'], 'huge.pdf', { type: 'application/pdf' });
+    Object.defineProperty(oversizedFile, 'size', { value: 60_000_000 });
+    let readCalled = false;
+    oversizedFile.arrayBuffer = async () => {
+      readCalled = true;
+      return new ArrayBuffer(0);
+    };
+    const oversizedForm = new FormData();
+    oversizedForm.append('file', oversizedFile);
+    await expect(firstValueFrom(http.post('/api/ingestion/uploads', oversizedForm))).rejects.toMatchObject({
+      status: 413,
+    });
+    expect(readCalled).toBe(false);
+
+    // 2. .docx upload rejected with 415
+    const docxForm = new FormData();
+    docxForm.append('file', new File(['PK\x03\x04'], 'spec.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+    await expect(firstValueFrom(http.post('/api/ingestion/uploads', docxForm))).rejects.toMatchObject({
+      status: 415,
+    });
+
+    // 3. Drawing bounding boxes match 612x792 generated minimal PDF
+    const dwg = await firstValueFrom(http.get<DocumentDetail>('/api/knowledge/documents/doc-dwg-101'));
+    const dwgNoField = dwg.extractedFields.find((f) => f.fieldName === 'drawing_number');
+    expect(dwgNoField?.pageWidthPdfUnits).toBe(612);
+    expect(dwgNoField?.pageHeightPdfUnits).toBe(792);
+    expect(dwgNoField?.bbox?.top).toBeGreaterThan(0.85);
+
+    // 4. Pre-aborted chat stream performs zero state mutations
+    const convCountBefore = (await firstValueFrom(http.get<ConversationSummaryDto[]>('/api/chat/conversations'))).length;
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(async () => {
+      for await (const _ of state.streamChat('', 'Create a change request for P-101', preAborted.signal)) {
+        // never runs
+      }
+    }).rejects.toMatchObject({ name: 'AbortError' });
+    const convCountAfter = (await firstValueFrom(http.get<ConversationSummaryDto[]>('/api/chat/conversations'))).length;
+    expect(convCountAfter).toBe(convCountBefore);
+
+    // 5. API date sort keys (updatedAt / createdAt)
+    const byUpdatedDesc = await firstValueFrom(
+      http.get<PagedResult<DocumentSummary>>('/api/knowledge/documents?page=1&pageSize=10&sortBy=updatedAt&sortDirection=desc'),
+    );
+    const updatedTimes = byUpdatedDesc.items.map((d) => d.updatedAtUtc);
+    expect(updatedTimes).toEqual([...updatedTimes].sort((a, b) => b.localeCompare(a)));
+
+    // 6. Reprocess honors onlyOutdated
+    const noOutdated = await firstValueFrom(
+      http.post<{ queuedJobIds: string[] }>('/api/admin/reprocess', { source: null, onlyOutdated: true }),
+    );
+    expect(noOutdated.queuedJobIds).toHaveLength(0);
+    const forcedSource = await firstValueFrom(
+      http.post<{ queuedJobIds: string[] }>('/api/admin/reprocess', { source: 'plant-drawings', onlyOutdated: true }),
+    );
+    expect(forcedSource.queuedJobIds).toHaveLength(1);
+
+    // 7. Work order prompt stages update_work_order attributed to demo requester with SoD disabled
+    const woEvents: ChatStreamEvent[] = [];
+    for await (const evt of state.streamChat('', 'Update work order WO-777 to Scheduled')) {
+      woEvents.push(evt);
+    }
+    const woApprovalEvt = woEvents.find((e) => e.type === 'approval_required')?.approvalRequired;
+    expect(woApprovalEvt?.toolName).toBe('update_work_order');
+    expect(woApprovalEvt?.targetResource).toBe('WO-777');
+    const woApproval = await firstValueFrom(http.get<ApprovalDetailDto>(`/api/approvals/${woApprovalEvt!.approvalId}`));
+    expect(woApproval.requesterPrincipal).toBe('user:alex.rivera@hemou.demo');
+    expect(woApproval.separationOfDutiesEnforced).toBe(false);
   });
 });
