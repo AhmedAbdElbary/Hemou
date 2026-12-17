@@ -55,6 +55,7 @@ public sealed class DbMigrationRunner(
                             !name.EndsWith(".nontransactional.sql", StringComparison.OrdinalIgnoreCase))
                 .JournalToPostgresqlTable("hemou_meta", "schemaversions")
                 .WithTransactionPerScript()
+                .WithExecutionTimeout(TimeSpan.FromMinutes(30))
                 .LogTo(new ScriptNameUpgradeLog(logger))
                 .Build();
 
@@ -67,6 +68,7 @@ public sealed class DbMigrationRunner(
                             name.EndsWith(".nontransactional.sql", StringComparison.OrdinalIgnoreCase))
                 .JournalToPostgresqlTable("hemou_meta", "schemaversions")
                 .WithoutTransaction()
+                .WithExecutionTimeout(TimeSpan.FromMinutes(30))
                 .LogTo(new ScriptNameUpgradeLog(logger))
                 .Build();
 
