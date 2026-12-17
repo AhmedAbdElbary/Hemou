@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Domain.Knowledge;
+using Hemou.Domain.Knowledge.Intelligence;
 using Hemou.SharedKernel;
 using Mediator;
 
@@ -38,17 +39,41 @@ public sealed class UpsertAdminDocumentTypeHandler(
                     $"Invalid or duplicate field name '{field.Name}'."));
             }
 
-            if (!string.IsNullOrWhiteSpace(field.ValidationRegex))
+            if (!string.IsNullOrWhiteSpace(field.ValidatorKey) && !FieldSchemaKeys.IsKnownValidatorKey(field.ValidatorKey))
             {
-                try
-                {
-                    _ = new Regex(field.ValidationRegex, RegexOptions.None, TimeSpan.FromMilliseconds(100));
-                }
-                catch (ArgumentException)
+                return Result.Failure<AdminDocumentTypeDto>(new DomainError(
+                    "admin.invalid_field_schema",
+                    $"Unknown validatorKey '{field.ValidatorKey}' on field '{field.Name}'."));
+            }
+
+            if (!string.IsNullOrWhiteSpace(field.NormalizerKey) && !FieldSchemaKeys.IsKnownNormalizerKey(field.NormalizerKey))
+            {
+                return Result.Failure<AdminDocumentTypeDto>(new DomainError(
+                    "admin.invalid_field_schema",
+                    $"Unknown normalizerKey '{field.NormalizerKey}' on field '{field.Name}'."));
+            }
+
+            if (field.ValidationRegex is not null)
+            {
+                if (field.ValidationRegex.Length > 256)
                 {
                     return Result.Failure<AdminDocumentTypeDto>(new DomainError(
                         "admin.invalid_regex",
-                        $"Invalid validationRegex on field '{field.Name}'."));
+                        $"validationRegex on field '{field.Name}' exceeds maximum length of 256 characters."));
+                }
+
+                if (field.ValidationRegex.Length > 0)
+                {
+                    try
+                    {
+                        _ = new Regex(field.ValidationRegex, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+                    }
+                    catch (ArgumentException)
+                    {
+                        return Result.Failure<AdminDocumentTypeDto>(new DomainError(
+                            "admin.invalid_regex",
+                            $"Invalid validationRegex on field '{field.Name}'."));
+                    }
                 }
             }
         }

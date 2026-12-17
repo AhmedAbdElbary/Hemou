@@ -411,22 +411,25 @@ export class FormatsAndTypesAdminComponent implements OnInit {
         this.error.set(`Field name "${trimmedField}" is forbidden.`);
         return;
       }
-      if (this.fieldRegex.trim()) {
+      if (this.fieldRegex.length > 0) {
         try {
-          new RegExp(this.fieldRegex.trim());
+          new RegExp(this.fieldRegex);
         } catch {
           this.error.set('Validation regex is not a valid regular expression.');
           return;
         }
       }
+      const existingIdx = fields.findIndex((f) => f.name === trimmedField);
+      const existingField = existingIdx >= 0 ? fields[existingIdx] : undefined;
       const nextField: DocumentFieldSchemaDto = {
         name: trimmedField,
         dataType: this.fieldDataType,
         required: this.fieldRequired,
-        validationRegex: this.fieldRegex.trim() || null,
+        validationRegex: this.fieldRegex.length > 0 ? this.fieldRegex : null,
         isPersonalData: this.fieldPersonalData,
+        normalizerKey: existingField?.normalizerKey ?? null,
+        validatorKey: existingField?.validatorKey ?? null,
       };
-      const existingIdx = fields.findIndex((f) => f.name === trimmedField);
       if (existingIdx >= 0) {
         fields[existingIdx] = nextField;
       } else {

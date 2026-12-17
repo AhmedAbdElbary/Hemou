@@ -1,14 +1,20 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Hemou.Domain.Knowledge.Intelligence;
 
 namespace Hemou.Infrastructure.Knowledge.Extraction;
 
 public sealed partial class FieldValidatorRegistry
 {
+    private static readonly TimeSpan CustomRegexTimeout = TimeSpan.FromMilliseconds(200);
+
+    public static bool IsKnownValidatorKey(string? key) => FieldSchemaKeys.IsKnownValidatorKey(key);
+
     public (bool IsValid, string? NormalizedValue) ValidateAndNormalize(
         string rawValue,
         string? validatorKey,
-        string? normalizerKey)
+        string? normalizerKey,
+        string? validationRegex = null)
     {
         if (string.IsNullOrWhiteSpace(rawValue))
             return (false, null);
@@ -27,6 +33,9 @@ public sealed partial class FieldValidatorRegistry
             _ => false
         };
 
+        if (isValid && !string.IsNullOrEmpty(validationRegex))
+            isValid = TryMatchCustomRegex(trimmed, validationRegex);
+
         var normalized = (normalizerKey?.Trim().ToLowerInvariant()) switch
         {
             "trim_upper" => trimmed.ToUpperInvariant(),
@@ -37,6 +46,18 @@ public sealed partial class FieldValidatorRegistry
         };
 
         return (isValid, normalized);
+    }
+
+    private static bool TryMatchCustomRegex(string value, string pattern)
+    {
+        try
+        {
+            return Regex.IsMatch(value, pattern, RegexOptions.CultureInvariant, CustomRegexTimeout);
+        }
+        catch (Exception ex) when (ex is ArgumentException or RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 
     private static bool TryParseDate(string value, out DateOnly date)

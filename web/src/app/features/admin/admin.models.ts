@@ -84,6 +84,8 @@ export interface DocumentFieldSchemaDto {
   required: boolean;
   validationRegex?: string | null;
   isPersonalData: boolean;
+  normalizerKey?: string | null;
+  validatorKey?: string | null;
 }
 
 export interface AdminDocumentTypeDto {

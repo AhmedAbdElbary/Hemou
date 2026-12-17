@@ -92,7 +92,8 @@ public sealed partial class LlmRegionFallbackExtractor(
             var (isValid, _) = validatorRegistry.ValidateAndNormalize(
                 candidate,
                 fieldSchema.ValidatorKey,
-                fieldSchema.NormalizerKey);
+                fieldSchema.NormalizerKey,
+                fieldSchema.ValidationRegex);
 
             if (!isValid)
             {

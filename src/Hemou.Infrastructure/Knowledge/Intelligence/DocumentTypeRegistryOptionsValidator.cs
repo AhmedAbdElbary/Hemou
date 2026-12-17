@@ -1,30 +1,10 @@
+using Hemou.Domain.Knowledge.Intelligence;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Intelligence;
 
 public sealed class DocumentTypeRegistryOptionsValidator : IValidateOptions<DocumentTypeRegistryOptions>
 {
-    private static readonly HashSet<string> KnownValidatorKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "none",
-        "non_empty",
-        "drawing_number",
-        "revision",
-        "date",
-        "scale",
-        "sheet",
-        "cert_number"
-    };
-
-    private static readonly HashSet<string> KnownNormalizerKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "none",
-        "trim_upper",
-        "iso_date",
-        "scale",
-        "sheet"
-    };
-
     private static readonly HashSet<string> KnownRuleKinds = new(StringComparer.OrdinalIgnoreCase)
     {
         "FilenameRegex",
@@ -113,10 +93,10 @@ public sealed class DocumentTypeRegistryOptionsValidator : IValidateOptions<Docu
                 if (!fieldNames.Add(field.Name.Trim()))
                     failures.Add($"Document type '{docType.Name}' has duplicate field Name '{field.Name}'.");
 
-                if (!string.IsNullOrWhiteSpace(field.ValidatorKey) && !KnownValidatorKeys.Contains(field.ValidatorKey))
+                if (!string.IsNullOrWhiteSpace(field.ValidatorKey) && !FieldSchemaKeys.IsKnownValidatorKey(field.ValidatorKey))
                     failures.Add($"Document type '{docType.Name}' field '{field.Name}' references unknown ValidatorKey '{field.ValidatorKey}'.");
 
-                if (!string.IsNullOrWhiteSpace(field.NormalizerKey) && !KnownNormalizerKeys.Contains(field.NormalizerKey))
+                if (!string.IsNullOrWhiteSpace(field.NormalizerKey) && !FieldSchemaKeys.IsKnownNormalizerKey(field.NormalizerKey))
                     failures.Add($"Document type '{docType.Name}' field '{field.Name}' references unknown NormalizerKey '{field.NormalizerKey}'.");
             }
 

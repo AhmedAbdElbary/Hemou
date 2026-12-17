@@ -6,4 +6,5 @@ public sealed record FieldSchemaDefinition(
     bool Required,
     string? ValidatorKey,
     string? NormalizerKey,
-    bool IsPersonalData);
+    bool IsPersonalData,
+    string? ValidationRegex = null);
