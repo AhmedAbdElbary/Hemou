@@ -6,7 +6,11 @@ import { DEMO_USER } from './demo-data';
 import { DemoStateService } from './demo-state.service';
 
 function ok<T>(body: T, status = 200) {
-  return of(new HttpResponse({ status, body }));
+  const cloned =
+    body !== null && body !== undefined && !(body instanceof Blob) && !(body instanceof ArrayBuffer)
+      ? structuredClone(body)
+      : body;
+  return of(new HttpResponse({ status, body: cloned }));
 }
 
 function notFound(url: string) {
@@ -89,7 +93,9 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
       return ok(state.getDocumentChunks(id));
     }
     if (sub === 'download') {
-      return ok(state.downloadDocumentBlob(id));
+      return req.responseType === 'arraybuffer'
+        ? ok(state.downloadDocumentArrayBuffer(id))
+        : ok(state.downloadDocumentBlob(id));
     }
   }
 
@@ -110,10 +116,11 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
   if (method === 'POST' && path === '/api/ingestion/uploads') {
     const form = req.body instanceof FormData ? req.body : null;
     const file = form?.get('file');
-    const fileName = file instanceof File ? file.name : 'demo-upload.md';
-    const mimeType = file instanceof File ? file.type : 'text/markdown';
-    const size = file instanceof File ? file.size : 1024;
-    return ok(state.uploadDocument(fileName, mimeType, size), 202);
+    const fileBlob = file instanceof File ? file : null;
+    const fileName = fileBlob ? fileBlob.name : 'demo-upload.md';
+    const mimeType = fileBlob ? fileBlob.type : 'text/markdown';
+    const size = fileBlob ? fileBlob.size : 1024;
+    return ok(state.uploadDocument(fileName, mimeType, size, fileBlob), 202);
   }
   if (path === '/api/ingestion/jobs') {
     if (method === 'GET') return ok(state.listJobs(params));
@@ -213,7 +220,7 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
     return ok(state.verifyAuditChain());
   }
   if (method === 'GET' && path === '/api/audit/export') {
-    return ok(state.exportAuditBlob(params.get('format') ?? 'json'));
+    return ok(state.exportAuditBlob(params.get('format') ?? 'json', params));
   }
 
   // Evaluation
@@ -227,7 +234,7 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
 
   // Privacy DSR
   if (path === '/api/privacy/data-subject-requests') {
-    if (method === 'GET') return ok(state.listDsrs());
+    if (method === 'GET') return ok(state.listDsrs(params.get('subjectId')));
     if (method === 'POST') return ok(state.createDsr(req.body as never), 201);
   }
   const dsrMatch = /^\/api\/privacy\/data-subject-requests\/([^/]+)(?:\/(export))?$/.exec(path);
@@ -254,7 +261,7 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
     return ok(state.upsertAdminSource(decodeURIComponent(adminSrcMatch[1]), req.body as never));
   }
   if (path === '/api/admin/jobs' && method === 'GET') {
-    return ok(state.listAdminJobs());
+    return ok(state.listAdminJobs(params));
   }
   const adminJobRetryMatch = /^\/api\/admin\/jobs\/([^/]+)\/retry$/.exec(path);
   if (adminJobRetryMatch && method === 'POST') {

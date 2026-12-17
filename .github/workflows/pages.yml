@@ -1,4 +1,4 @@
-name: Deploy Angular UI Demo to GitHub Pages
+name: Deploy Hemou UI Demo to GitHub Pages
 
 on:
   push:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: "pages"
+  group: "pages-${{ github.ref }}"
   cancel-in-progress: false
 
 jobs:

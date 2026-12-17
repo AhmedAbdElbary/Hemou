@@ -49,6 +49,7 @@ export class ChatComponent implements OnInit {
   private abortController: AbortController | null = null;
   private lastFocusedElement: HTMLElement | null = null;
   private streamGeneration = 0;
+  private initialDemoSelectionDone = false;
 
   // G2: Start with empty conversationId on first turn and reuse server-assigned ID from SSE.
   protected readonly conversationId = signal('');
@@ -289,8 +290,17 @@ export class ChatComponent implements OnInit {
     this.conversationService?.list().subscribe({
       next: (list) => {
         this.conversations.set(list);
-        if (environment.demoMode && !this.conversationId() && this.messages().length === 0 && list.length > 0) {
+        if (
+          environment.demoMode &&
+          !this.initialDemoSelectionDone &&
+          !this.conversationId() &&
+          this.messages().length === 0 &&
+          list.length > 0
+        ) {
+          this.initialDemoSelectionDone = true;
           this.selectConversation(list[0].id);
+        } else {
+          this.initialDemoSelectionDone = true;
         }
       },
       error: () => undefined,

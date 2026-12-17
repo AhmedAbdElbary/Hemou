@@ -30,7 +30,7 @@ import {
 } from '../approvals/approval.models';
 import { AuditEntryDto, AuditVerificationDto } from '../audit/audit.service';
 import { ChatStreamEvent, CitationEventDto } from '../chat/chat-stream-event';
-import { ChatFilterOptions } from '../chat/chat-stream.service';
+import { ChatFilterOptions, normalizeScopes } from '../chat/chat-stream.service';
 import { ConversationDetailDto, ConversationSummaryDto, DocumentPreviewDto } from '../chat/conversation.service';
 import { CodeRepositoryDto, CodeSnapshotDto, CodeSymbolDto, CodeSyncResultDto } from '../code/code.models';
 import { ApiContractDetailDto, ApiContractPageDto, ApiContractSummaryDto } from '../contracts/contracts.models';
@@ -91,6 +91,7 @@ export class DemoStateService {
   private readonly evalRuns: EvalRunSummaryDto[] = createDemoEvalRuns();
   private readonly dsrs: DataSubjectRequestResponse[] = createDemoDsrs();
   private readonly admin = createDemoAdminData();
+  private readonly uploadedBlobs = new Map<string, Blob>();
 
   private readonly approvalListeners = new Set<(evt: ApprovalStatusChangedEvent) => void>();
   private nextId = 1000;
@@ -217,6 +218,7 @@ export class DemoStateService {
     const search = (params.get('search') ?? '').trim().toLowerCase();
     const documentType = (params.get('documentType') ?? '').trim().toLowerCase();
     const status = (params.get('status') ?? '').trim().toLowerCase();
+    const level = (params.get('level') ?? '').trim().toLowerCase();
     const source = (params.get('source') ?? '').trim().toLowerCase();
     const revision = (params.get('revision') ?? 'current').trim().toLowerCase();
     const metadataKey = (params.get('metadataKey') ?? '').trim().toLowerCase();
@@ -227,6 +229,7 @@ export class DemoStateService {
       if (revision === 'superseded' && d.isCurrentRevision) return false;
       if (documentType && d.documentType.toLowerCase() !== documentType) return false;
       if (status && d.status.toLowerCase() !== status) return false;
+      if (level && d.level.toLowerCase() !== level) return false;
       if (source && d.source.toLowerCase() !== source) return false;
       if (metadataKey && metadataValue) {
         const val = Object.entries(d.metadata).find(([k]) => k.toLowerCase() === metadataKey)?.[1];
@@ -273,17 +276,52 @@ export class DemoStateService {
   }
 
   downloadDocumentBlob(id: string): Blob {
+    const uploaded = this.uploadedBlobs.get(id);
+    if (uploaded) {
+      return uploaded;
+    }
+
+    const doc = this.getDocument(id);
     const preview = this.previews[id];
+    const isPdf =
+      doc?.extension.toLowerCase() === '.pdf' || doc?.detectedMimeType === 'application/pdf';
+
+    if (isPdf) {
+      const lines = (preview?.textContent ?? doc?.title ?? id)
+        .split(/\r?\n/)
+        .map((line) => line.replace(/[#*`|]/g, '').trim())
+        .filter((line) => line.length > 0)
+        .slice(0, 18);
+      const pdfBytes = this.buildMinimalPdfBytes(doc?.title ?? id, lines);
+      return new Blob([pdfBytes], { type: 'application/pdf' });
+    }
+
     const content = preview?.textContent ?? `Synthetic demo document ${id}`;
-    return new Blob([content], { type: 'text/plain;charset=utf-8' });
+    return new Blob([content], { type: doc?.detectedMimeType || 'text/plain;charset=utf-8' });
   }
 
-  uploadDocument(fileName: string, mimeType: string, sizeBytes: number) {
+  downloadDocumentArrayBuffer(id: string): ArrayBuffer {
+    const doc = this.getDocument(id);
+    const preview = this.previews[id];
+    const lines = (preview?.textContent ?? doc?.title ?? id)
+      .split(/\r?\n/)
+      .map((line) => line.replace(/[#*`|]/g, '').trim())
+      .filter((line) => line.length > 0)
+      .slice(0, 18);
+    const bytes = this.buildMinimalPdfBytes(doc?.title ?? id, lines);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  }
+
+  uploadDocument(fileName: string, mimeType: string, sizeBytes: number, blob?: Blob | null) {
     const now = new Date().toISOString();
     const id = `doc-upload-${++this.nextId}`;
     const jobId = `job-upload-${this.nextId}`;
     const ext = fileName.includes('.') ? `.${fileName.split('.').pop()!.toLowerCase()}` : '.txt';
     const format = ext === '.pdf' ? 'pdf' : ext === '.md' ? 'markdown' : 'text';
+
+    if (blob) {
+      this.uploadedBlobs.set(id, blob);
+    }
 
     const doc: DocumentDetail = {
       id,
@@ -296,7 +334,7 @@ export class DemoStateService {
       detectedMimeType: mimeType || 'text/plain',
       sizeBytes: Math.max(1, sizeBytes),
       contentHash: `demo-sha256-${this.nextId}`,
-      level: 'L2',
+      level: 'L2Indexed',
       status: 'Indexed',
       documentType: 'Generic',
       metadata: { uploaded_in_demo: 'true' },
@@ -374,20 +412,36 @@ export class DemoStateService {
   ): ReviewItemDto | null {
     const item = this.reviewItems.find((r) => r.id === id);
     if (!item) return null;
+    const now = new Date().toISOString();
     const decisionName = body.decision === 1 ? 'Correct' : body.decision === 2 ? 'Reject' : 'Accept';
-    item.status = 'Resolved';
+    const statusName = body.decision === 1 ? 'Corrected' : body.decision === 2 ? 'Rejected' : 'Accepted';
+    const reviewer = `user:${DEMO_USER.subject}`;
+    item.status = statusName;
     item.decision = decisionName;
-    item.reviewer = `user:${DEMO_USER.subject}`;
+    item.reviewer = reviewer;
     item.decisionNote = body.decisionNote ?? null;
     item.correctedValue = body.correctedValue ?? null;
-    item.resolvedAtUtc = new Date().toISOString();
+    item.resolvedAtUtc = now;
 
     const doc = this.documents.find((d) => d.id === item.documentId);
     if (doc && decisionName !== 'Reject') {
       doc.status = 'Indexed';
       const fieldKey = body.fieldName ?? item.fieldName;
       if (fieldKey && body.correctedValue) {
-        doc.metadata[fieldKey] = body.correctedValue;
+        const trimmed = body.correctedValue.trim();
+        doc.metadata[fieldKey] = trimmed;
+        const extracted = doc.extractedFields.find(
+          (f) => f.fieldName.toLowerCase() === fieldKey.toLowerCase(),
+        );
+        if (extracted) {
+          extracted.value = trimmed;
+          extracted.normalizedValue = trimmed;
+          extracted.confidence = 1.0;
+          extracted.isHumanCorrected = true;
+          extracted.correctedBy = reviewer;
+          extracted.correctedAtUtc = now;
+          extracted.version += 1;
+        }
       }
     }
     this.appendAudit('MetadataCorrectionApplied', `review:${id}`, { decision: decisionName });
@@ -480,7 +534,7 @@ export class DemoStateService {
       approval.editedArgsJson = body.editedArgsJson;
       approval.finalValidatedArgsJson = body.editedArgsJson;
       approval.afterStateJson = body.editedArgsJson;
-      approval.status = 'AwaitingReconfirmation';
+      approval.status = 'ReconfirmationRequired';
       this.emitApprovalEvent(approval, now);
       return {
         approval,
@@ -658,11 +712,17 @@ export class DemoStateService {
   searchCodeSymbols(params: URLSearchParams): CodeSymbolDto[] {
     const q = (params.get('q') ?? '').trim().toLowerCase();
     const repo = (params.get('repo') ?? '').trim().toLowerCase();
+    const language = (params.get('language') ?? '').trim().toLowerCase();
     const kind = (params.get('kind') ?? '').trim().toLowerCase();
 
     return this.code.symbols.filter((s) => {
       if (repo && s.repositoryName.toLowerCase() !== repo) return false;
       if (kind && s.kind.toLowerCase() !== kind) return false;
+      if (language) {
+        const snap = this.getCodeSnapshot(s.repositoryName, s.commitSha, s.relativePath);
+        const symLang = (snap?.language ?? (s.relativePath.endsWith('.cs') ? 'csharp' : '')).toLowerCase();
+        if (symLang !== language) return false;
+      }
       if (q) {
         const hay = `${s.fullyQualifiedName} ${s.signature} ${s.relativePath} ${s.docComment ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -686,13 +746,35 @@ export class DemoStateService {
   listAuditEntries(params: URLSearchParams): AuditEntryDto[] {
     const actor = (params.get('actor') ?? '').trim().toLowerCase();
     const actionType = (params.get('actionType') ?? '').trim().toLowerCase();
-    return [...this.auditEntries]
+    const tool = (params.get('tool') ?? '').trim().toLowerCase();
+    const from = (params.get('from') ?? '').trim();
+    const to = (params.get('to') ?? '').trim();
+    const limitParam = Number(params.get('limit') ?? 0);
+
+    const filtered = [...this.auditEntries]
       .reverse()
       .filter((e) => {
         if (actor && !e.actorPrincipal.toLowerCase().includes(actor)) return false;
         if (actionType && !e.actionType.toLowerCase().includes(actionType)) return false;
+        if (from && e.occurredAtUtc < from) return false;
+        if (to && e.occurredAtUtc > to) return false;
+        if (tool) {
+          let matchedTool = false;
+          if (e.payloadJson) {
+            try {
+              const parsed = JSON.parse(e.payloadJson) as { tool?: unknown; toolName?: unknown };
+              const candidate = String(parsed.tool ?? parsed.toolName ?? '').toLowerCase();
+              matchedTool = candidate.includes(tool);
+            } catch {
+              matchedTool = e.payloadJson.toLowerCase().includes(tool);
+            }
+          }
+          if (!matchedTool) return false;
+        }
         return true;
       });
+
+    return limitParam > 0 ? filtered.slice(0, limitParam) : filtered;
   }
 
   verifyAuditChain(): AuditVerificationDto {
@@ -705,15 +787,16 @@ export class DemoStateService {
     };
   }
 
-  exportAuditBlob(format: string): Blob {
+  exportAuditBlob(format: string, params: URLSearchParams): Blob {
+    const entries = this.listAuditEntries(params);
     if (format === 'csv') {
       const header = 'sequenceNumber,occurredAtUtc,actorPrincipal,actionType,resourceId,entryHash';
-      const rows = this.auditEntries.map(
+      const rows = entries.map(
         (e) => `${e.sequenceNumber},${e.occurredAtUtc},${e.actorPrincipal},${e.actionType},${e.resourceId},${e.entryHash}`,
       );
       return new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
     }
-    return new Blob([JSON.stringify(this.auditEntries, null, 2)], { type: 'application/json;charset=utf-8' });
+    return new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json;charset=utf-8' });
   }
 
   listEvalRuns(): EvalRunSummaryDto[] {
@@ -762,8 +845,12 @@ export class DemoStateService {
     return { baseline, candidate, deltas };
   }
 
-  listDsrs(): DataSubjectRequestResponse[] {
-    return [...this.dsrs];
+  listDsrs(subjectId?: string | null): DataSubjectRequestResponse[] {
+    const filter = (subjectId ?? '').trim().toLowerCase();
+    if (!filter) {
+      return [...this.dsrs];
+    }
+    return this.dsrs.filter((d) => d.subjectId.toLowerCase() === filter);
   }
 
   getDsr(id: string): DataSubjectRequestResponse | null {
@@ -817,8 +904,22 @@ export class DemoStateService {
     return src;
   }
 
-  listAdminJobs(): { items: AdminJobDto[]; totalCount: number } {
-    return { items: this.admin.jobs, totalCount: this.admin.jobs.length };
+  listAdminJobs(params: URLSearchParams): { items: AdminJobDto[]; totalCount: number } {
+    const status = (params.get('status') ?? '').trim().toLowerCase();
+    const source = (params.get('source') ?? '').trim().toLowerCase();
+    const offset = Math.max(0, Number(params.get('offset') ?? 0));
+    const limit = Math.max(1, Number(params.get('limit') ?? 50));
+
+    const filtered = this.admin.jobs.filter((j) => {
+      if (status && j.status.toLowerCase() !== status) return false;
+      if (source && !j.source.toLowerCase().includes(source)) return false;
+      return true;
+    });
+
+    return {
+      items: filtered.slice(offset, offset + limit),
+      totalCount: filtered.length,
+    };
   }
 
   retryAdminJob(id: string): AdminJobDto | null {
@@ -978,44 +1079,201 @@ export class DemoStateService {
     ];
 
     if (wantsWriteTool) {
-      const pending = this.approvals.find((a) => a.status === 'Pending') ?? this.approvals[0];
+      const now = new Date().toISOString();
+      const seq = ++this.nextId;
+      const approvalId = `approval-cr-${seq}`;
+      const workflowRunId = `wf-run-${seq}`;
+      const afterArgs = {
+        assetTag: 'P-101',
+        title: `Change Request #${seq} — Pump Skid P-101`,
+        summary: message.trim().slice(0, 140) || 'Schedule Rev B nozzle alignment & 100% RT per SP-200.',
+      };
+      const freshApproval: ApprovalDetailDto = {
+        id: approvalId,
+        workflowRunId,
+        toolName: 'create_change_request',
+        targetResource: 'P-101',
+        targetVersionETag: '"etag-p101-v3"',
+        beforeStateJson: JSON.stringify(
+          { assetTag: 'P-101', nozzleN2Orientation: 'North (Rev A)', openChangeRequests: this.approvals.length },
+          null,
+          2,
+        ),
+        afterStateJson: JSON.stringify(afterArgs, null, 2),
+        finalValidatedArgsJson: JSON.stringify(afterArgs),
+        editedArgsJson: null,
+        involvedDocumentIds: ['doc-dwg-101', 'doc-spec-200'],
+        status: 'Pending',
+        requesterPrincipal: 'user:jordan.lee',
+        approverPrincipal: null,
+        executorPrincipal: null,
+        idempotencyKey: `idem-${approvalId}`,
+        payloadHash: `sha256:${approvalId}-v1`,
+        executionIntentRecordedAtUtc: null,
+        expiresAtUtc: '2027-12-31T23:59:59Z',
+        createdAtUtc: now,
+        decidedAtUtc: null,
+        executedAtUtc: null,
+        decisionNote: null,
+        rowVersion: 1,
+        separationOfDutiesEnforced: true,
+      };
+      const freshWorkflow: WorkflowRunDto = {
+        id: workflowRunId,
+        conversationId,
+        requesterPrincipal: 'user:jordan.lee',
+        involvedDocumentIds: ['doc-dwg-101', 'doc-spec-200'],
+        status: 'WaitingForApproval',
+        steps: [
+          {
+            id: `step-${seq}-1`,
+            ordinal: 1,
+            stepName: 'Compute Action Diff (create_change_request)',
+            status: 'Completed',
+            summaryJson: JSON.stringify({ targetResource: 'P-101', approvalId }),
+            createdAtUtc: now,
+          },
+          {
+            id: `step-${seq}-2`,
+            ordinal: 2,
+            stepName: 'Await Human Approver Decision',
+            status: 'WaitingForApproval',
+            summaryJson: JSON.stringify({ approvalId }),
+            createdAtUtc: now,
+          },
+        ],
+        createdAtUtc: now,
+        updatedAtUtc: now,
+      };
+      this.approvals.unshift(freshApproval);
+      this.workflows[workflowRunId] = freshWorkflow;
+      this.appendAudit('ApprovalRequested', `approval:${approvalId}`, {
+        tool: freshApproval.toolName,
+        target: freshApproval.targetResource,
+      });
+
       return {
         toolCalls: [
           { toolName: 'get_asset_details', summary: 'Fetched Pump Skid P-101 (etag-p101-v3)', status: 'Succeeded' },
-          { toolName: 'create_change_request', summary: 'Staged write diff awaiting human approval', status: 'PendingApproval' },
+          { toolName: 'create_change_request', summary: `Staged write diff (${approvalId}) awaiting human approval`, status: 'PendingApproval' },
         ],
-        text: `I prepared a human-in-the-loop **Change Request** draft for **Pump Skid P-101** grounded in Drawing \`1234-ME-DWG-001\` Rev B [1]. Review the before/after diff below and approve or reject it directly in this card (or open **Approvals**).`,
+        text: `I prepared a fresh human-in-the-loop **Change Request** draft (\`${approvalId}\`) for **Pump Skid P-101** grounded in Drawing \`1234-ME-DWG-001\` Rev B [1]. Review the before/after diff below and approve, edit, or reject it directly in this card (or open **Approvals**).`,
         citations: [citations[0]],
         approvalRequired: {
-          approvalId: pending.id,
-          workflowRunId: pending.workflowRunId,
-          toolName: pending.toolName,
-          targetResource: pending.targetResource,
-          targetVersionETag: pending.targetVersionETag,
-          beforeStateJson: pending.beforeStateJson,
-          afterStateJson: pending.afterStateJson,
-          expiresAtUtc: pending.expiresAtUtc,
-          status: pending.status,
+          approvalId: freshApproval.id,
+          workflowRunId: freshApproval.workflowRunId,
+          toolName: freshApproval.toolName,
+          targetResource: freshApproval.targetResource,
+          targetVersionETag: freshApproval.targetVersionETag,
+          beforeStateJson: freshApproval.beforeStateJson,
+          afterStateJson: freshApproval.afterStateJson,
+          expiresAtUtc: freshApproval.expiresAtUtc,
+          status: freshApproval.status,
         },
       };
     }
 
-    const activeScopes = (filter?.scopes ?? ['auto']).join(', ');
+    const normalizedScopes = normalizeScopes(filter?.scopes);
+    const activeScopes = normalizedScopes.join(', ');
+    const includeAll = normalizedScopes.includes('auto');
+    const includeDocs = includeAll || normalizedScopes.includes('docs');
+    const includeCode = includeAll || normalizedScopes.includes('code');
+    const includeApi = includeAll || normalizedScopes.includes('api_specs');
+
+    const selectedCitations: CitationEventDto[] = [];
+    const lines: string[] = [
+      `Based on Hemou's in-browser synthetic knowledge base (scopes: \`${activeScopes}\`):`,
+      '',
+    ];
+
+    if (includeDocs) {
+      selectedCitations.push(citations[0]);
+      const n = selectedCitations.length;
+      lines.push(
+        `- **Engineering Docs:** Drawing \`1234-ME-DWG-001\` (Rev B) covers **Pump Skid P-101** with nozzle \`N2\` rotated 90° and a \`316L\` suction flange [${n}].`,
+      );
+    }
+    if (includeCode) {
+      selectedCitations.push(citations[1]);
+      const n = selectedCitations.length;
+      lines.push(
+        `- **Source Code:** \`OrderEventPublisher.PublishOrderPlacedAsync\` in \`order-service\` publishes \`OrderPlaced\` onto \`orders.placed\` [${n}].`,
+      );
+    }
+    if (includeApi) {
+      selectedCitations.push(citations[2]);
+      const n = selectedCitations.length;
+      lines.push(
+        `- **API Contracts:** AsyncAPI channel \`orders.placed\` in \`contracts/order-events.yaml\` declares the \`OrderPlaced\` payload schema [${n}].`,
+      );
+    }
+
+    lines.push(
+      '',
+      `*Tip: Try asking **"Create a change request for Pump Skid P-101"** to test an interactive HITL approval card, or click any citation chip below.*`,
+    );
+
     return {
       toolCalls: [
-        { toolName: 'hybrid_search', summary: `Searched scopes [${activeScopes}] across docs, code & contracts`, status: 'Succeeded' },
+        { toolName: 'hybrid_search', summary: `Searched scopes [${activeScopes}]`, status: 'Succeeded' },
       ],
-      text: [
-        `Based on Hemou's in-browser synthetic knowledge base (scopes: \`${activeScopes}\`):`,
-        '',
-        `- **Engineering Docs:** Drawing \`1234-ME-DWG-001\` (Rev B) covers **Pump Skid P-101** with nozzle \`N2\` rotated 90° and a \`316L\` suction flange [1].`,
-        `- **Code & Contracts:** \`OrderEventPublisher.PublishOrderPlacedAsync\` [2] emits \`OrderPlaced\` onto \`orders.placed\` [3], consumed by \`billing-service\` and \`notification-worker\`.`,
-        '',
-        `*Tip: Try asking **"Create a change request for Pump Skid P-101"** to test an interactive HITL approval card, or click any citation chip below.*`,
-      ].join('\n'),
-      citations,
+      text: lines.join('\n'),
+      citations: selectedCitations,
       approvalRequired: null,
     };
+  }
+
+  private buildMinimalPdfBytes(title: string, lines: string[]): Uint8Array<ArrayBuffer> {
+    const sanitize = (input: string) =>
+      input
+        .replace(/[^\x20-\x7E]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)')
+        .slice(0, 90);
+
+    const streamOps: string[] = [
+      'BT',
+      '/F1 14 Tf',
+      '50 740 Td',
+      `(${sanitize(title)}) Tj`,
+      '/F1 10 Tf',
+      '0 -24 Td',
+    ];
+    for (const line of lines) {
+      streamOps.push(`(${sanitize(line)}) Tj`, '0 -16 Td');
+    }
+    streamOps.push('ET');
+    const contentStream = streamOps.join('\n');
+
+    const objects = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+      '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+      `5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}\nendstream\nendobj\n`,
+    ];
+
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (const obj of objects) {
+      offsets.push(pdf.length);
+      pdf += obj;
+    }
+
+    const xrefStart = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i++) {
+      pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+
+    const buffer = new ArrayBuffer(pdf.length);
+    const bytes = new Uint8Array(buffer);
+    for (let i = 0; i < pdf.length; i++) {
+      bytes[i] = pdf.charCodeAt(i) & 0xff;
+    }
+    return bytes;
   }
 
   private emitApprovalEvent(approval: ApprovalDetailDto, occurredAtUtc: string): void {
