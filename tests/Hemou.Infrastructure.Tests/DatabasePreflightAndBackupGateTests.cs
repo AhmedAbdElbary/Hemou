@@ -392,31 +392,23 @@ public sealed class DatabasePreflightAndBackupGateTests(PostgresContainerFixture
         {
             migrationTask = Task.Run(() => runner.RunMigrations());
 
+            // Runner polls pg_try_advisory_lock (avoiding blocking virtualxid deadlocks with CREATE INDEX CONCURRENTLY),
+            // so it must remain blocked without applying any scripts while another session holds the lock.
+            var completedWhileLocked = await Task.WhenAny(migrationTask, Task.Delay(500)) == migrationTask;
+            Assert.False(completedWhileLocked, "Migration runner completed while another session still held the advisory lock.");
+
             await using var observerConn = new NpgsqlConnection(connStr);
             await observerConn.OpenAsync();
-            var waiterObserved = false;
-            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
-            while (DateTimeOffset.UtcNow < deadline)
-            {
-                var waiters = await observerConn.ExecuteScalarAsync<long>(
-                    """
-                    SELECT COUNT(*)
-                    FROM pg_locks
-                    WHERE locktype = 'advisory'
-                      AND NOT granted;
-                    """);
-                if (waiters > 0)
-                {
-                    waiterObserved = true;
-                    break;
-                }
-
-                await Task.Delay(50);
-            }
-
-            Assert.True(waiterObserved, "Expected migration runner to wait on PostgreSQL advisory lock.");
-            var completedWhileLocked = await Task.WhenAny(migrationTask, Task.Delay(300)) == migrationTask;
-            Assert.False(completedWhileLocked, "Migration runner completed while another session still held the advisory lock.");
+            var appliedWhileLocked = await observerConn.ExecuteScalarAsync<bool>(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.tables
+                    WHERE table_schema = 'hemou_meta'
+                      AND table_name = 'schemaversions'
+                );
+                """);
+            Assert.False(appliedWhileLocked, "Migration runner created schemaversions while another session still held the advisory lock.");
         }
         finally
         {

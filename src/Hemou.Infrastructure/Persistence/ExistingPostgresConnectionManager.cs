@@ -57,8 +57,16 @@ public sealed class ExistingPostgresConnectionManager(
         }
     }
 
-    public IEnumerable<string> SplitScriptIntoCommands(string scriptContents) =>
-        _splitter.SplitScriptIntoCommands(scriptContents);
+    public IEnumerable<string> SplitScriptIntoCommands(string scriptContents)
+    {
+        if (TransactionMode != TransactionMode.NoTransaction)
+            return _splitter.SplitScriptIntoCommands(scriptContents);
+
+        return scriptContents
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s + ";");
+    }
 
     public bool TryConnect(IUpgradeLog upgradeLog, out string errorMessage)
     {

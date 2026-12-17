@@ -1236,7 +1236,7 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
     [Fact]
     public async Task StrandedRecovery_WithCorruptCheckpointRow_SkipsCorruptRunAndFinalizesHealthyRun_AndPartialIndexExists()
     {
-        // Verify migration 0022 partial index exists on workflow.workflow_runs
+        // Verify non-transactional migration 0024 concurrent indexes exist on workflow tables
         await using (var idxConn = new NpgsqlConnection(postgres.ConnectionString))
         {
             await idxConn.OpenAsync();
@@ -1252,6 +1252,17 @@ public sealed class WorkflowRecoveryAndExecutionTests(PostgresContainerFixture p
             Assert.Contains("updated_at", indexDef, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Running", indexDef, StringComparison.Ordinal);
             Assert.Contains("WaitingForApproval", indexDef, StringComparison.Ordinal);
+
+            var statusIdxDef = await idxConn.QuerySingleOrDefaultAsync<string>(
+                """
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'workflow'
+                  AND tablename = 'approval_requests'
+                  AND indexname = 'ix_approval_requests_status_updated_at';
+                """);
+            Assert.NotNull(statusIdxDef);
+            Assert.Contains("status_updated_at", statusIdxDef, StringComparison.OrdinalIgnoreCase);
         }
 
         var engineerCtx = new MutableUserContext();

@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ApprovalDetailDto, DecideApprovalOutcomeDto } from '../../../core/approvals/approval.models';
@@ -244,8 +244,11 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
   private unsubscribeRealtime: (() => void) | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private detailLoadSeq = 0;
+  private lastInputApprovalId: string | null = null;
+  private highestObservedSseVersion = 0;
 
-  protected readonly approvalId = computed(() => this.liveDetail()?.id ?? this.detail()?.id ?? this.initialEvent()?.approvalId ?? '');
+  private readonly inputApprovalId = computed(() => this.detail()?.id ?? this.initialEvent()?.approvalId ?? '');
+  protected readonly approvalId = computed(() => this.inputApprovalId() || this.liveDetail()?.id || '');
   protected readonly workflowRunId = computed(() => this.liveDetail()?.workflowRunId ?? this.detail()?.workflowRunId ?? this.initialEvent()?.workflowRunId ?? '');
   protected readonly toolName = computed(() => this.liveDetail()?.toolName ?? this.detail()?.toolName ?? this.initialEvent()?.toolName ?? '');
   protected readonly targetResource = computed(() => this.liveDetail()?.targetResource ?? this.detail()?.targetResource ?? this.initialEvent()?.targetResource ?? '');
@@ -285,6 +288,22 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
     return `${mins}m ${secs}s`;
   });
 
+  constructor() {
+    effect(() => {
+      const nextId = this.inputApprovalId();
+      if (this.lastInputApprovalId !== null && nextId !== this.lastInputApprovalId) {
+        this.detailLoadSeq++;
+        this.highestObservedSseVersion = 0;
+        this.liveDetail.set(null);
+        this.liveStatus.set(null);
+        this.editing.set(false);
+        this.errorMessage.set(null);
+        this.executionResponseJson.set(null);
+      }
+      this.lastInputApprovalId = nextId;
+    });
+  }
+
   ngOnInit(): void {
     this.timer = setInterval(() => this.nowMs.set(Date.now()), 1000);
     const id = this.approvalId();
@@ -303,6 +322,13 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
           return;
         }
         if (evt.approvalId === currentId) {
+          const sseVersion = this.parseEventRowVersion(evt.eventId);
+          if (sseVersion !== null) {
+            if (sseVersion < this.highestObservedSseVersion) {
+              return;
+            }
+            this.highestObservedSseVersion = Math.max(this.highestObservedSseVersion, sseVersion);
+          }
           this.liveStatus.set(evt.status);
           this.refreshDetail(evt.approvalId);
         }
@@ -377,31 +403,52 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
   private refreshDetail(id: string): void {
     const seq = ++this.detailLoadSeq;
     this.approvalsService.getDetail(id).subscribe({
-      next: (d) => this.applyRefreshedDetail(d, seq),
+      next: (d) => this.applyRefreshedDetail(d, id, seq),
       error: () => undefined,
     });
   }
 
-  private applyRefreshedDetail(refreshed: ApprovalDetailDto, seq: number): void {
+  private applyRefreshedDetail(refreshed: ApprovalDetailDto, expectedId: string, seq: number): void {
+    if (refreshed.id !== expectedId || refreshed.id !== this.approvalId()) {
+      return;
+    }
     const current = this.liveDetail() ?? this.detail();
-    if (current) {
-      if (refreshed.rowVersion < current.rowVersion) {
+    const knownFloorVersion = Math.max(current?.rowVersion ?? 0, this.highestObservedSseVersion);
+    if (knownFloorVersion > 0) {
+      if (refreshed.rowVersion < knownFloorVersion) {
         return;
       }
-      if (refreshed.rowVersion === current.rowVersion && seq !== this.detailLoadSeq) {
+      if (refreshed.rowVersion === knownFloorVersion && seq !== this.detailLoadSeq) {
         return;
       }
     } else if (seq !== this.detailLoadSeq) {
       return;
     }
+    this.highestObservedSseVersion = Math.max(this.highestObservedSseVersion, refreshed.rowVersion);
     this.liveDetail.set(refreshed);
     this.liveStatus.set(refreshed.status);
   }
 
+  private parseEventRowVersion(eventId: string | undefined): number | null {
+    if (!eventId) {
+      return null;
+    }
+    const parts = eventId.split(':');
+    if (parts.length < 2) {
+      return null;
+    }
+    const parsed = Number(parts[1]);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
   private applyOutcome(outcome: DecideApprovalOutcomeDto): void {
-    this.detailLoadSeq++;
     this.busy.set(false);
+    if (outcome.approval.id !== this.approvalId()) {
+      return;
+    }
+    this.detailLoadSeq++;
     this.editing.set(false);
+    this.highestObservedSseVersion = Math.max(this.highestObservedSseVersion, outcome.approval.rowVersion);
     this.liveDetail.set(outcome.approval);
     this.liveStatus.set(outcome.approval.status);
     if (outcome.executionResponseJson) {
@@ -413,8 +460,9 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
   private handleError(err: unknown): void {
     this.busy.set(false);
     const problem = (err as { status?: number; error?: { detail?: string; title?: string; approval?: ApprovalDetailDto } })?.error;
-    if (problem?.approval) {
+    if (problem?.approval && problem.approval.id === this.approvalId()) {
       this.detailLoadSeq++;
+      this.highestObservedSseVersion = Math.max(this.highestObservedSseVersion, problem.approval.rowVersion);
       this.liveDetail.set(problem.approval);
       this.liveStatus.set(problem.approval.status);
       this.editing.set(false);
