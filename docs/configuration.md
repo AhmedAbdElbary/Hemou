@@ -11,6 +11,9 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `ConnectionStrings:Hemou` | `DatabaseOptions` | *(none — required via env/user-secrets)* | `[Required]` | PostgreSQL connection string |
 | `Hemou:Persistence:RunMigrationsOnStartup` | `PersistenceOptions` | `false` (`true` in Dev) | `bool` | Run DbUp embedded SQL migrations on startup |
 | `Hemou:Auth:Authority` | `AuthOptions` | `""` (`http://localhost:8180/realms/hemou` in Dev) | Either `Authority` or `ValidIssuers` required (`AuthOptionsValidator`) | OIDC authority URL |
+| `Hemou:Auth:PublicAuthority` | `AuthOptions` | `null` | Must use `https://` when set in `Production` mode | Optional browser-facing OIDC authority returned by `GET /api/identity/oidc-config` (falls back to `Authority` when unset) |
+| `Hemou:Auth:BrowserClientId` | `AuthOptions` | `"hemou-web"` | `string` | Public OIDC client ID returned by `GET /api/identity/oidc-config` |
+| `Hemou:Auth:BrowserScope` | `AuthOptions` | `"openid profile email roles groups assets:read workorders:read changerequests:read workorders:write changerequests:write"` | `string` | Space-delimited OIDC scopes returned by `GET /api/identity/oidc-config` |
 | `Hemou:Auth:Audience` | `AuthOptions` | `"hemou-api"` | `[Required]` | Expected JWT audience (`ValidateAudience` is always `true`) |
 | `Hemou:Auth:ValidIssuers` | `AuthOptions` | `[]` | `string[]` | Explicit allowed JWT issuers |
 | `Hemou:Auth:RequireHttpsMetadata` | `AuthOptions` | `true` (`false` in Dev/Compose) | `bool` | Require HTTPS for OIDC metadata discovery |

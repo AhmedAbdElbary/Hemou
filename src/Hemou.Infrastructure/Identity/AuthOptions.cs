@@ -9,6 +9,13 @@ public sealed class AuthOptions
 
     public string Authority { get; init; } = string.Empty;
 
+    public string? PublicAuthority { get; init; }
+
+    public string BrowserClientId { get; init; } = "hemou-web";
+
+    public string BrowserScope { get; init; } =
+        "openid profile email roles groups assets:read workorders:read changerequests:read workorders:write changerequests:write";
+
     [Required]
     public string Audience { get; init; } = "hemou-api";
 

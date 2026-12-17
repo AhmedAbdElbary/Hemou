@@ -33,6 +33,19 @@ export async function setupMockOidc(
     return latestToken;
   };
 
+  await page.route('**/api/identity/oidc-config', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        authority: 'http://localhost:8180/realms/hemou',
+        clientId: 'hemou-web',
+        scope:
+          'openid profile email roles groups assets:read workorders:read changerequests:read workorders:write changerequests:write',
+      }),
+    });
+  });
+
   await page.route('**/realms/hemou/.well-known/openid-configuration', async (route) => {
     await route.fulfill({
       status: 200,
