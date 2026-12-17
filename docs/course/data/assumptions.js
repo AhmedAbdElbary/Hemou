@@ -651,7 +651,7 @@ window.HEMOU_COURSE.assumptions = {
       milestone: "M1",
       area: "Ops/Docker",
       statement:
-        "web/Dockerfile uses nginxinc/nginx-unprivileged:1.27-alpine on port 8080; api healthcheck uses bash -c 'echo > /dev/tcp/127.0.0.1/8080' (no curl in aspnet:10.0).",
+        "web/Dockerfile uses nginxinc/nginx-unprivileged:1.31-alpine on port 8080; api healthcheck uses bash -c 'echo > /dev/tcp/127.0.0.1/8080' (no curl in aspnet:10.0).",
       rationale: "Non-root containers without installing extra packages into runtime images.",
       alternatives: "Install curl in Dockerfile",
       chosenImpact: "Both containers run unprivileged with working Compose healthchecks.",
