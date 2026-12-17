@@ -988,16 +988,26 @@ export class DemoStateService {
   createDsr(payload: CreateDataSubjectRequestPayload): DataSubjectRequestResponse {
     const now = new Date().toISOString();
     const targetSubject = payload.subjectId?.trim() || DEMO_USER.subject;
-    const completedSteps = ['conversations', 'feedback', 'approvals', 'extracted_pii_fields'];
+    const completedSteps = ['conversations', 'feedback', 'approvals', 'workflows', 'extracted_pii_fields', 'document_metadata'];
     let deletedConversations = 0;
     let redactedApprovals = 0;
+    let redactedWorkflows = 0;
     let redactedPiiFields = 0;
 
     if (payload.type === 'Delete') {
-      const targetPrincipal = `user:${targetSubject}`.toLowerCase();
-      if (targetSubject.toLowerCase() === DEMO_USER.subject.toLowerCase()) {
+      const normalizedTarget = targetSubject.toLowerCase();
+      const targetPrincipal = `user:${normalizedTarget}`;
+
+      if (normalizedTarget === DEMO_USER.subject.toLowerCase()) {
         deletedConversations = this.conversations.length;
         this.conversations.length = 0;
+      }
+
+      // Invalidate any cached export blobs for this subject so earlier exports cannot serve deleted data.
+      for (const existingDsr of this.dsrs) {
+        if (existingDsr.subjectId.toLowerCase() === normalizedTarget) {
+          this.dsrExports.delete(existingDsr.id);
+        }
       }
 
       for (const approval of this.approvals) {
@@ -1019,16 +1029,33 @@ export class DemoStateService {
         }
       }
 
+      for (const workflow of Object.values(this.workflows)) {
+        if (workflow.requesterPrincipal.toLowerCase() === targetPrincipal) {
+          workflow.requesterPrincipal = '[redacted]';
+          redactedWorkflows += 1;
+        }
+      }
+
       for (const doc of this.documents) {
         for (const field of doc.extractedFields) {
           if (
             field.isPersonalData &&
-            (field.value.toLowerCase().includes(targetSubject.toLowerCase()) ||
+            (field.value.toLowerCase().includes(normalizedTarget) ||
               field.correctedBy?.toLowerCase() === targetPrincipal)
           ) {
             field.value = '[redacted]';
             field.normalizedValue = '[redacted]';
             field.correctedBy = field.correctedBy?.toLowerCase() === targetPrincipal ? '[redacted]' : field.correctedBy;
+            if (field.fieldName in doc.metadata) {
+              doc.metadata[field.fieldName] = '[redacted]';
+            }
+            redactedPiiFields += 1;
+          }
+        }
+
+        for (const [key, val] of Object.entries(doc.metadata)) {
+          if (val.toLowerCase().includes(normalizedTarget)) {
+            doc.metadata[key] = '[redacted]';
             redactedPiiFields += 1;
           }
         }
@@ -1051,6 +1078,7 @@ export class DemoStateService {
       type: dsr.type,
       deletedConversations,
       redactedApprovals,
+      redactedWorkflows,
       redactedPiiFields,
     });
     if (payload.type === 'Export') {
@@ -1269,13 +1297,14 @@ export class DemoStateService {
   // --- Helpers ---
 
   private buildDemoChatReply(conversationId: string, message: string, filter?: ChatFilterOptions) {
-    const lower = message.toLowerCase();
-    const wantsWorkOrder = /\bwork\s*order\b|\bwo-\d+\b/i.test(message);
-    const wantsChangeRequest =
-      lower.includes('change request') ||
-      lower.includes('create cr') ||
-      /\bcr-\d+\b/i.test(message) ||
-      lower.includes('approve');
+    const hasWriteVerb =
+      /\b(create|draft|open|submit|file|raise|update|modify|edit|close|assign|schedule|set|mark)\b|\bchange\b(?!\s+requests?\b)/i.test(
+        message,
+      );
+    const hasWorkOrderTarget = /\bwork\s*order\b|\bwo-\d+\b/i.test(message);
+    const hasChangeRequestTarget = /\bchange\s*request\b|\bcr-\d+\b|\bcr\b/i.test(message);
+    const wantsWorkOrder = hasWriteVerb && hasWorkOrderTarget;
+    const wantsChangeRequest = hasWriteVerb && hasChangeRequestTarget;
     const wantsWriteTool = wantsWorkOrder || wantsChangeRequest;
 
     const normalizedScopes = normalizeScopes(filter?.scopes);

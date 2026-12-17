@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import { AdminJobDto, AdminJobsResponse } from '../../features/admin/admin.models';
 import { DataSubjectRequestResponse } from '../../features/privacy/data-subject-requests.models';
-import { ApprovalDetailDto, DecideApprovalOutcomeDto } from '../approvals/approval.models';
+import { ApprovalDetailDto, DecideApprovalOutcomeDto, WorkflowRunDto } from '../approvals/approval.models';
 import { AuditEntryDto, AuditVerificationDto } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { ChatStreamEvent } from '../chat/chat-stream-event';
@@ -375,7 +375,15 @@ describe('demoBackendInterceptor & DemoStateService', () => {
     );
     expect(forcedSource.queuedJobIds).toHaveLength(1);
 
-    // 7. Work order prompt stages update_work_order attributed to demo requester with SoD disabled
+    // 7. Read-only questions mentioning WO-410 or change request do NOT stage approvals; imperative write prompts DO
+    for (const readOnlyPrompt of ['What is the status of WO-410?', 'Which change request applies?']) {
+      const roEvents: ChatStreamEvent[] = [];
+      for await (const evt of state.streamChat('', readOnlyPrompt)) {
+        roEvents.push(evt);
+      }
+      expect(roEvents.some((e) => e.type === 'approval_required')).toBe(false);
+    }
+
     const woEvents: ChatStreamEvent[] = [];
     for await (const evt of state.streamChat('', 'Update work order WO-777 to Scheduled')) {
       woEvents.push(evt);
@@ -386,5 +394,47 @@ describe('demoBackendInterceptor & DemoStateService', () => {
     const woApproval = await firstValueFrom(http.get<ApprovalDetailDto>(`/api/approvals/${woApprovalEvt!.approvalId}`));
     expect(woApproval.requesterPrincipal).toBe('user:alex.rivera@hemou.demo');
     expect(woApproval.separationOfDutiesEnforced).toBe(false);
+
+    // 8. DSR Delete invalidates earlier cached exports, pseudonymizes workflow requesters, and redacts matching doc.metadata
+    await firstValueFrom(
+      http.post<ReviewItemDto>('/api/review/items/rev-item-cert-001/decision', {
+        decision: 1,
+        fieldName: 'inspector_name',
+        correctedValue: 'alex.rivera@hemou.demo',
+        decisionNote: 'Set inspector to demo user',
+      }),
+    );
+    const cachedExport = await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Export',
+        subjectId: null,
+        reason: 'Before delete',
+      }),
+    );
+    await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Delete',
+        subjectId: null,
+        reason: 'Erase demo user data',
+      }),
+    );
+
+    const redownloadedExportBlob = await firstValueFrom(
+      http.get(`/api/privacy/data-subject-requests/${cachedExport.id}/export`, { responseType: 'blob' }),
+    );
+    const redownloadedExport = JSON.parse(await redownloadedExportBlob.text()) as {
+      conversations: unknown[];
+      approvals: unknown[];
+    };
+    expect(redownloadedExport.conversations).toHaveLength(0);
+    expect(redownloadedExport.approvals).toHaveLength(0);
+
+    const wfAfterDelete = await firstValueFrom(http.get<WorkflowRunDto>(`/api/workflows/${woApproval.workflowRunId}`));
+    expect(wfAfterDelete.requesterPrincipal).toBe('[redacted]');
+
+    const certAfterDelete = await firstValueFrom(http.get<DocumentDetail>('/api/knowledge/documents/doc-cert-001'));
+    expect(certAfterDelete.metadata['inspector_name']).toBe('[redacted]');
+    const inspectorField = certAfterDelete.extractedFields.find((f) => f.fieldName === 'inspector_name');
+    expect(inspectorField?.value).toBe('[redacted]');
   });
 });
