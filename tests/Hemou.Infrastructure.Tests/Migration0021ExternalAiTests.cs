@@ -37,8 +37,7 @@ public sealed class Migration0021ExternalAiTests(PostgresContainerFixture postgr
             .PostgresqlDatabase(_connectionString)
             .WithScriptsEmbeddedInAssembly(
                 typeof(DbMigrationRunner).Assembly,
-                name => name.Contains(".Persistence.Migrations.", StringComparison.Ordinal) &&
-                        !name.Contains("0021_", StringComparison.Ordinal))
+                IsPre0021Migration)
             .JournalToPostgresqlTable("hemou_meta", "schemaversions")
             .WithTransactionPerScript()
             .Build()
@@ -85,6 +84,17 @@ public sealed class Migration0021ExternalAiTests(PostgresContainerFixture postgr
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = @dbName AND pid <> pg_backend_pid();",
             new { dbName = _dbName });
         await adminConn.ExecuteAsync($"DROP DATABASE IF EXISTS \"{_dbName}\";");
+    }
+
+    private static bool IsPre0021Migration(string resourceName)
+    {
+        const string marker = ".Persistence.Migrations.";
+        var markerIndex = resourceName.IndexOf(marker, StringComparison.Ordinal);
+        if (markerIndex < 0)
+            return false;
+
+        var scriptName = resourceName[(markerIndex + marker.Length)..];
+        return scriptName.Length >= 5 && string.CompareOrdinal(scriptName[..5], "0021_") < 0;
     }
 
     [Fact]

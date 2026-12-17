@@ -413,15 +413,15 @@ export class ApprovalCardComponent implements OnInit, OnDestroy {
       return;
     }
     const current = this.liveDetail() ?? this.detail();
-    const knownFloorVersion = Math.max(current?.rowVersion ?? 0, this.highestObservedSseVersion);
-    if (knownFloorVersion > 0) {
-      if (refreshed.rowVersion < knownFloorVersion) {
-        return;
-      }
-      if (refreshed.rowVersion === knownFloorVersion && seq !== this.detailLoadSeq) {
-        return;
-      }
-    } else if (seq !== this.detailLoadSeq) {
+    const currentVersion = current?.rowVersion ?? 0;
+    const minVersion = Math.max(currentVersion, this.highestObservedSseVersion);
+    if (refreshed.rowVersion < minVersion) {
+      return;
+    }
+    if (currentVersion > 0 && refreshed.rowVersion === currentVersion && seq !== this.detailLoadSeq) {
+      return;
+    }
+    if (currentVersion === 0 && minVersion === 0 && seq !== this.detailLoadSeq) {
       return;
     }
     this.highestObservedSseVersion = Math.max(this.highestObservedSseVersion, refreshed.rowVersion);

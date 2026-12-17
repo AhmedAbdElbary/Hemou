@@ -578,4 +578,94 @@ describe('ApprovalCardComponent', () => {
     expect(el.textContent).toContain('Executed');
     expect(el.querySelectorAll('button').length).toBe(0);
   });
+
+  it('accepts earlier GET returning v3 matching SSE floor when displayed detail is v1 and later refresh fails', () => {
+    let realtimeListener = null as ((evt: ApprovalStatusChangedEvent) => void) | null;
+    const mockRealtime = {
+      subscribe: vi.fn((cb: (evt: ApprovalStatusChangedEvent) => void) => {
+        realtimeListener = cb;
+        return () => {
+          realtimeListener = null;
+        };
+      }),
+    };
+    const mockAuth = {
+      subject: () => 'approver-1',
+      hasAnyRole: () => true,
+      forceRefreshToken: vi.fn().mockResolvedValue('tok'),
+    };
+    const refresh1$ = new Subject<ApprovalDetailDto>();
+    const v3Hash = 'c'.repeat(64);
+    const v3Detail = makeDetail({
+      status: 'ReconfirmationRequired',
+      rowVersion: 3,
+      payloadHash: v3Hash,
+      afterStateJson: '{"title":"Fresh v3 diff"}',
+    });
+    const mockApprovals = {
+      getDetail: vi.fn()
+        .mockReturnValueOnce(refresh1$)
+        .mockReturnValueOnce(throwError(() => new Error('later refresh failed'))),
+      decide: vi.fn().mockReturnValue(of({ approval: makeDetail({ status: 'Executed', rowVersion: 4, payloadHash: v3Hash }), reconfirmationRequired: false, reauthorizationRequired: false })),
+      reauthorize: vi.fn(),
+    };
+
+    TestBed.configureTestingModule({
+      imports: [ApprovalCardComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: mockAuth },
+        { provide: ApprovalsService, useValue: mockApprovals },
+        { provide: ApprovalRealtimeService, useValue: mockRealtime },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(ApprovalCardComponent);
+    fixture.componentRef.setInput('detail', makeDetail({ status: 'Pending', rowVersion: 1 }));
+    fixture.detectChanges();
+
+    const emitEvent = realtimeListener;
+    expect(emitEvent).toBeTruthy();
+
+    // Refresh #1 starts (seq 1) while displayed detail is v1
+    emitEvent!({
+      eventId: 'resync:1',
+      approvalId: '00000000-0000-0000-0000-000000000000',
+      workflowRunId: '00000000-0000-0000-0000-000000000000',
+      toolName: '',
+      targetResource: '',
+      status: 'ResyncRequired',
+      requesterPrincipal: '',
+      involvedDocumentIds: [],
+      occurredAtUtc: new Date().toISOString(),
+    });
+
+    // Matching SSE v3 raises highestObservedSseVersion to 3, and its refresh #2 (seq 2) fails
+    emitEvent!({
+      eventId: 'apr-1:3',
+      approvalId: 'apr-1',
+      workflowRunId: 'wf-1',
+      toolName: 'create_change_request',
+      targetResource: 'P-101',
+      status: 'ReconfirmationRequired',
+      requesterPrincipal: 'user:engineer-1',
+      involvedDocumentIds: [],
+      occurredAtUtc: new Date().toISOString(),
+    });
+
+    // Refresh #1 resolves with v3 (> displayed v1, == SSE floor v3) -> MUST be accepted so card has fresh rowVersion & payloadHash!
+    refresh1$.next(v3Detail);
+    refresh1$.complete();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Fresh v3 diff');
+
+    const confirmBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('Confirm'))!;
+    expect(confirmBtn).toBeTruthy();
+    confirmBtn.click();
+    fixture.detectChanges();
+
+    expect(mockApprovals.decide).toHaveBeenCalledWith('apr-1', 'Confirm', 3, v3Hash, null, null);
+  });
 });
