@@ -97,6 +97,12 @@ public sealed class ProductionConfigStartupValidator(
                 violations.Add("Hemou:Auth:Authority must use https:// when Hemou:Deployment:Mode is Production.");
             }
 
+            var publicAuthority = configuration["Hemou:Auth:PublicAuthority"];
+            if (!string.IsNullOrWhiteSpace(publicAuthority) && !IsHttpsUri(publicAuthority))
+            {
+                violations.Add("Hemou:Auth:PublicAuthority must use https:// when Hemou:Deployment:Mode is Production.");
+            }
+
             var enableHsts = configuration.GetValue<bool?>("Hemou:Security:EnableHsts") ?? true;
             if (!enableHsts)
             {

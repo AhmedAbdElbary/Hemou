@@ -7,6 +7,7 @@ using Hemou.Infrastructure.Ai;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Hemou.Infrastructure.Tests;
 
@@ -132,6 +133,195 @@ public sealed class AiProviderPortabilityTests
     }
 
     [Fact]
+    public async Task OpenAiChatAdapter_Streaming_AccumulatesSplitSingleToolCallDeltas()
+    {
+        const string sse =
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_abc\",\"type\":\"function\",\"function\":{\"name\":\"search_documents\",\"arguments\":\"{\\\"query\\\":\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"pump P-101\\\"\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"}\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+            "data: [DONE]\n\n";
+
+        var handler = new FakeOpenAiHandler { Mode = FakeMode.CustomStream, CustomSse = sse };
+        using var http = new HttpClient(handler);
+        var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions());
+
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Find pump P-101")]))
+        {
+            updates.Add(update);
+        }
+
+        var toolCall = Assert.Single(updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>());
+        Assert.Equal("call_abc", toolCall.CallId);
+        Assert.Equal("search_documents", toolCall.Name);
+        Assert.NotNull(toolCall.Arguments);
+        Assert.Equal("pump P-101", toolCall.Arguments["query"]?.ToString());
+        Assert.Contains(updates, u => u.FinishReason == ChatFinishReason.ToolCalls);
+    }
+
+    [Fact]
+    public async Task OpenAiChatAdapter_Streaming_AccumulatesInterleavedToolCallsInIndexOrder()
+    {
+        const string sse =
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"get_work_orders\",\"arguments\":\"{\\\"asset\\\":\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_asset_details\",\"arguments\":\"{\\\"tag\\\":\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"arguments\":\"\\\"P-101\\\"}\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"P-101\\\"}\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+            "data: [DONE]\n\n";
+
+        var handler = new FakeOpenAiHandler { Mode = FakeMode.CustomStream, CustomSse = sse };
+        using var http = new HttpClient(handler);
+        var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions());
+
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Check P-101")]))
+        {
+            updates.Add(update);
+        }
+
+        var toolCalls = updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>().ToArray();
+        Assert.Equal(2, toolCalls.Length);
+
+        Assert.Equal("call_1", toolCalls[0].CallId);
+        Assert.Equal("get_asset_details", toolCalls[0].Name);
+        Assert.Equal("P-101", toolCalls[0].Arguments?["tag"]?.ToString());
+
+        Assert.Equal("call_2", toolCalls[1].CallId);
+        Assert.Equal("get_work_orders", toolCalls[1].Name);
+        Assert.Equal("P-101", toolCalls[1].Arguments?["asset"]?.ToString());
+    }
+
+    [Fact]
+    public async Task OpenAiChatAdapter_Streaming_ConcatenatesSplitToolCallIdAndNameIncludingEqualFragments()
+    {
+        const string sse =
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_\",\"type\":\"function\",\"function\":{\"name\":\"get_\",\"arguments\":\"{\\\"tag\\\":\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_\",\"function\":{\"name\":\"get_\",\"arguments\":\"\\\"P-101\\\"\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"7\",\"function\":{\"name\":\"asset\",\"arguments\":\"}\"}}]}}]}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+            "data: [DONE]\n\n";
+
+        var handler = new FakeOpenAiHandler { Mode = FakeMode.CustomStream, CustomSse = sse };
+        using var http = new HttpClient(handler);
+        var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions());
+
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Check P-101")]))
+        {
+            updates.Add(update);
+        }
+
+        var toolCall = Assert.Single(updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>());
+        Assert.Equal("call_call_7", toolCall.CallId);
+        Assert.Equal("get_get_asset", toolCall.Name);
+        Assert.Equal("P-101", toolCall.Arguments?["tag"]?.ToString());
+    }
+
+    [Theory]
+    [InlineData("length")]
+    [InlineData("content_filter")]
+    public async Task OpenAiChatAdapter_Streaming_DiscardsPendingToolCallsAndThrowsOnIncompleteOrFilteredFinish(string finishReason)
+    {
+        var sse =
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_trunc\",\"type\":\"function\",\"function\":{\"name\":\"search_documents\",\"arguments\":\"{\\\"query\\\":\\\"P-101\\\"}\"}}]}}]}\n\n" +
+            $"data: {{\"model\":\"gpt-4o-mini\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{finishReason}\"}}]}}\n\n" +
+            "data: [DONE]\n\n";
+
+        var logger = new RecordingLogger();
+        var handler = new FakeOpenAiHandler { Mode = FakeMode.CustomStream, CustomSse = sse };
+        using var http = new HttpClient(handler);
+        var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions(), logger: logger);
+
+        var emittedToolCalls = new List<FunctionCallContent>();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Search")]))
+            {
+                emittedToolCalls.AddRange(update.Contents.OfType<FunctionCallContent>());
+            }
+        });
+
+        Assert.Empty(emittedToolCalls);
+        Assert.Contains(finishReason, ex.Message, StringComparison.Ordinal);
+        Assert.Contains(logger.Warnings, w => w.Contains(finishReason, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OpenAiChatAdapter_Streaming_DiscardsPendingToolCallsAndThrowsOnPrematureEofWithoutDone()
+    {
+        const string sse =
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_eof\",\"type\":\"function\",\"function\":{\"name\":\"list_assets\",\"arguments\":\"{}\"}}]}}]}\n\n";
+
+        var logger = new RecordingLogger();
+        var handler = new FakeOpenAiHandler { Mode = FakeMode.CustomStream, CustomSse = sse };
+        using var http = new HttpClient(handler);
+        var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions(), logger: logger);
+
+        var emittedToolCalls = new List<FunctionCallContent>();
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "List")]))
+            {
+                emittedToolCalls.AddRange(update.Contents.OfType<FunctionCallContent>());
+            }
+        });
+
+        Assert.Empty(emittedToolCalls);
+        Assert.Contains("prematurely", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(logger.Warnings, w => w.Contains("EOF", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("{\\\"query\\\":\\\"secret-pump-payload")]
+    [InlineData("[1,2,3]")]
+    public async Task OpenAiChatAdapter_Streaming_ThrowsOnMalformedOrNonObjectToolArgumentsWithoutLeakingPayload(
+        string escapedArguments)
+    {
+        var sse =
+            $"data: {{\"model\":\"gpt-4o-mini\",\"choices\":[{{\"delta\":{{\"tool_calls\":[{{\"index\":0,\"id\":\"call_bad\",\"type\":\"function\",\"function\":{{\"name\":\"search_documents\",\"arguments\":\"{escapedArguments}\"}}}}]}}}}]}}\n\n" +
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+            "data: [DONE]\n\n";
+
+        var handler = new FakeOpenAiHandler { Mode = FakeMode.CustomStream, CustomSse = sse };
+        using var http = new HttpClient(handler);
+        var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var _ in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Bad args")]))
+            {
+            }
+        });
+
+        Assert.DoesNotContain("secret-pump-payload", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OpenAiChatAdapter_Streaming_FlushesEmptyArgumentsOnDone()
+    {
+        const string sse =
+            "data: {\"model\":\"gpt-4o-mini\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_empty\",\"type\":\"function\",\"function\":{\"name\":\"list_assets\",\"arguments\":\"\"}}]}}]}\n\n" +
+            "data: [DONE]\n\n";
+
+        var handler = new FakeOpenAiHandler { Mode = FakeMode.CustomStream, CustomSse = sse };
+        using var http = new HttpClient(handler);
+        var adapter = new OpenAiChatAdapter(http, CreateOpenAiOptions());
+
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var update in adapter.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "List")]))
+        {
+            updates.Add(update);
+        }
+
+        var toolCall = Assert.Single(updates.SelectMany(u => u.Contents).OfType<FunctionCallContent>());
+        Assert.Equal("call_empty", toolCall.CallId);
+        Assert.NotNull(toolCall.Arguments);
+        Assert.Empty(toolCall.Arguments!);
+    }
+
+    [Fact]
     public async Task GitHubCopilotChatAdapter_UsesSdkBridgeChatOnly()
     {
         var bridge = new FakeCopilotBridge();
@@ -145,11 +335,24 @@ public sealed class AiProviderPortabilityTests
         Assert.Null(bridge.LastTools);
     }
 
+    private static AiProviderOptions CreateOpenAiOptions() => new()
+    {
+        Provider = "OpenAI",
+        ChatProvider = "OpenAI",
+        Endpoint = "http://127.0.0.1:18080",
+        ApiKey = "sk-test-123",
+        ChatModel = "gpt-4o-mini",
+        EmbeddingModel = "text-embedding-3-small",
+        EmbeddingDimensions = 4,
+        RequestTimeoutSeconds = 5
+    };
+
     private enum FakeMode
     {
         ChatPlain,
         ChatWithToolCall,
         Stream,
+        CustomStream,
         ServerError,
         Slow,
         EmbedValid4,
@@ -159,6 +362,7 @@ public sealed class AiProviderPortabilityTests
     private sealed class FakeOpenAiHandler : HttpMessageHandler
     {
         public FakeMode Mode { get; set; }
+        public string? CustomSse { get; set; }
         public string? LastAuthHeader { get; private set; }
         public string? LastAzureKeyHeader { get; private set; }
         public Uri? LastUri { get; private set; }
@@ -227,6 +431,12 @@ public sealed class AiProviderPortabilityTests
                         Content = new StringContent(sse, Encoding.UTF8, "text/event-stream")
                     };
 
+                case FakeMode.CustomStream:
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(CustomSse ?? string.Empty, Encoding.UTF8, "text/event-stream")
+                    };
+
                 case FakeMode.EmbedValid4:
                     return JsonOk(new
                     {
@@ -274,5 +484,25 @@ public sealed class AiProviderPortabilityTests
     private sealed class FakeUserTokenAccessor : IUserTokenAccessor
     {
         public string? GetAccessToken() => "user-jwt-token";
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+                Warnings.Add(formatter(state, exception));
+        }
     }
 }

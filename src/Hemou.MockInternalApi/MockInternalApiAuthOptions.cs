@@ -8,6 +8,8 @@ public sealed class MockInternalApiAuthOptions
 
     public string Authority { get; init; } = string.Empty;
 
+    public string? PublicAuthority { get; init; }
+
     [MinLength(1)]
     public string[] ValidAudiences { get; init; } = [];
 

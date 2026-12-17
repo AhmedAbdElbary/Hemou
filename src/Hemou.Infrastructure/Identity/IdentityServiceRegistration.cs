@@ -62,10 +62,7 @@ public static class IdentityServiceRegistration
                 if (!string.IsNullOrWhiteSpace(authOptions.Authority))
                     options.Authority = authOptions.Authority;
 
-                var validIssuers = authOptions.ValidIssuers
-                    .Where(i => !string.IsNullOrWhiteSpace(i))
-                    .Select(i => i.Trim())
-                    .ToArray();
+                var validIssuers = ResolveValidIssuers(authOptions);
 
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
@@ -114,5 +111,36 @@ public static class IdentityServiceRegistration
                 policy.RequireRole(nameof(HemouRole.Admin)));
 
         return services;
+    }
+
+    private static string[] ResolveValidIssuers(AuthOptions authOptions)
+    {
+        var issuers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var issuer in authOptions.ValidIssuers)
+        {
+            if (!string.IsNullOrWhiteSpace(issuer))
+                issuers.Add(issuer.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(authOptions.PublicAuthority))
+        {
+            AddIssuerAliases(issuers, authOptions.Authority);
+            AddIssuerAliases(issuers, authOptions.PublicAuthority);
+        }
+
+        return [.. issuers];
+    }
+
+    private static void AddIssuerAliases(HashSet<string> issuers, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return;
+
+        var trimmed = value.Trim();
+        issuers.Add(trimmed);
+
+        var withoutTrailingSlash = trimmed.TrimEnd('/');
+        if (!string.IsNullOrEmpty(withoutTrailingSlash))
+            issuers.Add(withoutTrailingSlash);
     }
 }

@@ -109,6 +109,29 @@ public sealed class ProductionConfigStartupValidatorTests
     }
 
     [Fact]
+    public void Validate_ProductionMode_RejectsNonHttpsPublicAuthority_AndAcceptsHttpsPublicAuthority()
+    {
+        var invalidSettings = ValidProductionSettings();
+        invalidSettings["Hemou:Auth:PublicAuthority"] = "http://localhost:8180/realms/hemou";
+
+        var rejected = ProductionConfigStartupValidator.Validate(
+            BuildConfig(invalidSettings),
+            new FakeHostEnvironment(Environments.Production));
+
+        Assert.False(rejected.IsValid);
+        Assert.Contains(rejected.Violations, v => v.Contains("PublicAuthority", StringComparison.Ordinal));
+
+        var validSettings = ValidProductionSettings();
+        validSettings["Hemou:Auth:PublicAuthority"] = "https://login.example.com/realms/hemou";
+
+        var accepted = ProductionConfigStartupValidator.Validate(
+            BuildConfig(validSettings),
+            new FakeHostEnvironment(Environments.Production));
+
+        Assert.True(accepted.IsValid, string.Join("; ", accepted.Violations));
+    }
+
+    [Fact]
     public void Validate_ProductionMode_RejectsWildcardCors()
     {
         var settings = ValidProductionSettings();

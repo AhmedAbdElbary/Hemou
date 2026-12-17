@@ -39,6 +39,9 @@ public static class SecurityRateLimitingServiceRegistration
 
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
             {
+                if (httpContext.GetEndpoint()?.Metadata.GetMetadata<DisableRateLimitingAttribute>() is not null)
+                    return RateLimitPartition.GetNoLimiter("rate-limit-disabled");
+
                 var rl = httpContext.RequestServices.GetRequiredService<IOptions<SecurityOptions>>().Value.RateLimit;
                 var key = ResolvePartitionKey(httpContext);
                 return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Hemou.Infrastructure.Security;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace Hemou.Infrastructure.Ai;
 
@@ -87,7 +88,8 @@ internal static class OpenAiWireProtocol
         TimeSpan timeout,
         [EnumeratorCancellation] CancellationToken cancellationToken,
         string? authScheme = null,
-        string? authHeaderName = null)
+        string? authHeaderName = null,
+        ILogger? logger = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
@@ -99,6 +101,9 @@ internal static class OpenAiWireProtocol
         await using var stream = await BoundedResponseReader.OpenReadStreamAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
+        var pendingToolCalls = new SortedDictionary<int, StreamingToolCallAccumulator>();
+        string? lastModelId = null;
+
         string? line;
         while ((line = await reader.ReadLineAsync(cts.Token)) is not null)
         {
@@ -108,13 +113,28 @@ internal static class OpenAiWireProtocol
 
             var payload = line[5..].Trim();
             if (payload == "[DONE]")
+            {
+                if (pendingToolCalls.Count > 0)
+                {
+                    var flushed = new List<AIContent>(pendingToolCalls.Count);
+                    FlushToolCalls(pendingToolCalls, flushed);
+                    yield return new ChatResponseUpdate(ChatRole.Assistant, flushed)
+                    {
+                        ModelId = lastModelId ?? model
+                    };
+                }
+
                 yield break;
+            }
 
             var chunk = JsonSerializer.Deserialize<ChatStreamChunkDto>(payload, JsonOptions);
             if (chunk is null)
                 continue;
 
-            var delta = chunk.Choices?.FirstOrDefault()?.Delta;
+            lastModelId = chunk.Model ?? lastModelId;
+
+            var choice = chunk.Choices?.FirstOrDefault();
+            var delta = choice?.Delta;
             var contents = new List<AIContent>();
             if (!string.IsNullOrEmpty(delta?.Content))
                 contents.Add(new TextContent(delta.Content));
@@ -123,14 +143,33 @@ internal static class OpenAiWireProtocol
             {
                 foreach (var tc in toolCalls)
                 {
-                    IDictionary<string, object?>? args = null;
-                    if (!string.IsNullOrWhiteSpace(tc.Function?.Arguments))
-                        args = JsonSerializer.Deserialize<Dictionary<string, object?>>(tc.Function.Arguments, JsonOptions);
+                    var index = tc.Index ?? 0;
+                    if (!pendingToolCalls.TryGetValue(index, out var accumulator))
+                    {
+                        accumulator = new StreamingToolCallAccumulator();
+                        pendingToolCalls[index] = accumulator;
+                    }
 
-                    contents.Add(new FunctionCallContent(
-                        tc.Id ?? Guid.NewGuid().ToString("N"),
-                        tc.Function?.Name ?? string.Empty,
-                        args));
+                    accumulator.Append(tc);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(choice?.FinishReason) && pendingToolCalls.Count > 0)
+            {
+                if (IsToolCallCompletionFinishReason(choice.FinishReason))
+                {
+                    FlushToolCalls(pendingToolCalls, contents);
+                }
+                else
+                {
+                    var discardedCount = pendingToolCalls.Count;
+                    pendingToolCalls.Clear();
+                    logger?.LogWarning(
+                        "Discarding {ToolCallCount} pending streaming tool call(s) due to finish_reason '{FinishReason}'.",
+                        discardedCount,
+                        choice.FinishReason);
+                    throw new InvalidOperationException(
+                        $"Upstream streaming tool call did not complete (finish_reason='{choice.FinishReason}').");
                 }
             }
 
@@ -149,9 +188,20 @@ internal static class OpenAiWireProtocol
                 yield return new ChatResponseUpdate(ChatRole.Assistant, contents)
                 {
                     ModelId = chunk.Model ?? model,
-                    FinishReason = MapFinishReason(chunk.Choices?.FirstOrDefault()?.FinishReason)
+                    FinishReason = MapFinishReason(choice?.FinishReason)
                 };
             }
+        }
+
+        if (pendingToolCalls.Count > 0)
+        {
+            var discardedCount = pendingToolCalls.Count;
+            pendingToolCalls.Clear();
+            logger?.LogWarning(
+                "Discarding {ToolCallCount} pending streaming tool call(s) because the SSE stream reached EOF without [DONE] or a completion finish_reason.",
+                discardedCount);
+            throw new InvalidOperationException(
+                "Upstream streaming response ended prematurely before completing pending tool calls.");
         }
     }
 
@@ -302,4 +352,48 @@ internal static class OpenAiWireProtocol
         "content_filter" => ChatFinishReason.ContentFilter,
         _ => null
     };
+
+    private static bool IsToolCallCompletionFinishReason(string finishReason) =>
+        string.Equals(finishReason, "tool_calls", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(finishReason, "stop", StringComparison.OrdinalIgnoreCase);
+
+    private static void FlushToolCalls(
+        SortedDictionary<int, StreamingToolCallAccumulator> pendingToolCalls,
+        List<AIContent> target)
+    {
+        try
+        {
+            foreach (var (_, accumulator) in pendingToolCalls)
+            {
+                target.Add(new FunctionCallContent(
+                    accumulator.Id ?? Guid.NewGuid().ToString("N"),
+                    accumulator.Name ?? string.Empty,
+                    ParseToolArguments(accumulator.GetArgumentsJson())));
+            }
+        }
+        finally
+        {
+            pendingToolCalls.Clear();
+        }
+    }
+
+    private static IDictionary<string, object?> ParseToolArguments(string? rawArguments)
+    {
+        if (string.IsNullOrWhiteSpace(rawArguments))
+            return new Dictionary<string, object?>();
+
+        try
+        {
+            using var document = JsonDocument.Parse(rawArguments);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("Streaming tool call arguments must be a JSON object.");
+
+            return JsonSerializer.Deserialize<Dictionary<string, object?>>(rawArguments, JsonOptions)
+                ?? throw new InvalidOperationException("Streaming tool call arguments must be a JSON object.");
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("Streaming tool call arguments contained malformed or truncated JSON.");
+        }
+    }
 }

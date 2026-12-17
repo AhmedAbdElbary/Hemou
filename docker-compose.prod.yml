@@ -42,6 +42,7 @@ services:
       Hemou__Persistence__RunMigrationsOnStartup: ${HEMOU_RUN_MIGRATIONS_ON_STARTUP:-false}
       Hemou__Tls__CertificateSource: ${HEMOU_TLS_CERTIFICATE_SOURCE:-Acme}
       Hemou__Auth__Authority: ${HEMOU_PROD_AUTH_AUTHORITY:?HEMOU_PROD_AUTH_AUTHORITY is required}
+      Hemou__Auth__PublicAuthority: ${HEMOU_PROD_PUBLIC_AUTH_AUTHORITY:-}
       Hemou__Auth__Audience: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
       Hemou__Auth__RequireHttpsMetadata: "true"
       Hemou__Ai__HostingMode: ${HEMOU_AI_HOSTING_MODE:-Ollama}
@@ -60,6 +61,7 @@ services:
   mock-internal-api:
     environment:
       MockInternalApi__Auth__Authority: ${HEMOU_PROD_AUTH_AUTHORITY:?HEMOU_PROD_AUTH_AUTHORITY is required}
+      MockInternalApi__Auth__PublicAuthority: ${HEMOU_PROD_PUBLIC_AUTH_AUTHORITY:-}
       MockInternalApi__Auth__RequireHttpsMetadata: "true"
 
   caddy:

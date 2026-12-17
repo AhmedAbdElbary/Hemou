@@ -90,6 +90,7 @@ services:
       Hemou__Database__RequireTls: "false"
       Hemou__Persistence__RunMigrationsOnStartup: "true"
       Hemou__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
+      Hemou__Auth__PublicAuthority: ${HEMOU_PUBLIC_AUTH_AUTHORITY:-http://localhost:8180/realms/hemou}
       Hemou__Auth__Audience: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
       Hemou__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
       Hemou__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
@@ -107,6 +108,7 @@ services:
   mock-internal-api:
     environment:
       MockInternalApi__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
+      MockInternalApi__Auth__PublicAuthority: ${HEMOU_PUBLIC_AUTH_AUTHORITY:-http://localhost:8180/realms/hemou}
       MockInternalApi__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
       MockInternalApi__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
       MockInternalApi__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
