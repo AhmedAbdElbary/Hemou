@@ -235,11 +235,4 @@ public sealed class HybridSearchQueryHandler(
                     candidate.ApiLocator.Kind,
                     candidate.ApiLocator.Method,
                     candidate.ApiLocator.PathOrTopic));
-
-    private sealed record BranchResult(
-        IReadOnlyList<RetrievalCandidate> Candidates,
-        bool UsedExactFallback,
-        bool Reranked,
-        bool TimedOut,
-        int FinalTopK);
 }
