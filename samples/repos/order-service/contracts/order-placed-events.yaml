@@ -1,0 +1,46 @@
+asyncapi: 3.0.0
+info:
+  title: Order Placed Events
+  version: 1.0.0
+  description: Synthetic M10 fixture - Order Service publishes order.placed on RabbitMQ.
+defaultContentType: application/json
+servers:
+  rabbitmq:
+    host: rabbitmq.shop.internal
+    protocol: amqp
+channels:
+  orderPlaced:
+    address: order.placed
+    servers:
+      - $ref: '#/servers/rabbitmq'
+    messages:
+      OrderPlaced:
+        $ref: '#/components/messages/OrderPlaced'
+operations:
+  publishOrderPlaced:
+    action: send
+    summary: Order Service publishes order.placed after an order is accepted.
+    channel:
+      $ref: '#/channels/orderPlaced'
+    messages:
+      - $ref: '#/channels/orderPlaced/messages/OrderPlaced'
+components:
+  messages:
+    OrderPlaced:
+      name: OrderPlaced
+      title: Order placed
+      payload:
+        $ref: '#/components/schemas/OrderPlacedPayload'
+  schemas:
+    OrderPlacedPayload:
+      type: object
+      required: [order_id, customer_id, total]
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        customer_id:
+          type: string
+        total:
+          type: number
+          minimum: 0
