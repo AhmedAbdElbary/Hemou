@@ -2,6 +2,11 @@
 
 Measures `HybridSearchQuery` with an ambiguous query that has no routing signals, so `RuleAndLlmQueryRouter` falls back to all permitted profiles (`docs`, `code`, `api_specs`). Each profile is embedded and searched in its own branch, with ACL and profile filters applied in SQL before ranking, and the branches are fused with rank-only RRF. LLM classification is OFF (the default).
 
+## Scope of this evidence (read first)
+
+- **Measured here:** a p95 of **386.6 ms** for the 3-profile Auto-fallback search over **9,000 chunks** (3,000 per profile), using **fake** in-process query embeddings, so model inference is excluded. The peak working set of the **test process** was **147 MB**.
+- **Not measured here:** real-model CPU TTFT, and full multi-container RAM (API + Postgres + Ollama + workers) within the 4.8 GB target.
+- **Coordinator acceptance (M9-A21):** the Coordinator accepted the 4.8 GB CPU-only hardware scope for M9 on this basis. M7 already measured real Ollama TTFT at **3.52 s warm CPU p95**, against the < 8 s target. Full multi-container RAM and the 500-user load benchmark will be verified in the **M11 JMeter** run, not in M9.
 ## How to run
 
 ```powershell

@@ -71,6 +71,11 @@ M8 indexed source code under a `code` Retrieval profile and asked users to pick 
   - Three parser dependencies must be kept pinned and reviewed.
   - Rank-only RRF discards score magnitude across profiles.
   - Each profile adds an embedding model and index to operate.
+  - A removed contract keeps a tombstone row in `retrieval.api_contract_acls` (`is_deleted = true`, ACL version monotonic). A delayed index event at the same or an older ACL version therefore cannot resurrect revoked content (M9-A22).
+- **Validation evidence and limits:**
+  - `docs/benchmarks/m9-router-benchmark.md` measured a p95 of 386.6 ms for the 3-profile fallback search over 9k chunks, with fake query embeddings (model inference excluded), and a test-process working set of 147 MB. It did **not** measure real-model CPU TTFT or full multi-container RAM.
+  - The Coordinator accepted the 4.8 GB CPU-only hardware scope (M9-A21). Real Ollama TTFT was already measured in M7 at 3.52 s warm CPU p95. Full multi-container RAM and the 500-user load benchmark will be verified in the M11 JMeter run.
+  - Parser resource bounds are enforced explicitly and covered by security tests: YAML alias expansion is pre-scanned against `MaxExpandedNodes`, protobuf nested-message depth is capped by `MaxSchemaDepth`, and parser loops check cooperative cancellation and timeout (M9-A23).
 
 ## Alternatives Considered
 
