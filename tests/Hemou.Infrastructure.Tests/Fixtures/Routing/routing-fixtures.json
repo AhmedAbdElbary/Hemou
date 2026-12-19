@@ -1,5 +1,32 @@
 [
   {
+    "id": "impact-what-breaks-if-event-changes",
+    "query": "What breaks if I change the OrderPlaced event?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-blast-radius",
+    "query": "What is the blast radius of changing order.placed?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-who-consumes",
+    "query": "Who consumes order.placed?",
+    "expected": { "profiles": [ "code", "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-affected-services-restricted-to-permitted",
+    "query": "Which affected services would need a redeploy?",
+    "defaultProfiles": [ "docs", "api_specs" ],
+    "expected": { "profiles": [ "api_specs" ], "reason": "ImpactIntent" }
+  },
+  {
+    "id": "impact-manual-override-wins",
+    "query": "Who depends on billing-service?",
+    "scopes": [ "docs" ],
+    "expected": { "profiles": [ "docs" ], "reason": "ManualOverride" }
+  },
+  {
     "id": "structured-certificates-60-days",
     "query": "Which certificates expire in the next 60 days?",
     "expected": {

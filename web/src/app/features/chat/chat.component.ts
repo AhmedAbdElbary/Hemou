@@ -1,5 +1,6 @@
 import { ChangeDetectorRef, Component, ElementRef, OnInit, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { RouterLink } from '@angular/router';
 import { ChatMessage } from '../../core/chat/chat-message';
 import { CitationEventDto } from '../../core/chat/chat-stream-event';
 import { ChatStreamHttpError } from '../../core/chat/chat-stream-http-error';
@@ -31,6 +32,7 @@ const REDACTED_MARKER = '[Content redacted: source access revoked]';
     ToolCallBadgeComponent,
     ApprovalCardComponent,
     FeedbackButtonsComponent,
+    RouterLink,
   ],
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.css',
@@ -101,6 +103,17 @@ export class ChatComponent implements OnInit {
   protected citationNumbers(message: ChatMessage, subset: CitationEventDto[]): number[] {
     const all = message.citations ?? [];
     return subset.map((c) => all.indexOf(c) + 1);
+  }
+
+  /** One link per distinct graph seed, labelled with the global number of the first citation that carries it. */
+  protected impactLinks(message: ChatMessage): { nodeId: string; number: number }[] {
+    const links = new Map<string, number>();
+    (message.citations ?? []).forEach((c, i) => {
+      if (c.graphSeedNodeId && !links.has(c.graphSeedNodeId)) {
+        links.set(c.graphSeedNodeId, i + 1);
+      }
+    });
+    return Array.from(links, ([nodeId, number]) => ({ nodeId, number }));
   }
 
   protected newChat(): void {

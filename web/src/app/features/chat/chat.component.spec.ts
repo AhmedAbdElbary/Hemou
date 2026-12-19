@@ -243,4 +243,46 @@ describe('ChatComponent', () => {
     expect(query('.code-citation-chip')?.textContent?.trim()).toMatch(/^Code\[2\] /);
     expect(query('.citation-chip')?.textContent?.trim()).toMatch(/^Docs\[3\] · Ordering Guide/);
   });
+
+  it('links citations carrying a graph seed to the Impact Explorer without renumbering', async () => {
+    vi.spyOn(service, 'stream').mockImplementation(async function* () {
+      yield { type: 'delta', content: 'OrderPlaced is consumed by billing-service [2].' };
+      yield {
+        type: 'citation',
+        citation: { chunkId: 'c-doc-1', documentId: 'doc-1', title: 'Ordering Guide', quoteSnippet: 'Orders.', indexProfile: 'docs' },
+      };
+      for (const chunkId of ['c-doc-2', 'c-doc-3']) {
+        yield {
+          type: 'citation',
+          citation: {
+            chunkId,
+            documentId: chunkId,
+            title: 'OrderPlaced schema',
+            quoteSnippet: 'OrderPlaced',
+            indexProfile: 'docs',
+            graphSeedNodeId: 'node-orderplaced',
+          },
+        };
+      }
+      yield { type: 'done' };
+    });
+
+    const textarea = query<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'What breaks if OrderPlaced changes?';
+    textarea.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    query<HTMLButtonElement>('button.send')!.click();
+
+    await vi.waitFor(async () => {
+      await fixture.whenStable();
+      expect(query('.impact-link')).not.toBeNull();
+    });
+
+    const links = fixture.nativeElement.querySelectorAll('.impact-link') as NodeListOf<HTMLAnchorElement>;
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute('href')).toBe('/impact/node-orderplaced');
+    expect(links[0].textContent?.trim()).toBe('[2] Open in Impact Explorer');
+    const chips = Array.from(fixture.nativeElement.querySelectorAll('.citation-chip') as NodeListOf<HTMLElement>);
+    expect(chips.map((c) => c.textContent?.trim().slice(0, 7))).toEqual(['Docs[1]', 'Docs[2]', 'Docs[3]']);
+  });
 });

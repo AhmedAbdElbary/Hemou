@@ -1,7 +1,11 @@
 using Hemou.Application.SoftwareKnowledge;
+using Hemou.Application.SoftwareKnowledge.Contracts;
+using Hemou.Application.SoftwareKnowledge.Graph;
 using Hemou.Domain.SoftwareKnowledge;
+using Hemou.Domain.SoftwareKnowledge.Graph;
 using Hemou.Infrastructure.SoftwareKnowledge.Contracts;
 using Hemou.Infrastructure.SoftwareKnowledge.Git;
+using Hemou.Infrastructure.SoftwareKnowledge.Graph;
 using Hemou.Infrastructure.SoftwareKnowledge.Parsing;
 using Hemou.Infrastructure.SoftwareKnowledge.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -47,6 +51,18 @@ public static class SoftwareKnowledgeServiceRegistration
         services.AddScoped<IApiContractRepository, EfApiContractRepository>();
         services.AddScoped<IContractSnapshotBundleProvider, DapperContractSnapshotBundleProvider>();
 
+        services.AddOptions<ServiceGraphOptions>()
+            .Bind(configuration.GetSection(ServiceGraphOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<ServiceGraphOptions>, ServiceGraphOptionsValidator>();
+        services.AddSingleton<IServiceIdentityResolver, ServiceIdentityResolver>();
+        services.AddSingleton<IServiceGraphExtractor, AsyncApiGraphExtractor>();
+        services.AddSingleton<IServiceGraphExtractor, OpenApiAndHttpGraphExtractor>();
+        services.AddSingleton<IServiceGraphExtractor, GrpcGraphExtractor>();
+        services.AddSingleton<IServiceGraphExtractor, ManifestAndDbGraphExtractor>();
+        services.AddScoped<IGraphSourceProvider, DapperGraphSourceProvider>();
+        services.AddScoped<IServiceGraphRepository, DapperServiceGraphRepository>();
+        services.AddScoped<IServiceGraphReadService, PostgresServiceGraphReadService>();
         return services;
     }
 }

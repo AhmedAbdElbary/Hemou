@@ -131,6 +131,20 @@ public sealed class ApiContractParserTests
     }
 
     [Fact]
+    public async Task OpenApi_SampleOrderApi_ParsesWithQuotedOAuthScope()
+    {
+        var root = Path.Combine(SamplesRoot(), "order-service", "contracts");
+        var bundle = Bundle(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Select(f => (Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))
+            .ToArray());
+
+        var result = await new OpenApiContractParser(Options).ParseAsync(bundle, "order-api.yaml");
+
+        Assert.True(result.IsSuccess, result.FailureReason);
+        Assert.Contains(result.Definition!.Operations, o => o.Identifier == "createOrder");
+    }
+
+    [Fact]
     public async Task AsyncApi26_MapsPublishSubscribeAndServerSecurity()
     {
         var result = await new AsyncApiContractParser(Options).ParseAsync(LoadFixtures(), "asyncapi-2.6.yaml");
@@ -229,5 +243,17 @@ public sealed class ApiContractParserTests
         return Bundle(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Select(f => (Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))
             .ToArray());
+    }
+
+    private static string SamplesRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "samples", "repos");
+            if (Directory.Exists(candidate))
+                return candidate;
+        }
+
+        throw new DirectoryNotFoundException("samples/repos not found above the test output directory.");
     }
 }

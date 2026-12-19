@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Hemou.Application.Conversation;
 
 public sealed record CitationEventDto(
@@ -15,4 +17,5 @@ public sealed record CitationEventDto(
     string QuoteSnippet,
     CodeCitationDto? Code = null,
     string IndexProfile = "docs",
-    ApiCitationDto? Api = null);
+    ApiCitationDto? Api = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? GraphSeedNodeId = null);

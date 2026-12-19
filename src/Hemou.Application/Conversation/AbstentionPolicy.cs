@@ -15,6 +15,13 @@ public sealed class AbstentionPolicy
         if (searchResult.Hits.Count == 0)
             return new AbstentionDecision(ShouldAbstain: true, DefaultAbstentionMessage);
 
+        // Authorized service-graph evidence is supporting evidence on its own; it carries no vector/FTS scores.
+        if (searchResult.GraphImpact is not null &&
+            searchResult.Hits.Any(h => h.Source == GraphImpactSummaryDto.EvidenceSource))
+        {
+            return new AbstentionDecision(ShouldAbstain: false, null);
+        }
+
         if (searchResult.Reranked && !searchResult.RerankerTimedOut)
         {
             var passesReranker = searchResult.Hits.Any(h =>

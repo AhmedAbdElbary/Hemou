@@ -49,6 +49,14 @@
    - Zero bearer or refresh tokens are persisted in `workflow.*` tables (`SerializedAgentState` enforces a recursive JSON property-name denylist and JWT regex).
    - `Hemou.MockInternalApi` enforces `If-Match` (`428` missing, `412` stale) and commits mutations + `(idempotency_key, operation, payload_hash)` in a single SQLite transaction (`422` on conflicting payload reuse).
 
+8. **M10 Service Graph Per-Hop ACL (`AC-M10-3`):**
+   - `GET /api/graph/limits`, `GET /api/graph/nodes`, `GET /api/graph/nodes/{id}/impact`, and `GET /api/graph/edges/{id}/evidence` require `RequireReader`. Unknown or invisible nodes and edges return `404` (no existence leak).
+   - Every traversal hop requires the edge's `allowed_principals` to overlap the caller's principals, the owning repository's live ACL to admit the caller, and an authorized assertion on the target node. An unauthorized intermediate stops the walk, so hidden services are never reachable, counted, or reflected in truncation flags.
+   - Traversal is bounded by depth, node, edge, and `statement_timeout` caps (`Hemou:CodeKnowledge:Graph`). Edge evidence is read only from the edge's own commit snapshot with the caller's principals; a missing snapshot returns `stale = true` without text.
+   - GraphRAG reads the graph only through `IServiceGraphReadService` (architecture-tested), so chat answers inherit the same per-hop ACL.
+   - Graph-edge citations are re-verified on history reload and follow-up turns: `CompositeCitationAclVerifier` calls `FilterAuthorizedEdgeIdsAsync`, which uses the same ACL as edge evidence. A revoked edge or repository redacts the answer.
+   - Repository-controlled graph names (seed and services) never enter the system prompt. They appear only inside `RagPromptBuilder`'s nonce-delimited untrusted evidence blocks.
+
 ---
 
 ## 8. M7 STRIDE Threat Model (`NFR-SEC-1`, `NFR-SEC-2`)

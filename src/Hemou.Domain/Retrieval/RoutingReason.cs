@@ -11,5 +11,6 @@ public enum RoutingReason
     DocsIntent,
     MixedIntent,
     LlmClassified,
-    Fallback
+    Fallback,
+    ImpactIntent
 }
