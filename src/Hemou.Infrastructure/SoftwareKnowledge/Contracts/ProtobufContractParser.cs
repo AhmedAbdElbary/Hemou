@@ -60,7 +60,7 @@ public sealed class ProtobufContractParser : IApiContractParser
 
         var messageSchemas = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var file in set.Files)
-            CollectMessages(file.Package, file.MessageTypes, messageSchemas);
+            CollectMessages(file.Package, file.MessageTypes, messageSchemas, resolver, 1);
 
         var operations = new List<ApiOperationDescriptor>();
         foreach (var service in main.Services)
@@ -68,6 +68,7 @@ public sealed class ProtobufContractParser : IApiContractParser
             var serviceName = Qualify(main.Package, service.Name);
             foreach (var method in service.Methods)
             {
+                resolver.ThrowIfTimedOut();
                 operations.Add(new ApiOperationDescriptor(
                     ApiOperationKind.RpcMethod,
                     $"{serviceName}/{method.Name}",
@@ -81,9 +82,10 @@ public sealed class ProtobufContractParser : IApiContractParser
         }
 
         var mainMessages = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        CollectMessages(main.Package, main.MessageTypes, mainMessages);
+        CollectMessages(main.Package, main.MessageTypes, mainMessages, resolver, 1);
         foreach (var (name, schema) in mainMessages.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
+            resolver.ThrowIfTimedOut();
             resolver.CountExpandedNodes(ContractDocumentReader.CountNodes(schema));
             operations.Add(new ApiOperationDescriptor(
                 ApiOperationKind.MessageSchema,
@@ -106,10 +108,17 @@ public sealed class ProtobufContractParser : IApiContractParser
         return ApiContractParseResult.Success(definition, resolver.ResolvedFiles);
     }
 
-    private static void CollectMessages(string? scope, IEnumerable<DescriptorProto> messages, Dictionary<string, JsonObject> target)
+    private static void CollectMessages(
+        string? scope,
+        IEnumerable<DescriptorProto> messages,
+        Dictionary<string, JsonObject> target,
+        ImmutableSnapshotRefResolver resolver,
+        int depth)
     {
         foreach (var message in messages)
         {
+            resolver.ThrowIfTimedOut();
+            resolver.EnsureDepth(depth);
             var name = Qualify(scope, message.Name);
             var properties = new JsonObject();
             foreach (var field in message.Fields)
@@ -128,7 +137,7 @@ public sealed class ProtobufContractParser : IApiContractParser
             }
 
             target[name] = new JsonObject { ["type"] = "object", ["title"] = name, ["properties"] = properties };
-            CollectMessages(name, message.NestedTypes, target);
+            CollectMessages(name, message.NestedTypes, target, resolver, depth + 1);
         }
     }
 

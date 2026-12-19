@@ -89,6 +89,7 @@ public sealed class AsyncApiContractParser : IApiContractParser
         var alternatives = new List<AuthRequirementAlternative>();
         foreach (var (_, serverNode) in servers)
         {
+            resolver.ThrowIfTimedOut();
             if (ContractRefBundler.Dereference(serverNode, bundled, resolver) is not JsonObject server || !server.ContainsKey("security"))
                 return null;
 
@@ -109,11 +110,13 @@ public sealed class AsyncApiContractParser : IApiContractParser
 
         foreach (var (channelName, channelNode) in channels)
         {
+            resolver.ThrowIfTimedOut();
             if (ContractRefBundler.Dereference(channelNode, bundled, resolver) is not JsonObject channel)
                 continue;
 
             foreach (var (verb, direction) in new[] { ("subscribe", "send"), ("publish", "receive") })
             {
+                resolver.ThrowIfTimedOut();
                 if (ContractRefBundler.Dereference(channel[verb], bundled, resolver) is not JsonObject operation)
                     continue;
 
@@ -147,6 +150,7 @@ public sealed class AsyncApiContractParser : IApiContractParser
 
         foreach (var (operationId, operationNode) in rawOperations)
         {
+            resolver.ThrowIfTimedOut();
             if (ContractRefBundler.Dereference(operationNode, bundled, resolver) is not JsonObject operation)
                 continue;
 
@@ -192,6 +196,7 @@ public sealed class AsyncApiContractParser : IApiContractParser
         {
             foreach (var (_, channelNode) in channels)
             {
+                resolver.ThrowIfTimedOut();
                 if (ContractRefBundler.Dereference(channelNode, bundled, resolver)?["messages"] is JsonObject channelMessages)
                     candidates.AddRange(channelMessages.Where(p => !IsRef(p.Value)).Select(p => (p.Key, p.Value)));
             }
@@ -199,6 +204,7 @@ public sealed class AsyncApiContractParser : IApiContractParser
 
         foreach (var (name, node) in candidates)
         {
+            resolver.ThrowIfTimedOut();
             var identifier = $"message:{name}";
             if (ContractRefBundler.Dereference(node, bundled, resolver) is not JsonObject message || !identifiers.Add(identifier))
                 continue;
@@ -234,6 +240,7 @@ public sealed class AsyncApiContractParser : IApiContractParser
         var alternatives = new List<AuthRequirementAlternative>();
         foreach (var item in array)
         {
+            resolver.ThrowIfTimedOut();
             var reference = ContractSecurityReader.GetString(item as JsonObject, "$ref");
             if (ContractRefBundler.Dereference(item, bundled, resolver) is not JsonObject scheme)
                 throw new InvalidDataException("AsyncAPI 3 security item must be a security scheme.");

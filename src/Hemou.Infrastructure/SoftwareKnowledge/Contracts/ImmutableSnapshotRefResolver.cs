@@ -166,7 +166,10 @@ public sealed partial class ImmutableSnapshotRefResolver : IDisposable
     public void CountExpandedNodes(long count)
     {
         ThrowIfTimedOut();
-        _expandedNodes += count;
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        _expandedNodes = count > _options.MaxExpandedNodes - _expandedNodes
+            ? (long)_options.MaxExpandedNodes + 1
+            : _expandedNodes + count;
         if (_expandedNodes > _options.MaxExpandedNodes)
         {
             throw new ContractResolutionException(

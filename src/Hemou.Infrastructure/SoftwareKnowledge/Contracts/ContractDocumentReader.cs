@@ -9,7 +9,7 @@ namespace Hemou.Infrastructure.SoftwareKnowledge.Contracts;
 
 /// <summary>
 /// Reads a YAML or JSON contract file from the bundle into a <see cref="JsonNode"/> tree. YAML alias expansion is
-/// measured before conversion and charged to the resolver's expanded-node budget (billion-laughs protection).
+/// measured from parser events before the node graph is built and charged to the resolver's expanded-node budget (billion-laughs protection).
 /// </summary>
 public static class ContractDocumentReader
 {
@@ -53,52 +53,17 @@ public static class ContractDocumentReader
 
     private static JsonNode? ReadYaml(string text, ImmutableSnapshotRefResolver resolver)
     {
+        // Alias expansion is measured from parser events and charged before any node graph is built or expanded.
+        resolver.CountExpandedNodes(YamlAliasExpansionGuard.MeasureAliasExpansion(
+            text,
+            resolver.Options.MaxExpandedNodes,
+            MaxDocumentDepth,
+            resolver.Token));
+
         var stream = new YamlStream();
         stream.Load(new StringReader(text));
         if (stream.Documents.Count == 0)
             return null;
 
-        var root = stream.Documents[0].RootNode;
-        var distinct = new HashSet<YamlNode>(ReferenceEqualityComparer.Instance);
-        var expanded = MeasureExpandedSize(root, new Dictionary<YamlNode, long>(ReferenceEqualityComparer.Instance), distinct, 0);
-        resolver.CountExpandedNodes(Math.Max(0, expanded - distinct.Count));
-
-        return YamlConverter.ToJsonNode(root);
-    }
-
-    private static long MeasureExpandedSize(
-        YamlNode node,
-        Dictionary<YamlNode, long> memo,
-        HashSet<YamlNode> distinct,
-        int depth)
-    {
-        if (depth > MaxDocumentDepth)
-            throw new InvalidDataException($"YAML document exceeds the maximum nesting depth ({MaxDocumentDepth}).");
-
-        if (memo.TryGetValue(node, out var known))
-            return known;
-
-        if (!distinct.Add(node))
-            throw new InvalidDataException("YAML document contains a recursive alias.");
-
-        long size = 1;
-        switch (node)
-        {
-            case YamlMappingNode mapping:
-                foreach (var (key, value) in mapping.Children)
-                {
-                    size += MeasureExpandedSize(key, memo, distinct, depth + 1);
-                    size += MeasureExpandedSize(value, memo, distinct, depth + 1);
-                }
-
-                break;
-            case YamlSequenceNode sequence:
-                foreach (var child in sequence.Children)
-                    size += MeasureExpandedSize(child, memo, distinct, depth + 1);
-                break;
-        }
-
-        memo[node] = size;
-        return size;
-    }
-}
+        return YamlConverter.ToJsonNode(stream.Documents[0].RootNode);
+    }}

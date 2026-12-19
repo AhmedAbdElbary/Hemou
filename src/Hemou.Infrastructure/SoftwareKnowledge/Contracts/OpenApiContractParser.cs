@@ -92,6 +92,7 @@ public sealed class OpenApiContractParser : IApiContractParser
         var rawPaths = bundled["paths"] as JsonObject;
         foreach (var (path, pathItem) in document.Paths ?? [])
         {
+            resolver.ThrowIfTimedOut();
             if (pathItem?.Operations is null ||
                 ContractRefBundler.Dereference(rawPaths?[path], bundled, resolver) is not JsonObject rawPath)
             {
@@ -104,6 +105,7 @@ public sealed class OpenApiContractParser : IApiContractParser
 
             foreach (var method in HttpMethods.Where(declaredMethods.Contains))
             {
+                resolver.ThrowIfTimedOut();
                 if (rawPath[method] is not JsonObject rawOperation)
                     continue;
 
