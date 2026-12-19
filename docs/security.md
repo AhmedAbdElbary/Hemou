@@ -48,3 +48,9 @@
    - `GET /api/approvals/stream` requires `Authorization: Bearer` header (rejecting `access_token` query parameters with `401`), terminates at the caller's JWT `exp`, and re-evaluates caller ownership or (`Approver` ∧ tool write scope ∧ document ACL) **per event** on both live delivery and `Last-Event-ID` replay.
    - Zero bearer or refresh tokens are persisted in `workflow.*` tables (`SerializedAgentState` enforces a recursive JSON property-name denylist and JWT regex).
    - `Hemou.MockInternalApi` enforces `If-Match` (`428` missing, `412` stale) and commits mutations + `(idempotency_key, operation, payload_hash)` in a single SQLite transaction (`422` on conflicting payload reuse).
+
+8. **M10 Service Graph Per-Hop ACL (`AC-M10-3`):**
+   - `GET /api/graph/limits`, `GET /api/graph/nodes`, `GET /api/graph/nodes/{id}/impact`, and `GET /api/graph/edges/{id}/evidence` require `RequireReader`. Unknown or invisible nodes and edges return `404` (no existence leak).
+   - Every traversal hop requires the edge's `allowed_principals` to overlap the caller's principals, the owning repository's live ACL to admit the caller, and an authorized assertion on the target node. An unauthorized intermediate stops the walk, so hidden services are never reachable, counted, or reflected in truncation flags.
+   - Traversal is bounded by depth, node, edge, and `statement_timeout` caps (`Hemou:CodeKnowledge:Graph`). Edge evidence is read only from the edge's own commit snapshot with the caller's principals; a missing snapshot returns `stale = true` without text.
+   - GraphRAG reads the graph only through `IServiceGraphReadService` (architecture-tested), so chat answers inherit the same per-hop ACL.

@@ -3,6 +3,16 @@
 All notable changes to Hemou are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - Milestone M10: Service Dependency Graph and GraphRAG (Track B, v0.11.0)
+
+### Added
+- Service graph in `software_knowledge` (`service_nodes`, `node_assertions`, `graph_edges`, `graph_slices`; migrations `0018`/`0019`) with exact canonical node keys, configured service aliases, repository-owned assertions, `declared`/`inferred`/`unresolved` provenance, confidence, and commit-pinned evidence.
+- `RepositoryGraphSlice` rebuilt after every repository sync (including ACL-only) from AsyncAPI, OpenAPI/HTTP client, gRPC, and manifest/DB extractors, written under a per-repository advisory lock with monotonic `acl_version` and deletion tombstones.
+- `IServiceGraphReadService`: bounded recursive-CTE traversal (upstream/downstream/both) with per-hop ACL, cycle guard, depth/node/edge/timeout caps, explicit truncation reasons, and commit-pinned edge evidence (`stale` when the snapshot is gone).
+- Graph APIs `GET /api/graph/limits`, `GET /api/graph/nodes`, `GET /api/graph/nodes/{id}/impact`, and `GET /api/graph/edges/{id}/evidence` (`RequireReader`, `404` for invisible items).
+- GraphRAG: `ImpactIntent` routing, single-seed `IGraphRagExpander` with hybrid fallback for ambiguous seeds, rank-only RRF fusion of graph evidence, "potentially affected services" chat framing, and `graphSeedNodeId` on citations.
+- Lazy-loaded Angular **Impact Explorer** (`/impact`, Cytoscape.js) with provenance badges, truncation banner, and evidence drawer.
+- `OrderPlaced` sample event flow (order, billing, notification), 6 US-7 golden-dataset questions (`eval/golden-dataset.json` 1.2.0), and ADR `0014-postgres-service-graph-and-graphrag.md`.
 ## [Unreleased] - Milestone M9: API Contracts and Query Router (Track B, v0.10.0)
 
 ### Added

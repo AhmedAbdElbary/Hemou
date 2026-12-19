@@ -86,3 +86,21 @@ flowchart LR
 ```
 
 Each branch uses its own embedding model and FTS configuration, and cross-encoder reranking stays inside the branch. See [ADR 0013](adr/0013-api-contract-indexing-and-query-routing.md).
+
+## M10 Service Graph and GraphRAG
+
+```mermaid
+flowchart LR
+    S[Repository sync] --> R[RebuildRepositoryGraphSliceCommand<br/>AsyncAPI / OpenAPI+HTTP / gRPC / manifest+DB extractors]
+    R --> W[(software_knowledge graph tables<br/>per-repo slice, advisory lock, acl_version)]
+    Q[Impact question] --> RT{RuleAndLlmQueryRouter<br/>ImpactIntent}
+    RT --> H[code + api_specs hybrid branches]
+    RT --> G[GraphRagExpander<br/>single seed or fallback]
+    G --> RS[IServiceGraphReadService<br/>recursive CTE, per-hop ACL, bounds]
+    RS --> W
+    H --> F[Rank-only RRF k=60<br/>graph evidence as extra list]
+    G --> F
+    F --> C[Potentially affected services + commit-pinned citations]
+```
+
+Every hop checks the edge ACL, the live repository ACL, and an authorized assertion on the target node, so hidden intermediates stop the walk. See [ADR 0014](adr/0014-postgres-service-graph-and-graphrag.md).

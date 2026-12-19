@@ -54,8 +54,15 @@ This starts PostgreSQL, Ollama, Keycloak (imported `hemou` realm), `Hemou.MockIn
 
 ---
 
-## Features (M0–M9)
+## Features (M0–M10)
 
+- **Service Dependency Graph & GraphRAG (M10, `v0.11.0`, US-7):**
+  - Static extraction of services, HTTP/gRPC endpoints, AMQP/Kafka channels and events, schemas, and datastores from AsyncAPI/OpenAPI/Protobuf contracts, HTTP/gRPC client code, `docker-compose` manifests, and DB connection strings into a per-repository graph slice with `declared`/`inferred`/`unresolved` provenance, confidence, and commit-pinned evidence.
+  - Bounded PostgreSQL recursive-CTE traversal (no graph extension) with per-hop ACL, cycle guard, depth/node/edge/timeout caps, and explicit truncation ([ADR 0014](docs/adr/0014-postgres-service-graph-and-graphrag.md)).
+  - GraphRAG for impact questions ("What is the blast radius if the `OrderPlaced` event payload changes?"): single-seed expansion fused with hybrid search via rank-only RRF, framed as *potentially affected services within the indexed snapshot visible to you*.
+  - Endpoints: `GET /api/graph/limits`, `GET /api/graph/nodes?q=`, `GET /api/graph/nodes/{id}/impact?direction=&depth=`, and `GET /api/graph/edges/{id}/evidence`.
+  - Angular **Impact Explorer** (`/impact`, lazy-loaded Cytoscape.js) with provenance badges, truncation banner, and an evidence drawer; graph citations in chat link to it.
+  - Sample event flow under `samples/repos/` (`order-service` publishes `OrderPlaced`; `billing-service` and `notification-worker` consume it).
 - **API Contracts & Automatic Query Routing (M9, `v0.10.0`, US-7):**
   - OpenAPI 3.0/3.1, AsyncAPI 2.x/3.x, and Protobuf contracts parsed from synced repositories with pinned permissive parsers inside an immutable-snapshot `$ref`/import sandbox; effective auth keeps **Unknown (not declared)** distinct from **Anonymous (explicit)**.
   - New `api_specs` Retrieval profile and deterministic-first `IQueryRouter` (LLM classification off by default) fusing ACL-pre-filtered `docs`, `code`, and `api_specs` branches with rank-only RRF ([ADR 0013](docs/adr/0013-api-contract-indexing-and-query-routing.md)).
