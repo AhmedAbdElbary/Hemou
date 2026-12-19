@@ -28,13 +28,13 @@ public sealed class HemouApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Production");
-        builder.UseSetting("ConnectionStrings:Hemou", "Host=127.0.0.1;Port=5432;Database=hemou_test;Username=hemou");
+        builder.UseSetting("ConnectionStrings:Hemou", "Host=127.0.0.1;Port=5432;Database=hemou_test;Username=hemou;Password=hemou_test_pw");
         builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "false");
         builder.UseSetting("Hemou:Ingestion:EnableWorker", "false");
         builder.UseSetting("Hemou:Auth:Authority", string.Empty);
         builder.UseSetting("Hemou:Auth:Audience", TestJwtTokenIssuer.Audience);
         builder.UseSetting("Hemou:Auth:ValidIssuers:0", TestJwtTokenIssuer.Issuer);
-        builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "false");
+        builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "true");
         builder.UseSetting("Hemou:Auth:ClockSkewSeconds", "5");
         builder.ConfigureServices(services =>
         {

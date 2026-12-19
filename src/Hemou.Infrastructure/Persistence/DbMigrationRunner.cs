@@ -7,10 +7,14 @@ namespace Hemou.Infrastructure.Persistence;
 
 public sealed class DbMigrationRunner(
     IOptions<DatabaseOptions> databaseOptions,
-    ILogger<DbMigrationRunner> logger)
+    ILogger<DbMigrationRunner> logger,
+    DatabasePreflightChecker preflightChecker,
+    PreMigrationBackupGate backupGate)
 {
     public void RunMigrations()
     {
+        preflightChecker.EnsureValid();
+
         var connectionString = databaseOptions.Value.Hemou;
 
         using (var conn = new NpgsqlConnection(connectionString))
@@ -31,6 +35,9 @@ public sealed class DbMigrationRunner(
             .Build();
 
         var scripts = upgrader.GetScriptsToExecute();
+
+        backupGate.Validate(scripts.Count > 0);
+
         foreach (var script in scripts)
             logger.LogInformation("Applying database migration script {ScriptName}", script.Name);
 

@@ -6,6 +6,7 @@ using Hemou.Application.Knowledge;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Classification;
 using Hemou.Infrastructure.Knowledge.Extraction;
@@ -71,9 +72,14 @@ public sealed class DisconnectedLocalStackTests(PostgresContainerFixture postgre
     public async Task DisconnectedOllama_CpuOnly_NumCtx4096_CompletesEndToEndWithZeroOutboundCalls()
     {
         Directory.CreateDirectory(_tempRoot);
+        var dbOptions = Options.Create(new DatabaseOptions { Hemou = postgres.ConnectionString });
+        var safetyOptions = Options.Create(new DatabaseSafetyOptions());
+        var deploymentOptions = Options.Create(new DeploymentOptions());
         new DbMigrationRunner(
-            Options.Create(new DatabaseOptions { Hemou = postgres.ConnectionString }),
-            NullLogger<DbMigrationRunner>.Instance).RunMigrations();
+            dbOptions,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOptions, safetyOptions, deploymentOptions),
+            new PreMigrationBackupGate(safetyOptions, TimeProvider.System)).RunMigrations();
 
         using var guardHandler = new LoopbackOnlyHttpHandler();
         using var ollamaHttp = new HttpClient(guardHandler)

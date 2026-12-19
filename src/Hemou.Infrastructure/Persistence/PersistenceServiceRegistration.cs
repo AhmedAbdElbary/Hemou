@@ -1,7 +1,9 @@
 using Hemou.Application.Common;
+using Hemou.Infrastructure.Deployment;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -22,6 +24,20 @@ public static class PersistenceServiceRegistration
             .Bind(configuration.GetSection(PersistenceOptions.SectionName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
+
+        services.AddOptions<DatabaseSafetyOptions>()
+            .Bind(configuration.GetSection(DatabaseSafetyOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddOptions<DeploymentOptions>()
+            .Bind(configuration.GetSection(DeploymentOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<DatabasePreflightChecker>();
+        services.AddSingleton<PreMigrationBackupGate>();
 
         services.AddSingleton(sp =>
         {

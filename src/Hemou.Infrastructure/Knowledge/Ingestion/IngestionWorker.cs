@@ -1,6 +1,7 @@
 using Hemou.Application.Common;
 using Hemou.Application.Knowledge;
 using Hemou.Domain.Knowledge;
+using Hemou.Infrastructure.Observability;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -511,7 +512,10 @@ public sealed class IngestionWorker(
         {
             using var scope = scopeFactory.CreateScope();
             var jobRepo = scope.ServiceProvider.GetRequiredService<IIngestionJobRepository>();
-            await jobRepo.TryFailAsync(jobId, leaseToken, safeMessage, DateTimeOffset.UtcNow, cancellationToken);
+            if (await jobRepo.TryFailAsync(jobId, leaseToken, safeMessage, DateTimeOffset.UtcNow, cancellationToken))
+            {
+                scope.ServiceProvider.GetService<OpsMetrics>()?.RecordIngestionJobFailed();
+            }
         }
         catch (Exception ex)
         {
