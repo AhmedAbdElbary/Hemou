@@ -2,11 +2,13 @@ using System.Diagnostics;
 using System.Text.Json;
 using Dapper;
 using Hemou.Application;
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge;
 using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
@@ -166,6 +168,7 @@ public sealed class ApiContractRetrievalIntegrationTests(PostgresContainerFixtur
         services.AddHemouAi(_config);
         services.AddHemouPersistence(_config);
         services.AddHemouAuditAndOutbox(_config);
+        services.AddHemouKnowledgeChunking(_config);
         services.AddHemouRetrieval(_config);
         services.AddHemouSoftwareKnowledge(_config);
         services.AddSingleton<IBatchEmbeddingService>(_embeddings);
@@ -287,8 +290,8 @@ public sealed class ApiContractRetrievalIntegrationTests(PostgresContainerFixtur
         await ConsumePendingAsync();
         Assert.Equal(0, await conn.ExecuteScalarAsync<int>(
             "SELECT COUNT(*) FROM retrieval.chunks WHERE source_entity_id = @openApiId;", new { openApiId }));
-        Assert.Equal(0, await conn.ExecuteScalarAsync<int>(
-            "SELECT COUNT(*) FROM retrieval.api_contract_acls WHERE api_contract_id = @openApiId;", new { openApiId }));
+        Assert.True(await conn.ExecuteScalarAsync<bool>(
+            "SELECT is_deleted FROM retrieval.api_contract_acls WHERE api_contract_id = @openApiId;", new { openApiId }));
         Assert.True(await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM retrieval.chunks WHERE index_profile = 'api_specs';") > 0);
     }
 
@@ -319,6 +322,73 @@ public sealed class ApiContractRetrievalIntegrationTests(PostgresContainerFixtur
         Assert.Equal(["group:newest"], await ChunkPrincipalsAsync(contractId));
     }
 
+    [Fact]
+    public async Task DelayedIndexAfterRevokeAndRemove_NeverResurrectsContract_UntilStrictlyNewerAclVersion()
+    {
+        var contractId = Guid.NewGuid();
+        var revoked = $"user:revoked-{contractId:N}";
+        var dev = $"role:dev-{contractId:N}";
+        var consumer = GetConsumer();
+        var outboxId = 0L;
+        var delayedIndex = IndexedEvent(contractId, 1, [dev, revoked]);
+
+        await consumer.ConsumeAsync(ToOutboxRecord(++outboxId, ApiContractIndexedV1.EventTypeName, IndexedEvent(contractId, 1, [dev, revoked])));
+        Assert.NotEmpty((await SearchAsync("getOrder", revoked)).Hits);
+
+        await consumer.ConsumeAsync(ToOutboxRecord(++outboxId, ApiContractAclChangedV1.EventTypeName,
+            new ApiContractAclChangedV1(Guid.NewGuid(), DateTimeOffset.UtcNow, "system", "corr", null, "order-service", [contractId], [dev], 2)));
+        await consumer.ConsumeAsync(ToOutboxRecord(++outboxId, ApiContractRemovedV1.EventTypeName,
+            new ApiContractRemovedV1(Guid.NewGuid(), DateTimeOffset.UtcNow, "system", "corr", contractId, null, "order-service", "openapi.yaml", 2)));
+
+        // The failed v1 index event is retried after revocation and removal.
+        await consumer.ConsumeAsync(ToOutboxRecord(++outboxId, ApiContractIndexedV1.EventTypeName, delayedIndex));
+        await consumer.ConsumeAsync(ToOutboxRecord(++outboxId, ApiContractAclChangedV1.EventTypeName,
+            new ApiContractAclChangedV1(Guid.NewGuid(), DateTimeOffset.UtcNow, "system", "corr", null, "order-service", [contractId], [dev, revoked], 1)));
+
+        Assert.Equal(0, await ContractChunkCountAsync(contractId));
+        Assert.Empty((await SearchAsync("getOrder", revoked)).Hits);
+        Assert.Empty((await SearchAsync("getOrder", dev)).Hits);
+
+        // An equal ACL version cannot lift the tombstone either; only a strictly newer one re-creates content.
+        await consumer.ConsumeAsync(ToOutboxRecord(++outboxId, ApiContractIndexedV1.EventTypeName, IndexedEvent(contractId, 2, [dev])));
+        Assert.Equal(0, await ContractChunkCountAsync(contractId));
+
+        await consumer.ConsumeAsync(ToOutboxRecord(++outboxId, ApiContractIndexedV1.EventTypeName, IndexedEvent(contractId, 3, [dev])));
+        Assert.Equal([dev], await ChunkPrincipalsAsync(contractId));
+        Assert.Empty((await SearchAsync("getOrder", revoked)).Hits);
+        Assert.NotEmpty((await SearchAsync("getOrder", dev)).Hits);
+    }
+
+    [Fact]
+    public async Task DenseOperationPayload_IsCappedByCanonicalTokenCounter()
+    {
+        var contractId = Guid.NewGuid();
+        var dense = string.Concat(Enumerable.Range(0, 200).Select(i => $"f{i:D4}:int,"));
+        var evt = IndexedEvent(contractId, 1, ["role:dev"]) with
+        {
+            Operations = [new ApiOperationPayloadV1("getOrder", "HttpEndpoint", "GET", "/api/v1/orders/{id}", "Get order", dense, null, """{"kind":"unknown"}""")]
+        };
+        Assert.True(dense.Length >= 2000);
+
+        await GetConsumer().ConsumeAsync(ToOutboxRecord(1, ApiContractIndexedV1.EventTypeName, evt));
+
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        var (content, tokenCount) = await conn.QuerySingleAsync<(string, int)>(
+            "SELECT content, token_count FROM retrieval.chunks WHERE source_entity_id = @contractId;", new { contractId });
+        var tokenCounter = _provider.GetRequiredService<ITextTokenCounter>();
+        Assert.True(tokenCounter.CountTokens(content) <= 512, $"Chunk has {tokenCounter.CountTokens(content)} tokens.");
+        Assert.Equal(tokenCounter.CountTokens(content), tokenCount);
+        Assert.True(tokenCounter.CountTokens(content + "xxxx") > 512);
+    }
+
+    private async Task<int> ContractChunkCountAsync(Guid contractId)
+    {
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        return await conn.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM retrieval.chunks WHERE source_entity_id = @contractId;", new { contractId });
+    }
     private static ApiContractIndexedV1 IndexedEvent(Guid contractId, long aclVersion, IReadOnlyList<string> principals) =>
         new(
             Guid.NewGuid(),

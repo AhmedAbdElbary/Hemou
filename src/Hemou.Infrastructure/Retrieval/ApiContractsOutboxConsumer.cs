@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dapper;
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Domain.Retrieval;
@@ -22,11 +23,11 @@ namespace Hemou.Infrastructure.Retrieval;
 public sealed partial class ApiContractsOutboxConsumer(
     IDbConnectionFactory connectionFactory,
     IBatchEmbeddingService embeddingService,
-    IIndexProfileProvider profileProvider) : IOutboxConsumer
+    IIndexProfileProvider profileProvider,
+    ITextTokenCounter tokenCounter) : IOutboxConsumer
 {
     private const string ApiContractSourceContext = "api_contract";
     private const string ApiSpecsIndexProfile = "api_specs";
-    private const double CharsPerToken = 3.5;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public string ConsumerName => "retrieval-api-contracts";
@@ -79,6 +80,7 @@ public sealed partial class ApiContractsOutboxConsumer(
                     evt.ApiContractIds.Distinct().ToArray(),
                     evt.AclVersion,
                     evt.AllowedPrincipals,
+                    undelete: false,
                     cancellationToken);
 
                 if (appliedIds.Length == 0)
@@ -116,9 +118,19 @@ public sealed partial class ApiContractsOutboxConsumer(
                     ?? throw new InvalidOperationException("Failed to deserialize ApiContractRemovedV1 payload.");
 
                 await DeleteChunksAsync(conn, tx, [evt.ApiContractId], cancellationToken);
+
+                // The guard row stays as a durable tombstone so a delayed index event can never resurrect content.
                 await conn.ExecuteAsync(new CommandDefinition(
-                    "DELETE FROM retrieval.api_contract_acls WHERE api_contract_id = @ApiContractId;",
-                    new { evt.ApiContractId },
+                    """
+                    INSERT INTO retrieval.api_contract_acls (api_contract_id, acl_version, allowed_principals, is_deleted, updated_at)
+                    VALUES (@ApiContractId, @AclVersion, '{}', true, now())
+                    ON CONFLICT (api_contract_id) DO UPDATE
+                    SET is_deleted = true,
+                        acl_version = GREATEST(retrieval.api_contract_acls.acl_version, EXCLUDED.acl_version),
+                        allowed_principals = '{}',
+                        updated_at = now();
+                    """,
+                    new { evt.ApiContractId, AclVersion = Math.Max(1, evt.AclVersion) },
                     transaction: tx,
                     cancellationToken: cancellationToken));
                 break;
@@ -130,18 +142,20 @@ public sealed partial class ApiContractsOutboxConsumer(
 
                 await DeleteChunksAsync(conn, tx, [evt.ApiContractId], cancellationToken);
 
-                // A delayed ApiContractIndexedV1 must never downgrade chunks below the latest applied contract ACL.
+                // A delayed ApiContractIndexedV1 must never downgrade chunks below the latest applied contract ACL,
+                // and only a strictly newer ACL version may lift a removal tombstone.
                 await ApplyContractAclAsync(
                     conn,
                     tx,
                     [evt.ApiContractId],
                     evt.AclVersion,
                     evt.AllowedPrincipals,
+                    undelete: true,
                     cancellationToken);
 
-                var principals = await conn.QuerySingleAsync<string[]>(new CommandDefinition(
+                var guard = await conn.QuerySingleAsync<(string[] Principals, bool IsDeleted)>(new CommandDefinition(
                     """
-                    SELECT allowed_principals
+                    SELECT allowed_principals, is_deleted
                     FROM retrieval.api_contract_acls
                     WHERE api_contract_id = @ApiContractId
                     FOR UPDATE;
@@ -150,8 +164,8 @@ public sealed partial class ApiContractsOutboxConsumer(
                     transaction: tx,
                     cancellationToken: cancellationToken));
 
-                if (evt.Operations is { Count: > 0 } && principals.Length > 0)
-                    await InsertChunksAsync((NpgsqlConnection)conn, (NpgsqlTransaction)tx, evt, principals, cancellationToken);
+                if (!guard.IsDeleted && evt.Operations is { Count: > 0 } && guard.Principals.Length > 0)
+                    await InsertChunksAsync((NpgsqlConnection)conn, (NpgsqlTransaction)tx, evt, guard.Principals, cancellationToken);
 
                 break;
             }
@@ -168,8 +182,7 @@ public sealed partial class ApiContractsOutboxConsumer(
         CancellationToken cancellationToken)
     {
         var profile = profileProvider.Get(ApiSpecsIndexProfile);
-        var maxChars = (int)Math.Floor(profile.MaxTokens * CharsPerToken);
-        var texts = evt.Operations.Select(o => BuildChunkText(evt, o, maxChars)).ToArray();
+        var texts = evt.Operations.Select(o => TrimToTokenBudget(BuildChunkText(evt, o), profile.MaxTokens)).ToArray();
         var embedResult = await embeddingService.EmbedAsync(texts, ApiSpecsIndexProfile, cancellationToken);
 
         for (var i = 0; i < evt.Operations.Count; i++)
@@ -226,13 +239,13 @@ public sealed partial class ApiContractsOutboxConsumer(
             });
             cmd.Parameters.AddWithValue("document_type", evt.ContractKind);
             cmd.Parameters.AddWithValue("index_profile", ApiSpecsIndexProfile);
-            cmd.Parameters.AddWithValue("token_count", (int)Math.Ceiling(texts[i].Length / CharsPerToken));
+            cmd.Parameters.AddWithValue("token_count", tokenCounter.CountTokens(texts[i]));
 
             await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
     }
 
-    private static string BuildChunkText(ApiContractIndexedV1 evt, ApiOperationPayloadV1 operation, int maxChars)
+    private static string BuildChunkText(ApiContractIndexedV1 evt, ApiOperationPayloadV1 operation)
     {
         var text = new StringBuilder();
         text.AppendJoin(' ', new[] { operation.OperationKind, operation.MethodOrDirection, operation.PathOrTopic }
@@ -257,7 +270,7 @@ public sealed partial class ApiContractsOutboxConsumer(
         if (!string.IsNullOrWhiteSpace(operation.ResponseSchemaJson))
             text.Append('\n').Append("Response: ").Append(operation.ResponseSchemaJson);
 
-        return text.Length <= maxChars ? text.ToString() : text.ToString(0, maxChars);
+        return text.ToString();
     }
 
     // Qualified proto/package names (e.g. shop.billing.ChargeRequest) are single lexemes for the simple FTS parser.
@@ -270,11 +283,13 @@ public sealed partial class ApiContractsOutboxConsumer(
         Guid[] apiContractIds,
         long aclVersion,
         IReadOnlyList<string> allowedPrincipals,
+        bool undelete,
         CancellationToken cancellationToken)
     {
         if (apiContractIds.Length == 0)
             return [];
 
+        // ACL-only changes keep a tombstone in place (version still moves forward); index events may lift it.
         const string upsertSql = """
             INSERT INTO retrieval.api_contract_acls (api_contract_id, acl_version, allowed_principals, updated_at)
             SELECT id, @AclVersion, @AllowedPrincipals, now()
@@ -282,6 +297,7 @@ public sealed partial class ApiContractsOutboxConsumer(
             ON CONFLICT (api_contract_id) DO UPDATE
             SET acl_version = EXCLUDED.acl_version,
                 allowed_principals = EXCLUDED.allowed_principals,
+                is_deleted = retrieval.api_contract_acls.is_deleted AND NOT @Undelete,
                 updated_at = now()
             WHERE retrieval.api_contract_acls.acl_version < EXCLUDED.acl_version
             RETURNING api_contract_id;
@@ -293,7 +309,8 @@ public sealed partial class ApiContractsOutboxConsumer(
             {
                 ApiContractIds = apiContractIds,
                 AclVersion = aclVersion,
-                AllowedPrincipals = allowedPrincipals.ToArray()
+                AllowedPrincipals = allowedPrincipals.ToArray(),
+                Undelete = undelete
             },
             transaction: tx,
             cancellationToken: cancellationToken));
@@ -315,4 +332,27 @@ public sealed partial class ApiContractsOutboxConsumer(
             new { SourceContext = ApiContractSourceContext, SourceEntityIds = apiContractIds },
             transaction: tx,
             cancellationToken: cancellationToken));
+
+    // Keeps the longest prefix whose canonical token count fits the profile cap (binary search on prefix length).
+    private string TrimToTokenBudget(string text, int maxTokens)
+    {
+        if (tokenCounter.CountTokens(text) <= maxTokens)
+            return text;
+
+        var low = 0;
+        var high = text.Length;
+        while (low < high)
+        {
+            var mid = low + ((high - low + 1) / 2);
+            if (tokenCounter.CountTokens(text[..mid]) <= maxTokens)
+                low = mid;
+            else
+                high = mid - 1;
+        }
+
+        if (low > 0 && char.IsHighSurrogate(text[low - 1]))
+            low--;
+
+        return text[..low];
+    }
 }

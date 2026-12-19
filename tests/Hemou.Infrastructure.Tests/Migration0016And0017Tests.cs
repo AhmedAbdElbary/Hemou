@@ -177,6 +177,16 @@ public sealed class Migration0016And0017Tests(PostgresContainerFixture postgres)
         var guardTable = await conn.ExecuteScalarAsync<string?>(
             "SELECT to_regclass('retrieval.api_contract_acls')::text;");
         Assert.Equal("retrieval.api_contract_acls", guardTable);
+
+        var tombstoneColumn = await conn.QuerySingleAsync<(string DataType, string IsNullable, string? DefaultValue)>(
+            """
+            SELECT data_type, is_nullable, column_default
+            FROM information_schema.columns
+            WHERE table_schema = 'retrieval' AND table_name = 'api_contract_acls' AND column_name = 'is_deleted';
+            """);
+        Assert.Equal("boolean", tombstoneColumn.DataType);
+        Assert.Equal("NO", tombstoneColumn.IsNullable);
+        Assert.Equal("false", tombstoneColumn.DefaultValue);
     }
 
     private static Task InsertContractAsync(NpgsqlConnection conn, Guid id, Guid? repoId, string path, string kind) =>

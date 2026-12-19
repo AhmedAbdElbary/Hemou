@@ -206,6 +206,7 @@ public sealed class SyncRepositoryContractsHandler(
             contract.Id.Value,
             contract.RepositoryId?.Value,
             contract.SourceName,
-            contract.RelativePath.Value));
+            contract.RelativePath.Value,
+            contract.AclVersion));
     }
 }

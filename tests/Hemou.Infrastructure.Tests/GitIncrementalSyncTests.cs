@@ -3,6 +3,7 @@ using Dapper;
 using Hemou.Application;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
@@ -100,6 +101,7 @@ public sealed class GitIncrementalSyncTests(PostgresContainerFixture postgres) :
         services.AddHemouAi(config);
         services.AddHemouPersistence(config);
         services.AddHemouAuditAndOutbox(config);
+        services.AddHemouKnowledgeChunking(config);
         services.AddHemouRetrieval(config);
         services.AddHemouSoftwareKnowledge(config);
         _provider = services.BuildServiceProvider();

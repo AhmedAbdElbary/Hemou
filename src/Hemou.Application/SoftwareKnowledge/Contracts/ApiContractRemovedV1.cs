@@ -10,7 +10,8 @@ public sealed record ApiContractRemovedV1(
     Guid ApiContractId,
     Guid? RepositoryId,
     string SourceName,
-    string RelativePath) : IIntegrationEvent
+    string RelativePath,
+    long AclVersion) : IIntegrationEvent
 {
     public const string EventTypeName = "software_knowledge.api_contract_removed.v1";
 

@@ -6,6 +6,7 @@ using Hemou.Application.Common;
 using Hemou.Domain.Audit;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
@@ -69,6 +70,7 @@ public sealed class AuditAndOutboxIntegrationTests(PostgresContainerFixture post
         services.AddLogging();
         services.AddHemouAi(config);
         services.AddHemouPersistence(config);
+        services.AddHemouKnowledgeChunking(config);
         services.AddHemouRetrieval(config);
         services.AddHemouAuditAndOutbox(config);
         _provider = services.BuildServiceProvider();

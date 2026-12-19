@@ -1,9 +1,10 @@
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Domain.Knowledge.Chunking;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Chunking;
 
-public sealed class CharsPerTokenTokenCounter(IOptions<TokenCounterOptions> options) : ITokenCounter
+public sealed class CharsPerTokenTokenCounter(IOptions<TokenCounterOptions> options) : ITokenCounter, ITextTokenCounter
 {
     public int CountTokens(string text)
     {
