@@ -5,6 +5,7 @@ COPY Directory.Build.props ./
 COPY src/Hemou.SharedKernel/Hemou.SharedKernel.csproj src/Hemou.SharedKernel/
 COPY src/Hemou.Domain/Hemou.Domain.csproj src/Hemou.Domain/
 COPY src/Hemou.Application/Hemou.Application.csproj src/Hemou.Application/
+COPY src/Hemou.ParseWorker/Hemou.ParseWorker.csproj src/Hemou.ParseWorker/
 COPY src/Hemou.Infrastructure/Hemou.Infrastructure.csproj src/Hemou.Infrastructure/
 COPY src/Hemou.Api/Hemou.Api.csproj src/Hemou.Api/
 
