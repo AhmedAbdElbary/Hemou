@@ -54,3 +54,5 @@
    - Every traversal hop requires the edge's `allowed_principals` to overlap the caller's principals, the owning repository's live ACL to admit the caller, and an authorized assertion on the target node. An unauthorized intermediate stops the walk, so hidden services are never reachable, counted, or reflected in truncation flags.
    - Traversal is bounded by depth, node, edge, and `statement_timeout` caps (`Hemou:CodeKnowledge:Graph`). Edge evidence is read only from the edge's own commit snapshot with the caller's principals; a missing snapshot returns `stale = true` without text.
    - GraphRAG reads the graph only through `IServiceGraphReadService` (architecture-tested), so chat answers inherit the same per-hop ACL.
+   - Graph-edge citations are re-verified on history reload and follow-up turns: `CompositeCitationAclVerifier` calls `FilterAuthorizedEdgeIdsAsync`, which uses the same ACL as edge evidence. A revoked edge or repository redacts the answer.
+   - Repository-controlled graph names (seed and services) never enter the system prompt. They appear only inside `RagPromptBuilder`'s nonce-delimited untrusted evidence blocks.

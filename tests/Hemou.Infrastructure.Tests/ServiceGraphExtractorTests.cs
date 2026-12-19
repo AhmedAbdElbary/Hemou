@@ -94,6 +94,70 @@ public sealed class ServiceGraphExtractorTests
     }
 
     [Fact]
+    public async Task AsyncApi_BrokersOnSameHostWithDifferentPortOrPathname_HaveDistinctCanonicalKeys()
+    {
+        static string Spec(string host, string? pathname) => $"""
+            asyncapi: 3.0.0
+            info:
+              title: Orders
+              version: 1.0.0
+            servers:
+              broker:
+                host: {host}
+                protocol: amqp
+            {(pathname is null ? string.Empty : $"    pathname: {pathname}")}
+            channels:
+              orderPlaced:
+                address: order.placed
+                messages:
+                  OrderPlaced:
+                    name: OrderPlaced
+                    payload:
+                      type: object
+            operations:
+              publishOrderPlaced:
+                action: send
+                channel:
+                  $ref: '#/channels/orderPlaced'
+            """;
+        var extractor = new AsyncApiGraphExtractor(Resolver, ParsingOptions, NullLogger<AsyncApiGraphExtractor>.Instance);
+        var variants = new[]
+        {
+            Spec("RabbitMQ.Shop.Internal:5672", "/prod"),
+            Spec("rabbitmq.shop.internal:5673", "/prod"),
+            Spec("rabbitmq.shop.internal:5672", "/staging"),
+            Spec("rabbitmq.shop.internal", null)
+        };
+
+        var channels = new List<string>();
+        var events = new List<string>();
+        foreach (var spec in variants)
+        {
+            var result = await extractor.ExtractAsync(Context("order-service", File("events.yaml", spec)), CancellationToken.None);
+            channels.Add(Assert.Single(result.Edges, e => e.Kind == GraphEdgeKind.Publishes).To.Value);
+            events.Add(Assert.Single(result.Assertions, a => a.Key.Kind == GraphNodeKind.EventMessage).Key.Value);
+        }
+
+        Assert.Equal("channel:amqp:rabbitmq.shop.internal:5672%2fprod/order.placed", channels[0]);
+        Assert.Equal("event:amqp:rabbitmq.shop.internal:5672%2fprod/order.placed#OrderPlaced", events[0]);
+        Assert.Equal("channel:amqp:rabbitmq.shop.internal/order.placed", channels[3]);
+        Assert.Equal(variants.Length, channels.Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(variants.Length, events.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public async Task OpenApi_SampleOrderApi_ContributesDeclaredEndpoints()
+    {
+        var extractor = new OpenApiAndHttpGraphExtractor(Resolver, ParsingOptions, NullLogger<OpenApiAndHttpGraphExtractor>.Instance);
+
+        var result = await extractor.ExtractAsync(SampleContext("order-service", "contracts/order-api.yaml"), CancellationToken.None);
+
+        Assert.Contains(result.Edges, e => e.From.Value == "service:local/order-service" &&
+                                           e.To.Value == "endpoint:http:local/order-service:POST /api/v1/orders" &&
+                                           e.Provenance == GraphProvenance.Declared);
+    }
+
+    [Fact]
     public async Task OpenApi_OwnsEndpoints_AndHttpClientsCallNormalizedEndpoints()
     {
         const string openApi = """

@@ -1,11 +1,15 @@
 using System.Diagnostics;
 using Dapper;
 using Hemou.Application;
+using Hemou.Application.Common;
+using Hemou.Application.Conversation;
 using Hemou.Application.Retrieval;
 using Hemou.Application.SoftwareKnowledge;
 using Hemou.Application.SoftwareKnowledge.Contracts;
+using Hemou.Domain.Conversation;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Conversation;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
 using Hemou.Infrastructure.SoftwareKnowledge;
@@ -91,6 +95,7 @@ public sealed class ServiceGraphImpactIntegrationTests(PostgresContainerFixture 
         services.AddHemouAuditAndOutbox(config);
         services.AddHemouRetrieval(config);
         services.AddHemouSoftwareKnowledge(config);
+        services.AddHemouConversation();
         _provider = services.BuildServiceProvider();
         _provider.GetRequiredService<DbMigrationRunner>().RunMigrations();
 
@@ -191,6 +196,107 @@ public sealed class ServiceGraphImpactIntegrationTests(PostgresContainerFixture 
         Assert.DoesNotContain(orderCreated.AffectedServices, s => s.Contains("notification", StringComparison.OrdinalIgnoreCase));
 
         Assert.Null(await expander.ExpandAsync("What breaks if I change the OrderPlaced event?", ["role:outsider"]));
+    }
+
+    [Fact]
+    public async Task FilterAuthorizedEdgeIds_MatchesEvidenceAccess_AndDropsHiddenOrRevokedEdges()
+    {
+        using var scope = _provider.CreateScope();
+        var graph = scope.ServiceProvider.GetRequiredService<IServiceGraphReadService>();
+        var seed = (await graph.SearchNodesAsync("OrderPlaced", DevPrincipals, 10))[0];
+        var impact = await graph.GetImpactAsync(new GraphImpactQuery(seed.Id, GraphTraversalDirection.Upstream, 2), DevPrincipals);
+        var edgeIds = impact!.Edges.Select(e => e.Id).ToArray();
+        Assert.NotEmpty(edgeIds);
+
+        var unknown = Guid.NewGuid();
+        Assert.Equal(edgeIds.ToHashSet(), await graph.FilterAuthorizedEdgeIdsAsync([.. edgeIds, unknown], DevPrincipals));
+        Assert.Empty(await graph.FilterAuthorizedEdgeIdsAsync(edgeIds, ["role:outsider"]));
+        Assert.Empty(await graph.FilterAuthorizedEdgeIdsAsync(edgeIds, []));
+
+        await RevokeRepositoryAsync("notification-worker");
+
+        var visible = await graph.FilterAuthorizedEdgeIdsAsync(edgeIds, DevPrincipals);
+        Assert.NotEmpty(visible);
+        Assert.True(visible.Count < edgeIds.Length);
+        foreach (var edgeId in edgeIds)
+            Assert.Equal(await graph.GetEdgeEvidenceAsync(edgeId, DevPrincipals) is not null, visible.Contains(edgeId));
+    }
+
+    [Fact]
+    public async Task GraphCitedAnswer_SurvivesHistoryReloadWithSeed_AndIsRedactedAfterRepositoryRevocation()
+    {
+        const string owner = "user:graph-reader";
+        string[] principals = [owner, "role:dev"];
+        Guid conversationId;
+        Guid seedId;
+        Guid edgeId;
+        using (var scope = _provider.CreateScope())
+        {
+            var graph = scope.ServiceProvider.GetRequiredService<IServiceGraphReadService>();
+            var seed = (await graph.SearchNodesAsync("OrderPlaced", DevPrincipals, 10))[0];
+            var impact = await graph.GetImpactAsync(new GraphImpactQuery(seed.Id, GraphTraversalDirection.Upstream, 2), DevPrincipals);
+            var edge = impact!.Edges.First(e => e.Kind == "Publishes" && e.Evidence.Repository == "order-service");
+            seedId = seed.Id;
+            edgeId = edge.Id;
+
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var repo = scope.ServiceProvider.GetRequiredService<IConversationRepository>();
+            await uow.BeginAsync();
+            var conversation = Domain.Conversation.Conversation.Create(Guid.NewGuid(), owner, "Graph impact");
+            conversation.AppendUserMessage(owner, Guid.NewGuid(), "What breaks if OrderPlaced changes?");
+            var citation = new Citation(
+                edge.Id,
+                edge.Id,
+                $"order-service/{edge.Evidence.Path}",
+                null,
+                edge.Evidence.CommitSha,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "order-service Publishes OrderPlaced",
+                new CodeCitation("order-service", edge.Evidence.Path, edge.Evidence.CommitSha, edge.Evidence.StartLine, edge.Evidence.EndLine, null, "cite"),
+                "code",
+                GraphSeedNodeId: seed.Id);
+            var answer = conversation.AppendAssistantMessage(owner, Guid.NewGuid(), "billing-service is potentially affected [1].", [citation], new HashSet<Guid> { edge.Id });
+            repo.Add(conversation);
+            await uow.SaveChangesAsync();
+            await repo.SaveCitationsAsync(answer.Id, [citation]);
+            await uow.CommitAsync();
+            conversationId = conversation.Id;
+        }
+
+        var reloaded = await GetConversationAsync(conversationId, principals);
+        var assistant = reloaded.Messages.Single(m => m.Role == "assistant");
+        Assert.Equal("billing-service is potentially affected [1].", assistant.Content);
+        var reloadedCitation = Assert.Single(assistant.Citations);
+        Assert.Equal(edgeId, reloadedCitation.ChunkId);
+        Assert.Equal(seedId, reloadedCitation.GraphSeedNodeId);
+
+        await RevokeRepositoryAsync("order-service");
+
+        var redacted = await GetConversationAsync(conversationId, principals);
+        var redactedAssistant = redacted.Messages.Single(m => m.Role == "assistant");
+        Assert.Equal("[Content redacted: source access revoked]", redactedAssistant.Content);
+        Assert.Empty(redactedAssistant.Citations);
+    }
+
+    private async Task<ConversationDetailDto> GetConversationAsync(Guid conversationId, string[] principals)
+    {
+        using var scope = _provider.CreateScope();
+        var detail = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new GetConversationQuery(conversationId, principals));
+        Assert.NotNull(detail);
+        return detail;
+    }
+
+    private async Task RevokeRepositoryAsync(string repository)
+    {
+        await using var conn = await _provider.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync();
+        await conn.ExecuteAsync(
+            "UPDATE software_knowledge.code_repositories SET allowed_principals = ARRAY['role:other'] WHERE name = @repository;",
+            new { repository });
     }
 
     private static void CopyDirectory(string source, string destination)

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Hemou.Infrastructure.Conversation.Persistence;
 
 internal sealed record StoredCitationLocator(
@@ -12,4 +14,5 @@ internal sealed record StoredCitationLocator(
     double? BboxTop,
     StoredCodeCitation? Code = null,
     string? IndexProfile = null,
-    StoredApiCitation? Api = null);
+    StoredApiCitation? Api = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? GraphSeedNodeId = null);

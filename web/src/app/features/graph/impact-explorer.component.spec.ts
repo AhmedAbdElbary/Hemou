@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { GraphApiService } from '../../core/graph/graph-api.service';
 import { GraphImpactResultDto } from '../../core/graph/graph.models';
@@ -197,6 +197,41 @@ describe('ImpactExplorerComponent', () => {
     expect(drawer.querySelector('a')?.getAttribute('href')).toBe(
       `/code/order-service/${FULL_SHA}/src/Orders/Publisher.cs?L=10-14`,
     );
+  });
+
+  it('ignores a stale response that resolves after a newer request', async () => {
+    const older = new Subject<GraphImpactResultDto>();
+    const newer = new Subject<GraphImpactResultDto>();
+    api.getImpact.mockReturnValueOnce(older).mockReturnValueOnce(newer);
+    const { harness, root } = await open(`/impact/${START_ID}`);
+    (root.querySelector('[data-testid="direction-both"]') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    const newerResult = impactFixture({ direction: 'both', appliedDepth: 2 });
+    newer.next({ ...newerResult, nodes: [newerResult.start, { ...newerResult.nodes[1], displayName: 'newer-service' }] });
+    newer.complete();
+    older.next({ ...impactFixture(), nodes: [impactFixture().start, { ...impactFixture().nodes[1], displayName: 'older-service' }] });
+    older.complete();
+    harness.detectChanges();
+
+    const nodesTable = root.querySelector('[data-testid="impact-nodes"]')!;
+    expect(nodesTable.textContent).toContain('newer-service');
+    expect(nodesTable.textContent).not.toContain('older-service');
+    expect(root.querySelector('[data-testid="impact-error"]')).toBeNull();
+  });
+
+  it('ignores a stale error that arrives after a newer request', async () => {
+    const older = new Subject<GraphImpactResultDto>();
+    api.getImpact.mockReturnValueOnce(older).mockReturnValueOnce(of(impactFixture({ direction: 'both' })));
+    const { harness, root } = await open(`/impact/${START_ID}`);
+    (root.querySelector('[data-testid="direction-both"]') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    older.error(new HttpErrorResponse({ status: 500 }));
+    harness.detectChanges();
+
+    expect(root.querySelector('[data-testid="impact-error"]')).toBeNull();
+    expect(root.querySelector('[data-testid="impact-nodes"]')?.textContent).toContain('billing-service');
   });
 
   it('shows a non-leaking message when edge evidence is not visible', async () => {

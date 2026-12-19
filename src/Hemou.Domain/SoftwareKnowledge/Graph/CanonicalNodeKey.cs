@@ -11,7 +11,7 @@ namespace Hemou.Domain.SoftwareKnowledge.Graph;
 /// <item><c>service:{org}/{app}</c> (org and app lowercased)</item>
 /// <item><c>endpoint:http:{org}/{app}:{METHOD} {route}</c> (path parameters normalized to <c>{}</c>)</item>
 /// <item><c>endpoint:grpc:{package.Service}/{Method}</c></item>
-/// <item><c>channel:{protocol}:{scope}/{address}</c> (scope = broker host lowercased or <c>default</c>)</item>
+/// <item><c>channel:{protocol}:{scope}/{address}</c> (scope = lowercased broker <c>host[:port][%2F{pathname|vhost}]</c> or <c>default</c>)</item>
 /// <item><c>event:{protocol}:{scope}/{address}#{MessageName}</c></item>
 /// <item><c>schema:{namespace}/{Name}@{version}</c> (version <c>unversioned</c> when absent)</item>
 /// <item><c>datastore:{engine}/{name}</c></item>

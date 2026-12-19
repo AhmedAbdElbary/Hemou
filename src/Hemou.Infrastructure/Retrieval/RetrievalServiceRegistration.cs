@@ -67,7 +67,8 @@ public static class RetrievalServiceRegistration
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
         services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();
         services.AddScoped<IMetadataQueryReadStore, PostgresMetadataQueryReadStore>();
-        services.AddScoped<IChunkAclVerifier, PostgresChunkAclVerifier>();
+        services.AddScoped<PostgresChunkAclVerifier>();
+        services.AddScoped<IChunkAclVerifier, CompositeCitationAclVerifier>();
 
         return services;
     }

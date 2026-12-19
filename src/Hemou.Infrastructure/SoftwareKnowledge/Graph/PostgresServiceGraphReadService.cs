@@ -89,6 +89,14 @@ public sealed class PostgresServiceGraphReadService(
           AND r.allowed_principals && @Principals;
         """;
 
+    // Evidence access (and citation re-verification): edge ACL, live edge-repository ACL and an authorized
+    // assertion on both endpoint nodes.
+    private static readonly string AuthorizedEdgeDetailsSql = EdgeDetailsSql.TrimEnd().TrimEnd(';') + $"""
+
+          AND {string.Format(System.Globalization.CultureInfo.InvariantCulture, NodeVisibleSql, "e.from_node_id")}
+          AND {string.Format(System.Globalization.CultureInfo.InvariantCulture, NodeVisibleSql, "e.to_node_id")};
+        """;
+
     public GraphLimitsDto GetLimits()
     {
         var value = options.Value;
@@ -284,17 +292,12 @@ public sealed class PostgresServiceGraphReadService(
             return null;
 
         var principalArray = principals.ToArray();
-        var sql = EdgeDetailsSql.TrimEnd().TrimEnd(';') + $"""
-
-              AND {string.Format(System.Globalization.CultureInfo.InvariantCulture, NodeVisibleSql, "e.from_node_id")}
-              AND {string.Format(System.Globalization.CultureInfo.InvariantCulture, NodeVisibleSql, "e.to_node_id")};
-            """;
 
         ServiceGraphEdgeRow? row;
         await using (var conn = await connectionFactory.OpenConnectionAsync(cancellationToken))
         {
             row = await conn.QuerySingleOrDefaultAsync<ServiceGraphEdgeRow>(new CommandDefinition(
-                sql,
+                AuthorizedEdgeDetailsSql,
                 new { Ids = new[] { edgeId }, Principals = principalArray },
                 cancellationToken: cancellationToken));
         }
@@ -309,6 +312,23 @@ public sealed class PostgresServiceGraphReadService(
         return source is null
             ? new GraphEdgeEvidenceDto(ToEdge(row), Snippet: null, Stale: true)
             : new GraphEdgeEvidenceDto(ToEdge(row), BuildSnippet(source.Lines, row.StartLine, row.EndLine), Stale: false);
+    }
+
+    public async Task<IReadOnlySet<Guid>> FilterAuthorizedEdgeIdsAsync(
+        IReadOnlyCollection<Guid> edgeIds,
+        IReadOnlyCollection<string> principals,
+        CancellationToken cancellationToken = default)
+    {
+        if (edgeIds.Count == 0 || principals.Count == 0)
+            return new HashSet<Guid>();
+
+        await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
+        var rows = await conn.QueryAsync<ServiceGraphEdgeRow>(new CommandDefinition(
+            AuthorizedEdgeDetailsSql,
+            new { Ids = edgeIds.Distinct().ToArray(), Principals = principals.ToArray() },
+            cancellationToken: cancellationToken));
+
+        return rows.Select(r => r.Id).ToHashSet();
     }
 
     /// <summary>True when <paramref name="exception"/> is PostgreSQL's statement_timeout cancellation (SQLSTATE 57014).</summary>

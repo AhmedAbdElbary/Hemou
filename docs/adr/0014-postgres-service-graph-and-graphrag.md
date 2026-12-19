@@ -30,7 +30,7 @@ M9 indexes code and API/event contracts, but it cannot answer multi-hop impact q
   - `service:{org}/{app}` (lowercased slug; `{org}` from `Hemou:CodeKnowledge:Graph:Organization`, repository/compose/host aliases mapped through `ServiceAliases`);
   - `endpoint:http:{org}/{app}:{METHOD} {route}` with path parameters, numeric, and GUID segments normalized to `{}`;
   - `endpoint:grpc:{package.Service}/{Method}`;
-  - `channel:{protocol}:{scope}/{address}` and `event:{protocol}:{scope}/{address}#{MessageName}` (scope = broker host lowercased, or `default`);
+  - `channel:{protocol}:{scope}/{address}` and `event:{protocol}:{scope}/{address}#{MessageName}` (scope = lowercased broker `host[:port]` plus the AsyncAPI 3 `pathname`/vhost or the AsyncAPI 2 URL path, percent-encoded as `%2f{path}` so it never contains the scope/address `/`, or `default`; port and vhost are preserved so distinct brokers or vhosts on one host never collapse onto one channel/event node);
   - `schema:{namespace}/{Name}@{version}` (`unversioned` when absent), `datastore:{engine}/{name}`;
   - `unresolved:{kind}:{raw}` for targets that cannot be identified.
 - Meaningful case (routes, addresses, message/schema names, versions) is preserved. Nodes merge **only** on an identical key or a configured alias, never on fuzzy name similarity.
@@ -59,7 +59,8 @@ M9 indexes code and API/event contracts, but it cannot answer multi-hop impact q
 - `IGraphRagExpander` (Retrieval) depends **only** on `IServiceGraphReadService`. `Hemou.Architecture.Tests` (`BoundedContextIsolationTests`) enforces that Retrieval never depends on the graph domain, the graph application internals, or SoftwareKnowledge infrastructure. It extracts seed terms (backticks, dotted names, PascalCase, kebab-case; up to `MaxSeeds`) and resolves exactly one authorized seed. Unknown seeds yield no graph contribution; ambiguous seeds fall back to plain hybrid search.
 - Authorized edges (up to `MaxExpandedChunks`) become commit-pinned evidence hits. They are fused with the hybrid candidates as one extra list in **rank-only** RRF (`k = 60`), inside the unchanged 4096-token budget. Authorized graph evidence counts as supporting evidence for abstention.
 - Chat frames the result as **"potentially affected services within the indexed snapshot visible to you"**, never as exact breakage. Citation SSE events carry `graphSeedNodeId` so the UI can open the Impact Explorer.
-
+- **Prompt trust boundary:** the system prompt gets only static framing text, with no repository-controlled names. The seed and affected-service summary is rendered by `RagPromptBuilder` inside its own nonce-delimited `untrusted_source` block (`service_graph_impact`), and graph fact sentences appear only inside the `retrieved_chunks` evidence block.
+- **History re-verification:** graph citations store the edge id as `chunk_id`, and `graphSeedNodeId` is kept in the `message_citations.locator` JSONB (no migration). `CompositeCitationAclVerifier` is registered as `IChunkAclVerifier`. It checks chunks first, then calls `IServiceGraphReadService.FilterAuthorizedEdgeIdsAsync` for the remaining ids, using the same ACL as edge evidence: the edge ACL, the live repository ACL, and visible assertions on both endpoint nodes. Authorized graph answers survive reloads and follow-up turns with their seed. Answers with revoked citations are redacted just like chunk citations.
 ### 6. Impact Explorer UI
 - The Angular Impact Explorer renders the authorized neighborhood with **Cytoscape.js** (MIT), lazy-loaded with the graph feature route so it does not grow the initial bundle. It shows provenance/confidence badges, a truncation banner, the framing copy, and an evidence drawer. The depth slider is clamped to `GET /api/graph/limits`.
 

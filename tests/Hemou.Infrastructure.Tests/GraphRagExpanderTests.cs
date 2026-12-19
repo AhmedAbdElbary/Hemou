@@ -137,5 +137,9 @@ public sealed class GraphRagExpanderTests
         public Task<GraphEdgeEvidenceDto?> GetEdgeEvidenceAsync(
             Guid edgeId, IReadOnlyCollection<string> principals, CancellationToken cancellationToken = default) =>
             Task.FromResult<GraphEdgeEvidenceDto?>(null);
+
+        public Task<IReadOnlySet<Guid>> FilterAuthorizedEdgeIdsAsync(
+            IReadOnlyCollection<Guid> edgeIds, IReadOnlyCollection<string> principals, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
     }
 }

@@ -85,7 +85,8 @@ public sealed class EfConversationRepository(
                             locator.Api.OperationKind,
                             locator.Api.MethodOrDirection,
                             locator.Api.PathOrTopic,
-                            locator.Api.Citation));
+                            locator.Api.Citation),
+                    locator?.GraphSeedNodeId);
 
                 if (!citationsByMessage.TryGetValue(messageId, out var list))
                 {
@@ -177,7 +178,8 @@ public sealed class EfConversationRepository(
                             citation.Api.OperationKind,
                             citation.Api.MethodOrDirection,
                             citation.Api.PathOrTopic,
-                            citation.Api.Citation)),
+                            citation.Api.Citation),
+                    citation.GraphSeedNodeId),
                 JsonOptions);
 
             await using var cmd = new NpgsqlCommand(

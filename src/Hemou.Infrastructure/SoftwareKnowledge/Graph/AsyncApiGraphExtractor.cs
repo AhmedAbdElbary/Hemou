@@ -192,23 +192,36 @@ public sealed class AsyncApiGraphExtractor(
         };
 
         var host = GraphExtractionSupport.GetString(server, isV2 ? "url" : "host") ?? GraphExtractionSupport.GetString(server, "url");
-        return (protocol, NormalizeHost(host));
+        var pathname = isV2 ? null : GraphExtractionSupport.GetString(server, "pathname");
+        return (protocol, NormalizeBrokerScope(host, pathname));
     }
 
-    private static string? NormalizeHost(string? host)
+    /// <summary>
+    /// Broker scope <c>host[:port][%2F{pathname|vhost}]</c>, lowercased. Port and pathname/vhost are kept so distinct
+    /// brokers on one host never collapse; the path is percent-encoded (as in AMQP URIs) so the scope never contains
+    /// the <c>/</c> that separates it from the channel address.
+    /// </summary>
+    private static string? NormalizeBrokerScope(string? host, string? pathname)
     {
         if (host is null)
             return null;
 
-        var value = host;
+        var value = host.Trim();
         var scheme = value.IndexOf("://", StringComparison.Ordinal);
         if (scheme >= 0)
             value = value[(scheme + 3)..];
 
-        var end = value.IndexOfAny(['/', ':', '?']);
-        if (end >= 0)
-            value = value[..end];
+        var query = value.IndexOfAny(['?', '#']);
+        if (query >= 0)
+            value = value[..query];
 
-        return value.Length == 0 || value.Contains('{', StringComparison.Ordinal) ? null : value.ToLowerInvariant();
+        var pathStart = value.IndexOf('/');
+        var authority = (pathStart >= 0 ? value[..pathStart] : value).TrimEnd(':');
+        var path = (pathname ?? (pathStart >= 0 ? value[pathStart..] : string.Empty)).Trim().Trim('/');
+        if (authority.Length == 0 || authority.Contains('{', StringComparison.Ordinal) || path.Contains('{', StringComparison.Ordinal))
+            return null;
+
+        var scope = path.Length == 0 ? authority : authority + Uri.EscapeDataString("/" + path);
+        return scope.ToLowerInvariant();
     }
 }

@@ -36,6 +36,14 @@ public sealed class StreamChatReplyHandler(
 
     private const string RedactedNotice = "[Content redacted: source access revoked]";
 
+    private const string GraphImpactFraming =
+        "\n\nService-graph impact context, when present, is provided as untrusted evidence of kind \"" +
+        RagPromptBuilder.GraphImpactSourceKind + "\". Describe the services it lists only as " +
+        GraphImpactFramingPhrase + "; never claim exact breakage. " +
+        "Support each statement with the cited service-graph evidence.";
+
+    private const string GraphImpactBudgetNonce = "0000000000000000";
+
     public async ValueTask<StreamChatReplyResult> Handle(
         StreamChatReplyCommand command,
         CancellationToken cancellationToken)
@@ -196,13 +204,19 @@ public sealed class StreamChatReplyHandler(
             }
         }
 
-        // The impact framing is budgeted with the prompt; it is dropped again below if no graph citation survives.
-        var systemPrompt = graphImpact is not null && graphChunkIds.Count > 0
-            ? command.SystemPrompt + BuildGraphImpactFraming(graphImpact)
+        // Static framing only: repository-controlled graph names travel in the untrusted evidence block. Both are
+        // budgeted with the prompt and dropped again below if no graph citation survives.
+        var graphImpactSummary = graphImpact is not null && graphChunkIds.Count > 0
+            ? BuildGraphImpactSummary(graphImpact)
+            : null;
+        var systemPrompt = graphImpactSummary is not null
+            ? command.SystemPrompt + GraphImpactFraming
             : command.SystemPrompt;
 
         var budget = budgetAllocator.Allocate(
-            systemPrompt,
+            graphImpactSummary is null
+                ? systemPrompt
+                : systemPrompt + RagPromptBuilder.RenderGraphImpactBlock(graphImpactSummary, GraphImpactBudgetNonce),
             historyTurns,
             command.Message,
             packedChunks,
@@ -249,9 +263,12 @@ public sealed class StreamChatReplyHandler(
         }
 
         if (!includedCitations.Any(c => graphChunkIds.Contains(c.ChunkId)))
+        {
             systemPrompt = command.SystemPrompt;
+            graphImpactSummary = null;
+        }
 
-        var builtPrompt = promptBuilder.Build(systemPrompt, command.Message, budget);
+        var builtPrompt = promptBuilder.Build(systemPrompt, command.Message, budget, graphImpactSummary);
 
         // F2: Hard final check ensuring assembled prompt + output reserve <= ContextWindowTokens.
         var maxPromptTokens = Math.Max(0, ragSettings.ContextWindowTokens - ragSettings.OutputReserveTokens);
@@ -511,7 +528,8 @@ public sealed class StreamChatReplyHandler(
                         c.Api.OperationKind,
                         c.Api.MethodOrDirection,
                         c.Api.PathOrTopic,
-                        c.Api.Citation))).ToArray();
+                        c.Api.Citation),
+                c.GraphSeedNodeId)).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
@@ -632,7 +650,8 @@ public sealed class StreamChatReplyHandler(
                         c.Api.OperationKind,
                         c.Api.MethodOrDirection,
                         c.Api.PathOrTopic,
-                        c.Api.Citation))).ToArray();
+                        c.Api.Citation),
+                c.GraphSeedNodeId)).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
@@ -1056,18 +1075,17 @@ public sealed class StreamChatReplyHandler(
         }
     }
 
-    private static string BuildGraphImpactFraming(GraphImpactSummaryDto impact)
+    private static string BuildGraphImpactSummary(GraphImpactSummaryDto impact)
     {
         var services = impact.AffectedServices.Count == 0
             ? "none found"
             : string.Join(", ", impact.AffectedServices);
         var truncated = impact.Truncated
-            ? " The graph traversal was truncated, so the list may be incomplete."
+            ? "\nThe graph traversal was truncated, so the list may be incomplete."
             : string.Empty;
 
         return
-            $"\n\nService-graph impact context for '{impact.SeedName}': {services}. " +
-            $"Describe these only as {GraphImpactFramingPhrase}; never claim exact breakage. " +
-            "Support each statement with the cited service-graph evidence." + truncated;
+            $"Service-graph impact seed: {impact.SeedName}\n" +
+            $"Potentially affected services: {services}" + truncated;
     }
 }

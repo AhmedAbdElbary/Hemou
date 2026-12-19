@@ -23,4 +23,13 @@ public interface IServiceGraphReadService
         Guid edgeId,
         IReadOnlyCollection<string> principals,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the subset of <paramref name="edgeIds"/> whose evidence the caller may open, using exactly the
+    /// <see cref="GetEdgeEvidenceAsync"/> ACL checks. Used to re-verify persisted graph-edge citations.
+    /// </summary>
+    Task<IReadOnlySet<Guid>> FilterAuthorizedEdgeIdsAsync(
+        IReadOnlyCollection<Guid> edgeIds,
+        IReadOnlyCollection<string> principals,
+        CancellationToken cancellationToken = default);
 }

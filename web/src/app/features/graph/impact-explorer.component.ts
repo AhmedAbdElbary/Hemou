@@ -47,6 +47,7 @@ export class ImpactExplorerComponent implements OnInit {
   private readonly drawerClose = viewChild<ElementRef<HTMLButtonElement>>('drawerClose');
   private graphHandle: ImpactGraphHandle | null = null;
   private renderGeneration = 0;
+  private loadSeq = 0;
 
   protected readonly directions: GraphDirection[] = ['upstream', 'downstream', 'both'];
 
@@ -222,13 +223,20 @@ export class ImpactExplorerComponent implements OnInit {
     this.loading.set(true);
     this.error.set(null);
     this.closeEvidence();
+    const seq = ++this.loadSeq;
     this.graphApi.getImpact(id, this.direction(), this.depth()).subscribe({
       next: (result) => {
+        if (seq !== this.loadSeq) {
+          return;
+        }
         this.result.set(result);
         this.loading.set(false);
         afterNextRender(() => void this.renderGraph(result), { injector: this.injector });
       },
       error: (err: unknown) => {
+        if (seq !== this.loadSeq) {
+          return;
+        }
         this.result.set(null);
         this.clearGraph();
         this.error.set(this.i18n.t(this.isNotFound(err) ? 'impact.errors.notFound' : 'impact.errors.generic'));

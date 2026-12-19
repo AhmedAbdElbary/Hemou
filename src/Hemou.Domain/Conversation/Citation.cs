@@ -15,4 +15,5 @@ public sealed record Citation(
     string QuoteSnippet,
     CodeCitation? Code = null,
     string? IndexProfile = null,
-    ApiCitation? Api = null);
+    ApiCitation? Api = null,
+    Guid? GraphSeedNodeId = null);
