@@ -10,6 +10,7 @@ using Hemou.Infrastructure.Audit;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Evaluation;
 using Hemou.Infrastructure.Conversation;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Health;
 using Hemou.Infrastructure.Identity;
 using Hemou.Infrastructure.Resilience;
@@ -42,6 +43,7 @@ builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false
 builder.Services.AddMediator(o => o.ServiceLifetime = ServiceLifetime.Scoped);
 builder.Services.AddHemouApplication();
 builder.Services.AddHemouAi(builder.Configuration);
+builder.Services.AddHemouDeployment(builder.Configuration);
 builder.Services.AddHemouPersistence(builder.Configuration);
 builder.Services.AddHemouAuditAndOutbox(builder.Configuration);
 builder.Services.AddHemouObservability(builder.Configuration);

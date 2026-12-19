@@ -340,7 +340,7 @@ public sealed class ZeroLeakAndToolSecurityTests : IAsyncLifetime
             b.UseSetting("Hemou:Auth:Authority", string.Empty);
             b.UseSetting("Hemou:Auth:Audience", SecurityTestJwtIssuer.ApiAudience);
             b.UseSetting("Hemou:Auth:ValidIssuers:0", SecurityTestJwtIssuer.Issuer);
-            b.UseSetting("Hemou:Auth:RequireHttpsMetadata", "false");
+            b.UseSetting("Hemou:Auth:RequireHttpsMetadata", "true");
             b.UseSetting("Hemou:Tools:RateLimitPerMinute", rateLimitPerMinute.ToString());
             b.UseSetting("Hemou:Tools:TimeoutSeconds", timeoutSeconds.ToString());
             b.ConfigureLogging(lb =>
