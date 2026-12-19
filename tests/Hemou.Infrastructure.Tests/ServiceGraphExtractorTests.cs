@@ -138,11 +138,49 @@ public sealed class ServiceGraphExtractorTests
             events.Add(Assert.Single(result.Assertions, a => a.Key.Kind == GraphNodeKind.EventMessage).Key.Value);
         }
 
-        Assert.Equal("channel:amqp:rabbitmq.shop.internal:5672%2fprod/order.placed", channels[0]);
-        Assert.Equal("event:amqp:rabbitmq.shop.internal:5672%2fprod/order.placed#OrderPlaced", events[0]);
+        Assert.Equal("channel:amqp:rabbitmq.shop.internal:5672%2Fprod/order.placed", channels[0]);
+        Assert.Equal("event:amqp:rabbitmq.shop.internal:5672%2Fprod/order.placed#OrderPlaced", events[0]);
         Assert.Equal("channel:amqp:rabbitmq.shop.internal/order.placed", channels[3]);
         Assert.Equal(variants.Length, channels.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(variants.Length, events.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public async Task AsyncApi2_BrokerUrlUserInfoIsDiscarded_AndVhostCaseIsPreserved()
+    {
+        static string Spec(string url) => $"""
+            asyncapi: 2.6.0
+            info:
+              title: Orders
+              version: 1.0.0
+            servers:
+              prod:
+                url: {url}
+                protocol: amqp
+            channels:
+              order.placed:
+                subscribe:
+                  message:
+                    name: OrderPlaced
+                    payload:
+                      type: object
+            """;
+        var extractor = new AsyncApiGraphExtractor(Resolver, ParsingOptions, NullLogger<AsyncApiGraphExtractor>.Instance);
+
+        var upper = await extractor.ExtractAsync(Context("order-service", File("events.yaml", Spec("amqp://alice:secret@Broker.Local:5672/Prod"))), CancellationToken.None);
+        var lower = await extractor.ExtractAsync(Context("order-service", File("events.yaml", Spec("amqp://Broker.Local:5672/prod"))), CancellationToken.None);
+
+        var upperChannel = Assert.Single(upper.Edges, e => e.Kind == GraphEdgeKind.Publishes).To.Value;
+        var lowerChannel = Assert.Single(lower.Edges, e => e.Kind == GraphEdgeKind.Publishes).To.Value;
+        Assert.Equal("channel:amqp:broker.local:5672%2FProd/order.placed", upperChannel);
+        Assert.Equal("channel:amqp:broker.local:5672%2Fprod/order.placed", lowerChannel);
+        Assert.All(
+            upper.Assertions.Select(a => a.Key.Value).Concat(upper.Edges.SelectMany(e => new[] { e.From.Value, e.To.Value })),
+            key =>
+            {
+                Assert.DoesNotContain("alice", key, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("secret", key, StringComparison.OrdinalIgnoreCase);
+            });
     }
 
     [Fact]

@@ -197,9 +197,10 @@ public sealed class AsyncApiGraphExtractor(
     }
 
     /// <summary>
-    /// Broker scope <c>host[:port][%2F{pathname|vhost}]</c>, lowercased. Port and pathname/vhost are kept so distinct
-    /// brokers on one host never collapse; the path is percent-encoded (as in AMQP URIs) so the scope never contains
-    /// the <c>/</c> that separates it from the channel address.
+    /// Broker scope <c>host[:port][%2F{pathname|vhost}]</c>. Any <c>userinfo@</c> is discarded so credentials never
+    /// reach graph identity; only the host is lowercased (port and the case-sensitive vhost/pathname are kept) so
+    /// distinct brokers or vhosts never collapse. The path is percent-encoded (as in AMQP URIs) so the scope never
+    /// contains the <c>/</c> that separates it from the channel address.
     /// </summary>
     private static string? NormalizeBrokerScope(string? host, string? pathname)
     {
@@ -217,11 +218,15 @@ public sealed class AsyncApiGraphExtractor(
 
         var pathStart = value.IndexOf('/');
         var authority = (pathStart >= 0 ? value[..pathStart] : value).TrimEnd(':');
+        var userInfo = authority.LastIndexOf('@');
+        if (userInfo >= 0)
+            authority = authority[(userInfo + 1)..];
+
         var path = (pathname ?? (pathStart >= 0 ? value[pathStart..] : string.Empty)).Trim().Trim('/');
         if (authority.Length == 0 || authority.Contains('{', StringComparison.Ordinal) || path.Contains('{', StringComparison.Ordinal))
             return null;
 
-        var scope = path.Length == 0 ? authority : authority + Uri.EscapeDataString("/" + path);
-        return scope.ToLowerInvariant();
+        var normalizedAuthority = authority.ToLowerInvariant();
+        return path.Length == 0 ? normalizedAuthority : normalizedAuthority + Uri.EscapeDataString("/" + path);
     }
 }

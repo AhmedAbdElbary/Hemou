@@ -11,7 +11,7 @@ namespace Hemou.Domain.SoftwareKnowledge.Graph;
 /// <item><c>service:{org}/{app}</c> (org and app lowercased)</item>
 /// <item><c>endpoint:http:{org}/{app}:{METHOD} {route}</c> (path parameters normalized to <c>{}</c>)</item>
 /// <item><c>endpoint:grpc:{package.Service}/{Method}</c></item>
-/// <item><c>channel:{protocol}:{scope}/{address}</c> (scope = lowercased broker <c>host[:port][%2F{pathname|vhost}]</c> or <c>default</c>)</item>
+/// <item><c>channel:{protocol}:{scope}/{address}</c> (scope = broker <c>host[:port][%2F{pathname|vhost}]</c> with only the host lowercased, or <c>default</c>)</item>
 /// <item><c>event:{protocol}:{scope}/{address}#{MessageName}</c></item>
 /// <item><c>schema:{namespace}/{Name}@{version}</c> (version <c>unversioned</c> when absent)</item>
 /// <item><c>datastore:{engine}/{name}</c></item>
@@ -141,8 +141,17 @@ public sealed partial record CanonicalNodeKey
         return normalized;
     }
 
-    private static string NormalizeScope(string? scope) =>
-        string.IsNullOrWhiteSpace(scope) ? "default" : scope.Trim().ToLowerInvariant();
+    private static string NormalizeScope(string? scope)
+    {
+        if (string.IsNullOrWhiteSpace(scope))
+            return "default";
+
+        var trimmed = scope.Trim();
+        var slash = trimmed.IndexOf('/');
+        var encoded = trimmed.IndexOf("%2f", StringComparison.OrdinalIgnoreCase);
+        var hostEnd = slash < 0 ? encoded : encoded < 0 ? slash : Math.Min(slash, encoded);
+        return hostEnd < 0 ? trimmed.ToLowerInvariant() : trimmed[..hostEnd].ToLowerInvariant() + trimmed[hostEnd..];
+    }
 
     private static string ProtocolName(GraphProtocol protocol) => protocol.ToString().ToLowerInvariant();
 

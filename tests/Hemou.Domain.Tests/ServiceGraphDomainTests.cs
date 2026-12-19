@@ -34,6 +34,19 @@ public sealed class ServiceGraphDomainTests
         Assert.Equal(unresolved, CanonicalNodeKey.Parse(" unresolved:endpoint:GET /api/v1/orders "));
     }
 
+    [Fact]
+    public void ChannelScope_LowercasesOnlyTheHost_AndKeepsVhostCase()
+    {
+        var upper = CanonicalNodeKey.Channel(GraphProtocol.Amqp, "Broker.Local:5672%2FProd", "order.placed");
+        var lower = CanonicalNodeKey.Channel(GraphProtocol.Amqp, "broker.local:5672%2Fprod", "order.placed");
+
+        Assert.Equal("channel:amqp:broker.local:5672%2FProd/order.placed", upper.Value);
+        Assert.NotEqual(upper, lower);
+        Assert.Equal(
+            "event:amqp:broker.local:5672%2FProd/order.placed#OrderPlaced",
+            CanonicalNodeKey.Event(GraphProtocol.Amqp, "BROKER.local:5672%2FProd", "order.placed", "OrderPlaced").Value);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

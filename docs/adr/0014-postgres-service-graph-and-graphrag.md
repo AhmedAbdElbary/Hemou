@@ -30,7 +30,7 @@ M9 indexes code and API/event contracts, but it cannot answer multi-hop impact q
   - `service:{org}/{app}` (lowercased slug; `{org}` from `Hemou:CodeKnowledge:Graph:Organization`, repository/compose/host aliases mapped through `ServiceAliases`);
   - `endpoint:http:{org}/{app}:{METHOD} {route}` with path parameters, numeric, and GUID segments normalized to `{}`;
   - `endpoint:grpc:{package.Service}/{Method}`;
-  - `channel:{protocol}:{scope}/{address}` and `event:{protocol}:{scope}/{address}#{MessageName}` (scope = lowercased broker `host[:port]` plus the AsyncAPI 3 `pathname`/vhost or the AsyncAPI 2 URL path, percent-encoded as `%2f{path}` so it never contains the scope/address `/`, or `default`; port and vhost are preserved so distinct brokers or vhosts on one host never collapse onto one channel/event node);
+  - `channel:{protocol}:{scope}/{address}` and `event:{protocol}:{scope}/{address}#{MessageName}` (scope = broker `host[:port]` with only the host lowercased and any `userinfo@` credentials discarded, plus the case-sensitive AsyncAPI 3 `pathname`/vhost or the AsyncAPI 2 URL path, percent-encoded as `%2F{path}` so it never contains the scope/address `/`, or `default`; port and vhost are preserved so distinct brokers or vhosts on one host never collapse onto one channel/event node);
   - `schema:{namespace}/{Name}@{version}` (`unversioned` when absent), `datastore:{engine}/{name}`;
   - `unresolved:{kind}:{raw}` for targets that cannot be identified.
 - Meaningful case (routes, addresses, message/schema names, versions) is preserved. Nodes merge **only** on an identical key or a configured alias, never on fuzzy name similarity.
