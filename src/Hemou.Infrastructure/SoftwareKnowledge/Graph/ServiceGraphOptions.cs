@@ -23,5 +23,6 @@ public sealed class ServiceGraphOptions
 
     public int MaxExpandedEdges { get; set; } = 500;
 
-    public int TraversalTimeoutMs { get; set; } = 2_000;
+    /// <summary>Per-traversal statement timeout; an exceeded timeout returns a truncated result.</summary>
+    public int QueryTimeoutSeconds { get; set; } = 2;
 }

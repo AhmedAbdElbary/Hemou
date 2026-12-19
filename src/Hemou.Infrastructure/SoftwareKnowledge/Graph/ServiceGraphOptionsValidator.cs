@@ -21,7 +21,7 @@ public sealed class ServiceGraphOptionsValidator : IValidateOptions<ServiceGraph
             options.MaxTraversalDepth <= 0 ||
             options.MaxExpandedNodes <= 0 ||
             options.MaxExpandedEdges <= 0 ||
-            options.TraversalTimeoutMs <= 0)
+            options.QueryTimeoutSeconds <= 0)
         {
             return ValidateOptionsResult.Fail($"{ServiceGraphOptions.SectionName} limits and timeouts must be positive.");
         }
@@ -38,8 +38,8 @@ public sealed class ServiceGraphOptionsValidator : IValidateOptions<ServiceGraph
         if (options.MaxExpandedNodes > 10_000 || options.MaxExpandedEdges > 50_000)
             return ValidateOptionsResult.Fail($"{ServiceGraphOptions.SectionName}:MaxExpandedNodes must be <= 10000 and MaxExpandedEdges <= 50000.");
 
-        if (options.TraversalTimeoutMs > 30_000)
-            return ValidateOptionsResult.Fail($"{ServiceGraphOptions.SectionName}:TraversalTimeoutMs must be <= 30000.");
+        if (options.QueryTimeoutSeconds > 30)
+            return ValidateOptionsResult.Fail($"{ServiceGraphOptions.SectionName}:QueryTimeoutSeconds must be <= 30.");
 
         return ValidateOptionsResult.Success;
     }

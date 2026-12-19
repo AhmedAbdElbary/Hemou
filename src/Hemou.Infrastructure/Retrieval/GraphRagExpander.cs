@@ -51,7 +51,7 @@ public sealed partial class GraphRagExpander(
             ? GraphTraversalDirection.Both
             : GraphTraversalDirection.Upstream;
         var impact = await readService!.GetImpactAsync(
-            new GraphImpactQuery(seed.Id, direction, settings.DefaultDepth),
+            new GraphImpactQuery(seed.Id, direction, settings.DefaultMaxDepth),
             principals,
             cancellationToken);
         if (impact is null)
@@ -66,7 +66,7 @@ public sealed partial class GraphRagExpander(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var hits = impact.Edges
-            .Take(settings.MaxEvidenceHits)
+            .Take(settings.MaxExpandedChunks)
             .Select(e => ToEvidenceHit(e, names))
             .ToArray();
 

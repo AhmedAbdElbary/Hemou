@@ -70,7 +70,7 @@ public sealed class GraphRagExpanderTests
                 new GraphEvidenceLocatorDto("order-service", "contracts/order-placed-events.yaml", Commit, 3 + i, 5 + i)))
             .ToArray();
         graph.Impact = new GraphImpactResultDto(start, "upstream", 2, 2, 4, [start, order, billing], edges, false, null);
-        var expander = Create(graph, new GraphRagOptions { MaxEvidenceHits = 2 });
+        var expander = Create(graph, new GraphRagOptions { MaxExpandedChunks = 2 });
 
         var expansion = await expander.ExpandAsync("What breaks if OrderPlaced changes?", Principals);
 

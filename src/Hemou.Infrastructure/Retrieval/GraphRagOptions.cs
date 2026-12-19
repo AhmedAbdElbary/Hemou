@@ -6,9 +6,9 @@ public sealed class GraphRagOptions
 
     public bool Enabled { get; set; } = true;
 
-    public int DefaultDepth { get; set; } = 2;
+    public int DefaultMaxDepth { get; set; } = 2;
 
     public int MaxSeeds { get; set; } = 3;
 
-    public int MaxEvidenceHits { get; set; } = 8;
+    public int MaxExpandedChunks { get; set; } = 8;
 }

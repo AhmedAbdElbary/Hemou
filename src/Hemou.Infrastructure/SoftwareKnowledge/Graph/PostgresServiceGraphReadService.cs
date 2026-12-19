@@ -188,7 +188,7 @@ public sealed class PostgresServiceGraphReadService(
             await using var tx = await conn.BeginTransactionAsync(cancellationToken);
             await conn.ExecuteAsync(new CommandDefinition(
                 "SELECT set_config('statement_timeout', @Timeout, true);",
-                new { Timeout = limits.TraversalTimeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                new { Timeout = (limits.QueryTimeoutSeconds * 1000).ToString(System.Globalization.CultureInfo.InvariantCulture) },
                 tx,
                 cancellationToken: cancellationToken));
 
@@ -267,8 +267,8 @@ public sealed class PostgresServiceGraphReadService(
         catch (Exception ex) when (IsTraversalTimeout(ex) && !cancellationToken.IsCancellationRequested)
         {
             logger.LogWarning(
-                "Service graph traversal exceeded {TimeoutMs} ms (direction {Direction}, depth {Depth}); returning a truncated result.",
-                limits.TraversalTimeoutMs,
+                "Service graph traversal exceeded {TimeoutSeconds} s (direction {Direction}, depth {Depth}); returning a truncated result.",
+                limits.QueryTimeoutSeconds,
                 direction,
                 appliedDepth);
             return Result([start], [], TruncatedByTimeout);
