@@ -1,6 +1,7 @@
 using Hemou.Infrastructure.Observability;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Hemou.Infrastructure.Deployment;
 
@@ -22,7 +23,7 @@ public static class DeploymentServiceRegistration
 
         services.AddHostedService<ProductionConfigStartupValidator>();
 
-        services.AddSingleton<OpsMetrics>();
+        services.TryAddSingleton<OpsMetrics>();
         services.AddHostedService(sp => sp.GetRequiredService<OpsMetrics>());
 
         return services;

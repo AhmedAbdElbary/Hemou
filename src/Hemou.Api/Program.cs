@@ -132,6 +132,8 @@ app.MapEvaluationEndpoints();
 app.MapAdminEndpoints();
 app.MapHealthEndpoints();
 
+ProductionConfigStartupValidator.EnsureValid(app.Configuration, app.Environment, app.Logger);
+
 if (app.Services.GetRequiredService<IOptions<PersistenceOptions>>().Value.RunMigrationsOnStartup)
     app.Services.GetRequiredService<DbMigrationRunner>().RunMigrations();
 

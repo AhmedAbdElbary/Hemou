@@ -234,7 +234,13 @@ public sealed class DatabasePreflightAndBackupGateTests(PostgresContainerFixture
 
         var connStr = new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = dbName }.ConnectionString;
         var dbOpts = Options.Create(new DatabaseOptions { Hemou = connStr });
-        new DbMigrationRunner(dbOpts, NullLogger<DbMigrationRunner>.Instance).RunMigrations();
+        var safetyOpts = Options.Create(new DatabaseSafetyOptions());
+        var deployOpts = Options.Create(new DeploymentOptions());
+        new DbMigrationRunner(
+            dbOpts,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOpts, safetyOpts, deployOpts),
+            new PreMigrationBackupGate(safetyOpts, TimeProvider.System)).RunMigrations();
 
         await using var dataSource = new NpgsqlDataSourceBuilder(connStr).Build();
         var connFactory = new NpgsqlConnectionFactory(dataSource);

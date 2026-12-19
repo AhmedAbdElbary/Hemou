@@ -29,10 +29,21 @@ public sealed class ProductionConfigStartupValidator(
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        EnsureValid(configuration, environment, logger);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public static void EnsureValid(
+        IConfiguration configuration,
+        IHostEnvironment environment,
+        ILogger? logger = null)
+    {
         var result = Validate(configuration, environment);
         if (!result.IsValid)
         {
-            logger.LogCritical(
+            logger?.LogCritical(
                 "Production configuration validation failed with {ViolationCount} violation(s): {Violations}",
                 result.Violations.Count,
                 string.Join("; ", result.Violations));
@@ -40,11 +51,7 @@ public sealed class ProductionConfigStartupValidator(
             throw new InvalidOperationException(
                 $"Production configuration validation failed: {string.Join("; ", result.Violations)}");
         }
-
-        return Task.CompletedTask;
     }
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public static ProductionConfigValidationResult Validate(
         IConfiguration configuration,

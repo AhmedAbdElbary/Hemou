@@ -152,6 +152,26 @@ public sealed class ProductionConfigStartupValidatorTests
         Assert.Contains("RequireHttpsMetadata", ex.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Startup_ProductionWithDevGateAndRunMigrationsOnStartup_FailsBeforeConnectingToDatabase()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(Environments.Production);
+            builder.UseSetting("ConnectionStrings:Hemou", "Host=127.0.0.1;Port=1;Database=hemou_unreachable;Username=hemou;Password=strong_test_pw_99");
+            builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
+            builder.UseSetting("Hemou:Ingestion:EnableWorker", "false");
+            builder.UseSetting("Hemou:Auth:Authority", string.Empty);
+            builder.UseSetting("Hemou:Auth:Audience", TestJwtTokenIssuer.Audience);
+            builder.UseSetting("Hemou:Auth:ValidIssuers:0", TestJwtTokenIssuer.Issuer);
+            builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "false");
+        });
+
+        // Must fail with InvalidOperationException from ProductionConfigStartupValidator before DbMigrationRunner attempts to connect to Port=1.
+        var ex = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains("RequireHttpsMetadata", ex.Message, StringComparison.Ordinal);
+    }
+
     private static Dictionary<string, string?> ValidProductionSettings() => new()
     {
         ["Hemou:Deployment:Mode"] = "Production",
