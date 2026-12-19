@@ -148,7 +148,19 @@ public sealed class DapperConversationReadStore(NpgsqlDataSource dataSource) : I
                             loc.Code.StartLine,
                             loc.Code.EndLine,
                             loc.Code.SymbolName,
-                            loc.Code.Citation));
+                            loc.Code.Citation),
+                    loc?.IndexProfile ?? (loc?.Code is not null ? "code" : "docs"),
+                    loc?.Api is null
+                        ? null
+                        : new ApiCitationDto(
+                            loc.Api.ContractId.ToString(),
+                            loc.Api.RelativePath,
+                            loc.Api.CommitSha,
+                            loc.Api.OperationIdentifier,
+                            loc.Api.OperationKind,
+                            loc.Api.MethodOrDirection,
+                            loc.Api.PathOrTopic,
+                            loc.Api.Citation));
 
                 if (!citationsByMessage.TryGetValue(msgId, out var list))
                 {

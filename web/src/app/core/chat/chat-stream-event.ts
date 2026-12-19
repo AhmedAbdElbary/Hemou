@@ -8,6 +8,19 @@ export interface CodeCitationDto {
   citation: string;
 }
 
+export type IndexProfile = 'docs' | 'code' | 'api_specs';
+
+export interface ApiCitationDto {
+  contractId: string;
+  relativePath: string;
+  commitSha?: string | null;
+  operationIdentifier: string;
+  operationKind: string;
+  methodOrDirection?: string | null;
+  pathOrTopic?: string | null;
+  citation: string;
+}
+
 export interface CitationEventDto {
   chunkId: string;
   documentId: string;
@@ -22,6 +35,8 @@ export interface CitationEventDto {
   bboxTop?: number | null;
   quoteSnippet: string;
   code?: CodeCitationDto | null;
+  indexProfile?: IndexProfile | null;
+  api?: ApiCitationDto | null;
 }
 
 export interface ToolCallEventDto {

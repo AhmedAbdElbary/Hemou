@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace OrderService.Orders;
 
 [ApiController]
-[Route("api/orders")]
+[Route("api/v1/orders")]
 public sealed class OrdersController : ControllerBase
 {
     private readonly OrderValidator _validator;
@@ -28,7 +28,7 @@ public sealed class OrdersController : ControllerBase
         }
 
         var id = await _repository.SaveAsync(request, ct);
-        return CreatedAtAction(nameof(GetOrder), new { id }, new { id });
+        return CreatedAtAction(nameof(GetOrder), new { id }, new { order_id = id });
     }
 
     [HttpGet("{id:guid}")]

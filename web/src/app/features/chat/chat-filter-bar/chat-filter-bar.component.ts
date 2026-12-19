@@ -1,5 +1,5 @@
 import { Component, inject, input, output } from '@angular/core';
-import { ChatFilterOptions, ChatMode } from '../../../core/chat/chat-stream.service';
+import { ChatFilterOptions, ChatScope, normalizeScopes } from '../../../core/chat/chat-stream.service';
 import { I18nService } from '../../../core/i18n/i18n.service';
 
 @Component({
@@ -10,15 +10,29 @@ import { I18nService } from '../../../core/i18n/i18n.service';
 export class ChatFilterBarComponent {
   protected readonly i18n = inject(I18nService);
 
+  protected readonly scopeOptions: { scope: ChatScope; labelKey: string }[] = [
+    { scope: 'auto', labelKey: 'chat.filters.scopeAuto' },
+    { scope: 'docs', labelKey: 'chat.filters.scopeDocs' },
+    { scope: 'code', labelKey: 'chat.filters.scopeCode' },
+    { scope: 'api_specs', labelKey: 'chat.filters.scopeApiSpecs' },
+  ];
+
   readonly filter = input<ChatFilterOptions>({});
   readonly filterChange = output<ChatFilterOptions>();
 
-  protected currentMode(): ChatMode {
-    return this.filter().mode ?? 'docs';
+  protected isScopeSelected(scope: ChatScope): boolean {
+    return normalizeScopes(this.filter().scopes).includes(scope);
   }
 
-  protected onModeChange(mode: ChatMode): void {
-    this.filterChange.emit({ ...this.filter(), mode });
+  protected onScopeToggle(scope: ChatScope): void {
+    let next: ChatScope[];
+    if (scope === 'auto') {
+      next = ['auto'];
+    } else {
+      const current = normalizeScopes(this.filter().scopes).filter((s) => s !== 'auto');
+      next = normalizeScopes(current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope]);
+    }
+    this.filterChange.emit({ ...this.filter(), scopes: next });
   }
 
   protected onTypeChange(event: Event): void {

@@ -4,6 +4,7 @@
     <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">{{ i18n.t('nav.chat') }}</a>
     <a routerLink="/library" routerLinkActive="active">{{ i18n.t('nav.library') }}</a>
     <a routerLink="/code" routerLinkActive="active">{{ i18n.t('nav.code') }}</a>
+    <a routerLink="/contracts" routerLinkActive="active">{{ i18n.t('nav.contracts') }}</a>
     @if (canAccessApprovals()) {
       <a routerLink="/approvals" routerLinkActive="active">{{ i18n.t('nav.approvals') }}</a>
     }

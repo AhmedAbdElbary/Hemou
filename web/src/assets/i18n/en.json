@@ -29,9 +29,11 @@
       "sessionExpiredMidStream": "Your session expired while streaming. Please sign in again."
     },
     "filters": {
-      "mode": "Mode",
-      "modeDocs": "Docs",
-      "modeCode": "Code",
+      "scope": "Scope",
+      "scopeAuto": "Auto (Router)",
+      "scopeDocs": "Docs",
+      "scopeCode": "Code",
+      "scopeApiSpecs": "API Specs",
       "documentType": "Document type",
       "allTypes": "All types",
       "types": {
@@ -48,7 +50,12 @@
       "heading": "Sources",
       "page": "p.",
       "rev": "Rev",
-      "openPreview": "Open source preview"
+      "openPreview": "Open source preview",
+      "profiles": {
+        "docs": "Docs",
+        "code": "Code",
+        "apiSpecs": "API Specs"
+      }
     }
   },
   "preview": {
@@ -67,6 +74,7 @@
     "chat": "Chat",
     "library": "Library",
     "code": "Code",
+    "contracts": "API Contracts",
     "approvals": "Approvals",
     "review": "Review",
     "jobs": "Jobs"
@@ -107,6 +115,75 @@
     "citations": {
       "heading": "Code sources",
       "openPreview": "Open code snapshot"
+    }
+  },
+  "contracts": {
+    "title": "API Contracts",
+    "subtitle": "Browse indexed OpenAPI endpoints, AsyncAPI channels, and Protobuf RPCs and messages.",
+    "kinds": {
+      "OpenApi": "OpenAPI",
+      "AsyncApi": "AsyncAPI",
+      "Protobuf": "Protobuf"
+    },
+    "filters": {
+      "kind": "Filter by contract kind",
+      "allKinds": "All kinds",
+      "path": "Filter by path",
+      "pathPlaceholder": "Filter by path…",
+      "apply": "Filter"
+    },
+    "list": {
+      "heading": "Contracts",
+      "loading": "Loading contracts…",
+      "empty": "No contracts available.",
+      "error": "Could not load API contracts.",
+      "operations": "operations"
+    },
+    "pager": {
+      "label": "Contract pages",
+      "previous": "Previous",
+      "next": "Next",
+      "page": "Page",
+      "total": "total"
+    },
+    "detail": {
+      "heading": "Contract detail",
+      "loading": "Loading contract…",
+      "empty": "Select a contract to inspect its operations, schemas, and auth requirements.",
+      "notAvailable": "Contract is not available or you do not have access.",
+      "commit": "commit"
+    },
+    "security": {
+      "heading": "Security schemes",
+      "none": "No security schemes declared.",
+      "name": "Name",
+      "type": "Type",
+      "details": "Details"
+    },
+    "operations": {
+      "httpEndpoints": "HTTP endpoints",
+      "asyncChannels": "Async channels",
+      "rpcMethods": "RPC methods",
+      "messageSchemas": "Message schemas",
+      "channel": "Channel",
+      "rpc": "RPC",
+      "message": "Message",
+      "empty": "This contract has no operations."
+    },
+    "auth": {
+      "label": "Auth",
+      "unknown": "Unknown (not declared)",
+      "anonymous": "Anonymous (explicit)",
+      "or": "OR",
+      "and": "AND"
+    },
+    "schema": {
+      "request": "Request schema",
+      "response": "Response schema"
+    },
+    "citations": {
+      "heading": "API contract sources",
+      "openContract": "Open API contract"
     }
   },
   "auth": {

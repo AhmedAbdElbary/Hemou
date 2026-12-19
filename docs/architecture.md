@@ -67,3 +67,22 @@ flowchart LR
     PR --> LLM[Ollama llama3.2:3b]
     LLM --> SSE[SSE delta + citation + done]
 ```
+
+## M9 Query Routing Across Index Profiles
+
+```mermaid
+flowchart LR
+    Q[Question + chat scopes] --> RT{RuleAndLlmQueryRouter}
+    RT -->|manual scopes| PL[QueryRoutingPlan + RoutingReason]
+    RT -->|deterministic rules| PL
+    RT -.->|optional LLM, off by default| PL
+    PL --> B1[docs branch<br/>ACL pre-filter + hybrid]
+    PL --> B2[code branch<br/>ACL pre-filter + hybrid]
+    PL --> B3[api_specs branch<br/>ACL pre-filter + hybrid]
+    B1 --> F[Rank-only RRF k=60]
+    B2 --> F
+    B3 --> F
+    F --> C[Citations with indexProfile + api locator]
+```
+
+Each branch uses its own embedding model and FTS configuration, and cross-encoder reranking stays inside the branch. See [ADR 0013](adr/0013-api-contract-indexing-and-query-routing.md).

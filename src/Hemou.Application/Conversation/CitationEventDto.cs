@@ -13,4 +13,6 @@ public sealed record CitationEventDto(
     double? BboxRight,
     double? BboxTop,
     string QuoteSnippet,
-    CodeCitationDto? Code = null);
+    CodeCitationDto? Code = null,
+    string IndexProfile = "docs",
+    ApiCitationDto? Api = null);

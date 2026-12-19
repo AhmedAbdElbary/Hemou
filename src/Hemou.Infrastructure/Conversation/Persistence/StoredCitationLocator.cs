@@ -10,4 +10,6 @@ internal sealed record StoredCitationLocator(
     double? BboxBottom,
     double? BboxRight,
     double? BboxTop,
-    StoredCodeCitation? Code = null);
+    StoredCodeCitation? Code = null,
+    string? IndexProfile = null,
+    StoredApiCitation? Api = null);

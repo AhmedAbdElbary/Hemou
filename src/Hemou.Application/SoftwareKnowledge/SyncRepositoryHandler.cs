@@ -18,7 +18,8 @@ public sealed class SyncRepositoryHandler(
     IAstCodeParserRegistry parserRegistry,
     IIntegrationEventOutbox outbox,
     IUnitOfWork unitOfWork,
-    IIndexProfileProvider? indexProfileProvider = null)
+    IIndexProfileProvider? indexProfileProvider = null,
+    ISender? sender = null)
     : ICommandHandler<SyncRepositoryCommand, Result<SyncRepositoryOutcome>>
 {
     public async ValueTask<Result<SyncRepositoryOutcome>> Handle(
@@ -104,6 +105,8 @@ public sealed class SyncRepositoryHandler(
                 sortedPrincipals,
                 existingUnitIds,
                 repository.AclVersion));
+
+            await SyncContractsAsync(repository, commitSha, sortedPrincipals, [], command.ActorPrincipal, correlationId, cancellationToken);
 
             return Result.Success(new SyncRepositoryOutcome(
                 repository.Id.Value,
@@ -258,6 +261,8 @@ public sealed class SyncRepositoryHandler(
             indexedCount++;
         }
 
+        await SyncContractsAsync(repository, commitSha, sortedPrincipals, gitResult.ChangedFiles, command.ActorPrincipal, correlationId, cancellationToken);
+
         return Result.Success(new SyncRepositoryOutcome(
             repository.Id.Value,
             repository.Name,
@@ -284,5 +289,30 @@ public sealed class SyncRepositoryHandler(
         {
             return (300, 512, 40);
         }
+    }
+
+    private async Task SyncContractsAsync(
+        Repository repository,
+        CommitSha commitSha,
+        IReadOnlyList<string> sortedPrincipals,
+        IReadOnlyList<GitSyncedFile> changedFiles,
+        string actorPrincipal,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        if (sender is null)
+            return;
+
+        await sender.Send(
+            new SyncRepositoryContractsCommand(
+                repository.Id.Value,
+                repository.Name,
+                commitSha.Value,
+                sortedPrincipals,
+                repository.AclVersion,
+                changedFiles,
+                actorPrincipal,
+                correlationId),
+            cancellationToken);
     }
 }

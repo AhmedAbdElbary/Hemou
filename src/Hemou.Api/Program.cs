@@ -122,6 +122,7 @@ app.MapIdentityEndpoints();
 app.MapIngestionEndpoints();
 app.MapKnowledgeEndpoints();
 app.MapCodeEndpoints();
+app.MapApiContractEndpoints();
 app.MapReviewEndpoints();
 app.MapConversationEndpoints();
 app.MapApprovalEndpoints();

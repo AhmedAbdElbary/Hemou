@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package shop.billing;
+
+option csharp_namespace = "BillingService.Proto";
+
+// Charges a customer for an accepted order (see src/handlers/chargeHandler.ts).
+service BillingService {
+  rpc Charge(ChargeRequest) returns (ChargeResponse);
+}
+
+message ChargeRequest {
+  string order_id = 1;
+  string customer_id = 2;
+  int64 amount_minor = 3;
+  string currency = 4;
+}
+
+message ChargeResponse {
+  string charge_id = 1;
+  string order_id = 2;
+  ChargeStatus status = 3;
+  int64 processing_fee_minor = 4;
+}
+
+enum ChargeStatus {
+  CHARGE_STATUS_UNSPECIFIED = 0;
+  CHARGE_STATUS_SUCCEEDED = 1;
+  CHARGE_STATUS_DECLINED = 2;
+}

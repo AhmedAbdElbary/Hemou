@@ -1,3 +1,4 @@
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Domain.Knowledge.Chunking;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +17,9 @@ public static class KnowledgeChunkingServiceRegistration
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddSingleton<ITokenCounter, CharsPerTokenTokenCounter>();
+        services.AddSingleton<CharsPerTokenTokenCounter>();
+        services.AddSingleton<ITokenCounter>(sp => sp.GetRequiredService<CharsPerTokenTokenCounter>());
+        services.AddSingleton<ITextTokenCounter>(sp => sp.GetRequiredService<CharsPerTokenTokenCounter>());
         services.TryAddSingleton<IDocumentClassifier, GenericDocumentClassifier>();
         services.AddSingleton<IDocumentChunker, StructureAwareChunker>();
         services.AddSingleton<IDocumentChunker, DrawingChunker>();

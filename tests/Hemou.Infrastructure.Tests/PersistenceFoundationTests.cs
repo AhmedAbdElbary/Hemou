@@ -117,6 +117,11 @@ public sealed class PersistenceFoundationTests(PostgresContainerFixture postgres
 
         Assert.Collection(
             annIndexes,
+            apiSpecs =>
+            {
+                Assert.Contains("ix_retrieval_chunks_api_specs_hnsw", apiSpecs, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("index_profile = 'api_specs'", apiSpecs, StringComparison.OrdinalIgnoreCase);
+            },
             code =>
             {
                 Assert.Contains("ix_retrieval_chunks_code_hnsw", code, StringComparison.OrdinalIgnoreCase);
