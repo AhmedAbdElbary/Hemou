@@ -46,7 +46,30 @@ public sealed partial class ApiContractsOutboxConsumer(
             return;
         }
 
+        // Embeddings are computed before the transaction so the per-contract lock is only held for short DB work.
+        // A cheap pre-check skips re-embedding replays; the dedupe insert inside the transaction stays authoritative.
         await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
+
+        ApiContractIndexedV1? indexedEvent = null;
+        PreparedApiContractChunks? preparedChunks = null;
+        if (message.EventType == ApiContractIndexedV1.EventTypeName)
+        {
+            var alreadyConsumed = await conn.ExecuteScalarAsync<bool>(new CommandDefinition(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM hemou_meta.outbox_consumer_dedupe
+                    WHERE consumer_name = @ConsumerName AND event_id = @EventId);
+                """,
+                new { ConsumerName, message.EventId },
+                cancellationToken: cancellationToken));
+            if (alreadyConsumed)
+                return;
+
+            indexedEvent = JsonSerializer.Deserialize<ApiContractIndexedV1>(message.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("Failed to deserialize ApiContractIndexedV1 payload.");
+            preparedChunks = await PrepareChunksAsync(indexedEvent, cancellationToken);
+        }
+
         await using var tx = await conn.BeginTransactionAsync(cancellationToken);
 
         const string dedupeSql = """
@@ -74,10 +97,13 @@ public sealed partial class ApiContractsOutboxConsumer(
                 var evt = JsonSerializer.Deserialize<ApiContractAclChangedV1>(message.PayloadJson, JsonOptions)
                     ?? throw new InvalidOperationException("Failed to deserialize ApiContractAclChangedV1 payload.");
 
+                var contractIds = evt.ApiContractIds.Distinct().ToArray();
+                await LockContractsAsync(conn, tx, contractIds, cancellationToken);
+
                 var appliedIds = await ApplyContractAclAsync(
                     conn,
                     tx,
-                    evt.ApiContractIds.Distinct().ToArray(),
+                    contractIds,
                     evt.AclVersion,
                     evt.AllowedPrincipals,
                     undelete: false,
@@ -117,7 +143,7 @@ public sealed partial class ApiContractsOutboxConsumer(
                 var evt = JsonSerializer.Deserialize<ApiContractRemovedV1>(message.PayloadJson, JsonOptions)
                     ?? throw new InvalidOperationException("Failed to deserialize ApiContractRemovedV1 payload.");
 
-                await DeleteChunksAsync(conn, tx, [evt.ApiContractId], cancellationToken);
+                await LockContractsAsync(conn, tx, [evt.ApiContractId], cancellationToken);
 
                 // The guard row stays as a durable tombstone so a delayed index event can never resurrect content.
                 await conn.ExecuteAsync(new CommandDefinition(
@@ -133,13 +159,16 @@ public sealed partial class ApiContractsOutboxConsumer(
                     new { evt.ApiContractId, AclVersion = Math.Max(1, evt.AclVersion) },
                     transaction: tx,
                     cancellationToken: cancellationToken));
+
+                // Deleted after the lock and tombstone, so chunks committed by a concurrent index event are removed too.
+                await DeleteChunksAsync(conn, tx, [evt.ApiContractId], cancellationToken);
                 break;
             }
             case ApiContractIndexedV1.EventTypeName:
             {
-                var evt = JsonSerializer.Deserialize<ApiContractIndexedV1>(message.PayloadJson, JsonOptions)
-                    ?? throw new InvalidOperationException("Failed to deserialize ApiContractIndexedV1 payload.");
+                var evt = indexedEvent!;
 
+                await LockContractsAsync(conn, tx, [evt.ApiContractId], cancellationToken);
                 await DeleteChunksAsync(conn, tx, [evt.ApiContractId], cancellationToken);
 
                 // A delayed ApiContractIndexedV1 must never downgrade chunks below the latest applied contract ACL,
@@ -164,8 +193,8 @@ public sealed partial class ApiContractsOutboxConsumer(
                     transaction: tx,
                     cancellationToken: cancellationToken));
 
-                if (!guard.IsDeleted && evt.Operations is { Count: > 0 } && guard.Principals.Length > 0)
-                    await InsertChunksAsync((NpgsqlConnection)conn, (NpgsqlTransaction)tx, evt, guard.Principals, cancellationToken);
+                if (!guard.IsDeleted && preparedChunks is not null && guard.Principals.Length > 0)
+                    await InsertChunksAsync((NpgsqlConnection)conn, (NpgsqlTransaction)tx, evt, preparedChunks, guard.Principals, cancellationToken);
 
                 break;
             }
@@ -178,25 +207,17 @@ public sealed partial class ApiContractsOutboxConsumer(
         NpgsqlConnection conn,
         NpgsqlTransaction tx,
         ApiContractIndexedV1 evt,
+        PreparedApiContractChunks prepared,
         string[] principals,
         CancellationToken cancellationToken)
     {
         var profile = profileProvider.Get(ApiSpecsIndexProfile);
-        var texts = evt.Operations.Select(o => TrimToTokenBudget(BuildChunkText(evt, o), profile.MaxTokens)).ToArray();
-        var embedResult = await embeddingService.EmbedAsync(texts, ApiSpecsIndexProfile, cancellationToken);
+        var texts = prepared.Texts;
 
         for (var i = 0; i < evt.Operations.Count; i++)
         {
             var operation = evt.Operations[i];
-            var vector = embedResult.Vectors[i];
-
-            if (vector.Length != profile.EmbeddingDimensions)
-            {
-                throw new EmbeddingDimensionMismatchException(
-                    profile.Name,
-                    profile.EmbeddingDimensions,
-                    vector.Length);
-            }
+            var vector = prepared.Vectors[i];
 
             var apiLocator = new StoredApiLocator(
                 evt.ApiContractId,
@@ -333,6 +354,23 @@ public sealed partial class ApiContractsOutboxConsumer(
             transaction: tx,
             cancellationToken: cancellationToken));
 
+    // Transaction-scoped per-contract locks (taken in id order to avoid deadlocks) serialize every chunk/guard mutation.
+    private static async Task LockContractsAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        Guid[] apiContractIds,
+        CancellationToken cancellationToken)
+    {
+        foreach (var id in apiContractIds.Order())
+        {
+            await conn.ExecuteAsync(new CommandDefinition(
+                "SELECT pg_advisory_xact_lock(hashtextextended(@LockKey, 0));",
+                new { LockKey = $"retrieval.api_contract:{id:D}" },
+                transaction: tx,
+                cancellationToken: cancellationToken));
+        }
+    }
+
     // Keeps the longest prefix whose canonical token count fits the profile cap (binary search on prefix length).
     private string TrimToTokenBudget(string text, int maxTokens)
     {
@@ -354,5 +392,30 @@ public sealed partial class ApiContractsOutboxConsumer(
             low--;
 
         return text[..low];
+    }
+
+    private async Task<PreparedApiContractChunks?> PrepareChunksAsync(
+        ApiContractIndexedV1 evt,
+        CancellationToken cancellationToken)
+    {
+        if (evt.Operations is not { Count: > 0 })
+            return null;
+
+        var profile = profileProvider.Get(ApiSpecsIndexProfile);
+        var texts = evt.Operations.Select(o => TrimToTokenBudget(BuildChunkText(evt, o), profile.MaxTokens)).ToArray();
+        var embedResult = await embeddingService.EmbedAsync(texts, ApiSpecsIndexProfile, cancellationToken);
+
+        foreach (var vector in embedResult.Vectors)
+        {
+            if (vector.Length != profile.EmbeddingDimensions)
+            {
+                throw new EmbeddingDimensionMismatchException(
+                    profile.Name,
+                    profile.EmbeddingDimensions,
+                    vector.Length);
+            }
+        }
+
+        return new PreparedApiContractChunks(texts, embedResult.Vectors);
     }
 }

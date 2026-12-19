@@ -360,6 +360,34 @@ public sealed class ApiContractRetrievalIntegrationTests(PostgresContainerFixtur
     }
 
     [Fact]
+    public async Task ConcurrentIndexAndRemove_LeaveNoSurvivingChunks_AndDurableTombstone()
+    {
+        var consumer = GetConsumer();
+        var outboxId = 0L;
+
+        for (var iteration = 0; iteration < 25; iteration++)
+        {
+            var contractId = Guid.NewGuid();
+            var indexed = ToOutboxRecord(++outboxId, ApiContractIndexedV1.EventTypeName, IndexedEvent(contractId, 1, ["role:dev"]));
+            var removed = ToOutboxRecord(++outboxId, ApiContractRemovedV1.EventTypeName,
+                new ApiContractRemovedV1(Guid.NewGuid(), DateTimeOffset.UtcNow, "system", "corr", contractId, null, "order-service", "openapi.yaml", 2));
+
+            await Task.WhenAll(
+                Task.Run(() => consumer.ConsumeAsync(indexed)),
+                Task.Run(() => consumer.ConsumeAsync(removed)));
+
+            Assert.Equal(0, await ContractChunkCountAsync(contractId));
+            await using var conn = new NpgsqlConnection(_connectionString);
+            await conn.OpenAsync();
+            var (isDeleted, aclVersion) = await conn.QuerySingleAsync<(bool, long)>(
+                "SELECT is_deleted, acl_version FROM retrieval.api_contract_acls WHERE api_contract_id = @contractId;",
+                new { contractId });
+            Assert.True(isDeleted);
+            Assert.Equal(2, aclVersion);
+        }
+    }
+
+    [Fact]
     public async Task DenseOperationPayload_IsCappedByCanonicalTokenCounter()
     {
         var contractId = Guid.NewGuid();
