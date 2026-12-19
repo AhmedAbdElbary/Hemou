@@ -1,4 +1,5 @@
 using Hemou.Application.SoftwareKnowledge;
+using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Application.SoftwareKnowledge.Graph;
 using Hemou.Domain.SoftwareKnowledge;
 using Hemou.Domain.SoftwareKnowledge.Graph;
@@ -61,6 +62,7 @@ public static class SoftwareKnowledgeServiceRegistration
         services.AddSingleton<IServiceGraphExtractor, ManifestAndDbGraphExtractor>();
         services.AddScoped<IGraphSourceProvider, DapperGraphSourceProvider>();
         services.AddScoped<IServiceGraphRepository, DapperServiceGraphRepository>();
+        services.AddScoped<IServiceGraphReadService, PostgresServiceGraphReadService>();
         return services;
     }
 }

@@ -109,6 +109,7 @@ app.MapIngestionEndpoints();
 app.MapKnowledgeEndpoints();
 app.MapCodeEndpoints();
 app.MapApiContractEndpoints();
+app.MapGraphEndpoints();
 app.MapReviewEndpoints();
 app.MapConversationEndpoints();
 app.MapApprovalEndpoints();

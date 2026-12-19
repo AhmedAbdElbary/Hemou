@@ -41,6 +41,12 @@ public static class RetrievalServiceRegistration
 
         services.AddSingleton<IValidateOptions<QueryRouterOptions>, QueryRouterOptionsValidator>();
 
+        services.AddOptions<GraphRagOptions>()
+            .Bind(configuration.GetSection(GraphRagOptions.SectionName))
+            .ValidateOnStart();
+
+        services.AddSingleton<IValidateOptions<GraphRagOptions>, GraphRagOptionsValidator>();
+
         services.AddOptions<EmbeddingBatchOptions>()
             .Bind(configuration.GetSection(EmbeddingBatchOptions.SectionName))
             .ValidateDataAnnotations()
@@ -53,6 +59,7 @@ public static class RetrievalServiceRegistration
         services.AddSingleton<IReranker, OnnxCrossEncoderReranker>();
         services.AddHostedService<RerankerStartupValidator>();
         services.AddScoped<IQueryRouter, RuleAndLlmQueryRouter>();
+        services.AddScoped<IGraphRagExpander, GraphRagExpander>();
         services.AddScoped<IRetrievalProjectionWriter, PostgresRetrievalProjectionWriter>();
         services.AddScoped<ICodeProjectionWriter, PostgresCodeProjectionWriter>();
         services.AddScoped<IOutboxConsumer, CodeKnowledgeOutboxConsumer>();

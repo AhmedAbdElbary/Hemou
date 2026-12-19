@@ -32,6 +32,8 @@ public sealed class StreamChatReplyHandler(
     IPiiRedactor? piiRedactor = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
+    public const string GraphImpactFramingPhrase = "potentially affected services within the indexed snapshot visible to you";
+
     private const string RedactedNotice = "[Content redacted: source access revoked]";
 
     public async ValueTask<StreamChatReplyResult> Handle(
@@ -68,6 +70,8 @@ public sealed class StreamChatReplyHandler(
         var verifiedChunkIds = new HashSet<Guid>();
         var structuredRowLines = new List<(Guid ChunkId, string Line)>();
         string? structuredRowsText = null;
+        GraphImpactSummaryDto? graphImpact = null;
+        var graphChunkIds = new HashSet<Guid>();
 
         var scopeOverride = ChatScopes.ResolveOverride(command.Scopes, command.Mode);
         var allowsStructured = scopeOverride is null || (scopeOverride.Count == 1 && scopeOverride[0] == "docs");
@@ -112,6 +116,14 @@ public sealed class StreamChatReplyHandler(
                 var msg = abstention.Message ?? AbstentionPolicy.DefaultAbstentionMessage;
                 await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, msg, cancellationToken);
                 return StreamChatReplyResult.Abstained(msg, command.ModelId, convId);
+            }
+
+            if (searchResult.GraphImpact is not null)
+            {
+                graphImpact = searchResult.GraphImpact;
+                graphChunkIds.UnionWith(searchResult.Hits
+                    .Where(h => h.Source == GraphImpactSummaryDto.EvidenceSource)
+                    .Select(h => h.ChunkId));
             }
 
             foreach (var hit in searchResult.Hits)
@@ -179,12 +191,18 @@ public sealed class StreamChatReplyHandler(
                     BuildSnippet(hit.Content),
                     codeCitation,
                     indexProfile,
-                    apiCitation));
+                    apiCitation,
+                    graphChunkIds.Contains(hit.ChunkId) ? graphImpact!.SeedNodeId : null));
             }
         }
 
+        // The impact framing is budgeted with the prompt; it is dropped again below if no graph citation survives.
+        var systemPrompt = graphImpact is not null && graphChunkIds.Count > 0
+            ? command.SystemPrompt + BuildGraphImpactFraming(graphImpact)
+            : command.SystemPrompt;
+
         var budget = budgetAllocator.Allocate(
-            command.SystemPrompt,
+            systemPrompt,
             historyTurns,
             command.Message,
             packedChunks,
@@ -230,7 +248,10 @@ public sealed class StreamChatReplyHandler(
             return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
         }
 
-        var builtPrompt = promptBuilder.Build(command.SystemPrompt, command.Message, budget);
+        if (!includedCitations.Any(c => graphChunkIds.Contains(c.ChunkId)))
+            systemPrompt = command.SystemPrompt;
+
+        var builtPrompt = promptBuilder.Build(systemPrompt, command.Message, budget);
 
         // F2: Hard final check ensuring assembled prompt + output reserve <= ContextWindowTokens.
         var maxPromptTokens = Math.Max(0, ragSettings.ContextWindowTokens - ragSettings.OutputReserveTokens);
@@ -1033,5 +1054,20 @@ public sealed class StreamChatReplyHandler(
                 chunkIds,
                 abstained ? "abstained" : "hybrid"));
         }
+    }
+
+    private static string BuildGraphImpactFraming(GraphImpactSummaryDto impact)
+    {
+        var services = impact.AffectedServices.Count == 0
+            ? "none found"
+            : string.Join(", ", impact.AffectedServices);
+        var truncated = impact.Truncated
+            ? " The graph traversal was truncated, so the list may be incomplete."
+            : string.Empty;
+
+        return
+            $"\n\nService-graph impact context for '{impact.SeedName}': {services}. " +
+            $"Describe these only as {GraphImpactFramingPhrase}; never claim exact breakage. " +
+            "Support each statement with the cited service-graph evidence." + truncated;
     }
 }

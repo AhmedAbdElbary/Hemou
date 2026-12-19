@@ -13,7 +13,8 @@ public sealed class HybridSearchQueryHandler(
     IRetrievalSettingsProvider settingsProvider,
     RrfFusionRanker ranker,
     IReranker reranker,
-    ILogger<HybridSearchQueryHandler> logger)
+    ILogger<HybridSearchQueryHandler> logger,
+    IGraphRagExpander? graphRagExpander = null)
     : IQueryHandler<HybridSearchQuery, HybridSearchResult>
 {
     private const string DefaultProfile = "docs";
@@ -43,25 +44,38 @@ public sealed class HybridSearchQueryHandler(
         // Structured plans are executed by the structured metadata path; hybrid evidence keeps the caller's filter.
         var searchFilter = plan.UseStructuredQuery ? filter : plan.TypedFilters;
 
+        var expansion = plan.Reason == RoutingReason.ImpactIntent
+            ? await ExpandGraphAsync(query, cancellationToken)
+            : null;
+        var graphImpact = expansion is null
+            ? null
+            : new GraphImpactSummaryDto(expansion.SeedNodeId, expansion.SeedDisplayName, expansion.AffectedServices, expansion.Truncated);
+
         if (plan.TargetProfiles.Count <= 1)
         {
             var profile = plan.TargetProfiles.Count == 1 ? plan.TargetProfiles[0] : DefaultProfile;
             var branch = await SearchProfileAsync(query, profile, searchFilter, candidateCap: null, cancellationToken);
+            var candidates = expansion is null
+                ? branch.Candidates
+                : FuseByRank([branch, ToGraphBranch(expansion, branch.FinalTopK)], query.TopK is > 0 ? query.TopK.Value : branch.FinalTopK);
             return new HybridSearchResult(
-                branch.Candidates.Select(MapToHit).ToArray(),
+                candidates.Select(MapToHit).ToArray(),
                 branch.UsedExactFallback,
                 branch.Reranked,
-                branch.TimedOut);
+                branch.TimedOut,
+                graphImpact);
         }
 
-        return await SearchAcrossProfilesAsync(query, plan.TargetProfiles, searchFilter, cancellationToken);
+        return await SearchAcrossProfilesAsync(query, plan.TargetProfiles, searchFilter, cancellationToken, expansion, graphImpact);
     }
 
     private async Task<HybridSearchResult> SearchAcrossProfilesAsync(
         HybridSearchQuery query,
         IReadOnlyList<string> profiles,
         RetrievalFilter filter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        GraphRagExpansion? expansion = null,
+        GraphImpactSummaryDto? graphImpact = null)
     {
         var branchSettings = settingsProvider.GetRouterBranchSettings();
         var maxConcurrency = Math.Max(1, branchSettings.MaxConcurrentBranches);
@@ -75,14 +89,16 @@ public sealed class HybridSearchQueryHandler(
             ExceptionDispatchInfo.Capture(outcomes.First(o => o.Error is not null).Error!).Throw();
 
         var topK = query.TopK is > 0 ? query.TopK.Value : succeeded.Max(b => b.FinalTopK);
-        var fused = FuseByRank(succeeded, topK);
+        // Graph evidence is one more rank-only list; its (absent) raw scores never meet vector/FTS scores.
+        var fused = FuseByRank(expansion is null ? succeeded : [.. succeeded, ToGraphBranch(expansion, topK)], topK);
         var nonEmpty = succeeded.Where(b => b.Candidates.Count > 0).ToArray();
 
         return new HybridSearchResult(
             fused.Select(MapToHit).ToArray(),
             succeeded.Any(b => b.UsedExactFallback),
             Reranked: nonEmpty.Length > 0 && nonEmpty.All(b => b.Reranked),
-            RerankerTimedOut: succeeded.Any(b => b.TimedOut));
+            RerankerTimedOut: succeeded.Any(b => b.TimedOut),
+            graphImpact);
     }
 
     private async Task<(BranchResult? Result, Exception? Error)> RunBranchAsync(
@@ -162,6 +178,23 @@ public sealed class HybridSearchQueryHandler(
             settings.FinalTopK);
     }
 
+    private async Task<GraphRagExpansion?> ExpandGraphAsync(HybridSearchQuery query, CancellationToken cancellationToken)
+    {
+        if (graphRagExpander is not { Enabled: true })
+            return null;
+
+        try
+        {
+            return await graphRagExpander.ExpandAsync(query.Query, query.CallerPrincipals, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Graph expansion is additive: on failure the search degrades to plain hybrid retrieval.
+            logger.LogWarning("GraphRAG expansion failed with {ExceptionType}; continuing without graph evidence.", ex.GetType().Name);
+            return null;
+        }
+    }
+
     // Rank-only RRF across profiles: raw similarity scores from different embedding models are never compared.
     private static IReadOnlyList<RetrievalCandidate> FuseByRank(IReadOnlyList<BranchResult> branches, int topK)
     {
@@ -235,4 +268,32 @@ public sealed class HybridSearchQueryHandler(
                     candidate.ApiLocator.Kind,
                     candidate.ApiLocator.Method,
                     candidate.ApiLocator.PathOrTopic));
+
+    private static BranchResult ToGraphBranch(GraphRagExpansion expansion, int finalTopK) =>
+        new(expansion.EvidenceHits.Select(ToCandidate).ToArray(), UsedExactFallback: false, Reranked: false, TimedOut: false, finalTopK);
+
+    private static RetrievalCandidate ToCandidate(HybridSearchHitDto hit) =>
+        new(
+            hit.ChunkId,
+            hit.DocumentId,
+            hit.Ordinal,
+            hit.Content,
+            new ChunkLocator(StartLine: hit.Locator.StartLine, EndLine: hit.Locator.EndLine),
+            hit.Title,
+            hit.DocumentType,
+            hit.RevisionLabel,
+            hit.IsCurrentRevision,
+            hit.Source,
+            VectorScore: null,
+            FtsScore: null,
+            CodeLocator: hit.CodeLocator is null
+                ? null
+                : new CodeChunkLocator(
+                    hit.CodeLocator.Repo,
+                    hit.CodeLocator.Path,
+                    hit.CodeLocator.CommitSha,
+                    hit.CodeLocator.StartLine,
+                    hit.CodeLocator.EndLine,
+                    hit.CodeLocator.SymbolName),
+            IndexProfile: hit.IndexProfile);
 }
