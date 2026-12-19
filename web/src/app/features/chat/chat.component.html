@@ -61,6 +61,12 @@
               [citations]="apiCitations(message)"
               [citationNumbers]="citationNumbers(message, apiCitations(message))" />
           }
+          @for (link of impactLinks(message); track link.nodeId) {
+            <a
+              class="impact-link"
+              [routerLink]="['/impact', link.nodeId]"
+              [attr.data-graph-seed]="link.nodeId">[{{ link.number }}] {{ i18n.t('impact.openInExplorer') }}</a>
+          }
           @if (message.role === 'assistant' && !message.isError && !(isStreaming() && $last)) {
             <app-feedback-buttons [messageId]="message.id" />
           }
