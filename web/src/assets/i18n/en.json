@@ -77,7 +77,8 @@
     "contracts": "API Contracts",
     "approvals": "Approvals",
     "review": "Review",
-    "jobs": "Jobs"
+    "jobs": "Jobs",
+    "privacy": "Privacy"
   },
   "code": {
     "title": "Code Explorer",
