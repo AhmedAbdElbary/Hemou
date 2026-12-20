@@ -131,6 +131,7 @@ app.MapApprovalEndpoints();
 app.MapAuditEndpoints();
 app.MapEvaluationEndpoints();
 app.MapAdminEndpoints();
+app.MapPrivacyEndpoints();
 app.MapHealthEndpoints();
 
 ProductionConfigStartupValidator.EnsureValid(app.Configuration, app.Environment, app.Logger);

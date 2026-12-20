@@ -7,6 +7,7 @@ Concise operational governance controls aligned with **ISO/IEC 27001:2022 Annex 
 | Document | Purpose |
 | :--- | :--- |
 | [`access-review.md`](access-review.md) | Quarterly access review procedure using `GET /api/admin/access-review` + IdP verification |
+| [`data-subject-requests.md`](data-subject-requests.md) | GDPR DSR export/delete flow, deletion/redaction/pseudonymization/retention scope, audit tombstones, and 30-day SLA |
 | [`data-retention-policy.md`](data-retention-policy.md) | Retention schedules for audit payloads/envelopes, DSR records, source blobs, and backups |
 | [`vulnerability-management.md`](vulnerability-management.md) | Weekly scanning cadence (`dependabot`, `dotnet`, `npm`, `gitleaks`) and remediation SLAs |
 | [`change-management.md`](change-management.md) | PR review, CI gates, tagged releases, and forward-only DbUp migration safety |

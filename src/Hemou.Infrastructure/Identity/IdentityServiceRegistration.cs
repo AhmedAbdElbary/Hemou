@@ -1,4 +1,5 @@
 using Hemou.Application.Identity.Contracts;
+using Hemou.Application.Identity.Privacy;
 using Hemou.Domain.Identity;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
@@ -27,6 +28,16 @@ public static class IdentityServiceRegistration
             .ValidateOnStart();
 
         services.AddSingleton<IComplianceSettingsProvider, OptionsComplianceSettingsProvider>();
+
+        services.AddOptions<PrivacyOptions>()
+            .Bind(configuration.GetSection(PrivacyOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddSingleton<IPrivacySettingsProvider, OptionsPrivacySettingsProvider>();
+        services.AddScoped<IDataSubjectRequestRepository, PostgresDataSubjectRequestRepository>();
+        services.AddScoped<IDataSubjectRequestReadStore, PostgresDataSubjectRequestReadStore>();
+        services.AddScoped<IDataSubjectDeletionStepTracker, PostgresDataSubjectDeletionStepTracker>();
 
         var authOptions = configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
 
