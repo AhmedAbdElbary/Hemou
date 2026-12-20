@@ -94,6 +94,35 @@ public sealed class BoundedContextIsolationTests
     }
 
     [Fact]
+    public void Retrieval_ShouldReachServiceGraphOnlyThroughReadContract()
+    {
+        var allTypes = Types.InAssemblies(EnforcedAssemblies);
+        var isolation = allTypes
+            .That()
+            .ResideInNamespaceStartingWith("Hemou.Application.Retrieval")
+            .Or()
+            .ResideInNamespaceStartingWith("Hemou.Infrastructure.Retrieval")
+            .ShouldNot()
+            .HaveDependencyOnAny(
+                "Hemou.Domain.SoftwareKnowledge.Graph",
+                "Hemou.Application.SoftwareKnowledge.Graph",
+                "Hemou.Infrastructure.SoftwareKnowledge")
+            .GetResult();
+
+        Assert.True(isolation.IsSuccessful, $"Retrieval depends on service-graph internals: {string.Join(", ", isolation.FailingTypeNames ?? [])}");
+
+        var expander = allTypes
+            .That()
+            .HaveName("GraphRagExpander")
+            .Should()
+            .HaveDependencyOn("Hemou.Application.SoftwareKnowledge.Contracts.IServiceGraphReadService")
+            .GetResult();
+
+        Assert.True(expander.IsSuccessful, $"GraphRagExpander must use IServiceGraphReadService: {string.Join(", ", expander.FailingTypeNames ?? [])}");
+        Assert.NotEmpty(allTypes.That().HaveName("GraphRagExpander").GetTypes());
+    }
+
+    [Fact]
     public void Conversation_ShouldNeverDependOnWorkflowDomainOrInfrastructure()
     {
         var allTypes = Types.InAssemblies(EnforcedAssemblies);

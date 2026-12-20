@@ -44,6 +44,12 @@ public static class RetrievalServiceRegistration
 
         services.AddSingleton<IValidateOptions<QueryRouterOptions>, QueryRouterOptionsValidator>();
 
+        services.AddOptions<GraphRagOptions>()
+            .Bind(configuration.GetSection(GraphRagOptions.SectionName))
+            .ValidateOnStart();
+
+        services.AddSingleton<IValidateOptions<GraphRagOptions>, GraphRagOptionsValidator>();
+
         services.AddOptions<EmbeddingBatchOptions>()
             .Bind(configuration.GetSection(EmbeddingBatchOptions.SectionName))
             .ValidateDataAnnotations()
@@ -61,6 +67,7 @@ public static class RetrievalServiceRegistration
         services.AddSingleton<IReranker, OnnxCrossEncoderReranker>();
         services.AddHostedService<RerankerStartupValidator>();
         services.AddScoped<IQueryRouter, RuleAndLlmQueryRouter>();
+        services.AddScoped<IGraphRagExpander, GraphRagExpander>();
         services.AddScoped<PostgresRetrievalProjectionWriter>();
         services.AddScoped<IRetrievalProjectionWriter>(sp =>
         {
@@ -75,7 +82,8 @@ public static class RetrievalServiceRegistration
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
         services.AddScoped<IHybridSearchReadStore, PostgresHybridSearchReadStore>();
         services.AddScoped<IMetadataQueryReadStore, PostgresMetadataQueryReadStore>();
-        services.AddScoped<IChunkAclVerifier, PostgresChunkAclVerifier>();
+        services.AddScoped<PostgresChunkAclVerifier>();
+        services.AddScoped<IChunkAclVerifier, CompositeCitationAclVerifier>();
 
         return services;
     }

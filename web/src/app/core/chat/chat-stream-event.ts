@@ -37,6 +37,7 @@ export interface CitationEventDto {
   code?: CodeCitationDto | null;
   indexProfile?: IndexProfile | null;
   api?: ApiCitationDto | null;
+  graphSeedNodeId?: string | null;
 }
 
 export interface ToolCallEventDto {

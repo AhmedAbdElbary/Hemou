@@ -49,6 +49,13 @@ public sealed partial class RuleAndLlmQueryRouter(
         if (permitted.Contains(DocsProfile) && TryBuildStructuredPlan(text, baseFilter, RoutingReason.StructuredMetadata) is { } structured)
             return structured;
 
+        if (ImpactIntentRegex().IsMatch(text))
+        {
+            // Impact questions keep normal code/contract retrieval; GraphRAG expansion is fused on top by the search handler.
+            var impactProfiles = permitted.Where(p => p is CodeProfile or ApiSpecsProfile).ToArray();
+            return new QueryRoutingPlan(impactProfiles.Length > 0 ? impactProfiles : permitted, baseFilter, RoutingReason.ImpactIntent);
+        }
+
         var (profiles, reason) = ClassifyByRules(text);
         if (profiles.Count > 0)
         {
@@ -233,4 +240,7 @@ public sealed partial class RuleAndLlmQueryRouter(
 
     [GeneratedRegex(@"\b(?:api_specs|docs|code)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProfileTokenRegex();
+
+    [GeneratedRegex(@"\b(?:what\s+(?:would\s+)?breaks?\s+if|blast\s+radius|impact\s+of\s+(?:changing|removing|renaming|modifying)|who\s+(?:consumes|depends\s+on|calls|uses)|affected\s+services|potentially\s+affected|(?:downstream|upstream)\s+of)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ImpactIntentRegex();
 }

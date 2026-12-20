@@ -5,6 +5,8 @@ namespace Hemou.Application.Conversation;
 
 public sealed class RagPromptBuilder
 {
+    internal const string GraphImpactSourceKind = "service_graph_impact";
+
     internal const string FramingSample =
         """
         GROUNDING AND SECURITY RULES:
@@ -22,7 +24,8 @@ public sealed class RagPromptBuilder
     public BuiltRagPrompt Build(
         string baseSystemPrompt,
         string userQuestion,
-        AllocatedPromptBudget budget)
+        AllocatedPromptBudget budget,
+        string? graphImpactSummary = null)
     {
         ArgumentNullException.ThrowIfNull(budget);
 
@@ -43,6 +46,13 @@ public sealed class RagPromptBuilder
             userBuilder.AppendLine($"<untrusted_source nonce=\"{nonce}\" kind=\"structured_metadata\">");
             userBuilder.AppendLine(EscapeDelimiters(budget.TruncatedStructuredRowsText, nonce));
             userBuilder.AppendLine($"</untrusted_source nonce=\"{nonce}\">");
+            userBuilder.AppendLine();
+        }
+
+        // Graph seed/affected-service names are repository-controlled, so they only ever appear as untrusted evidence.
+        if (!string.IsNullOrWhiteSpace(graphImpactSummary))
+        {
+            userBuilder.Append(RenderGraphImpactBlock(graphImpactSummary, nonce));
             userBuilder.AppendLine();
         }
 
@@ -78,5 +88,14 @@ public sealed class RagPromptBuilder
         // H1: Single-char replacement (U+2039) neutralizes '<' without expanding token length.
         var escaped = text.Replace('<', '\u2039');
         return escaped.Replace(nonce, "[escaped-nonce]", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string RenderGraphImpactBlock(string graphImpactSummary, string nonce)
+    {
+        var block = new StringBuilder();
+        block.AppendLine($"<untrusted_source nonce=\"{nonce}\" kind=\"{GraphImpactSourceKind}\">");
+        block.AppendLine(EscapeDelimiters(graphImpactSummary, nonce));
+        block.AppendLine($"</untrusted_source nonce=\"{nonce}\">");
+        return block.ToString();
     }
 }

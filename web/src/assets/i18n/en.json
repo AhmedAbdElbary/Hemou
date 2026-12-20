@@ -75,6 +75,7 @@
     "library": "Library",
     "code": "Code",
     "contracts": "API Contracts",
+    "impact": "Impact Explorer",
     "approvals": "Approvals",
     "review": "Review",
     "jobs": "Jobs",
@@ -185,6 +186,96 @@
     "citations": {
       "heading": "API contract sources",
       "openContract": "Open API contract"
+    }
+  },
+  "impact": {
+    "title": "Impact Explorer",
+    "framing": "Showing potentially affected services within the indexed snapshot visible to you.",
+    "openInExplorer": "Open in Impact Explorer",
+    "kinds": {
+      "Service": "Service",
+      "Endpoint": "Endpoint",
+      "Channel": "Channel",
+      "EventMessage": "Event message",
+      "Schema": "Schema",
+      "DataStore": "Data store"
+    },
+    "provenance": {
+      "declared": "Declared",
+      "inferred": "Inferred",
+      "unresolved": "Unresolved"
+    },
+    "search": {
+      "heading": "Find a starting node",
+      "label": "Search graph nodes",
+      "placeholder": "Service, endpoint, channel, event…",
+      "button": "Search",
+      "loading": "Searching nodes…",
+      "empty": "No matching nodes found.",
+      "error": "Could not search graph nodes.",
+      "results": "Matching nodes"
+    },
+    "direction": {
+      "label": "Direction",
+      "upstream": "Upstream",
+      "downstream": "Downstream",
+      "both": "Both"
+    },
+    "depth": {
+      "label": "Depth",
+      "max": "max",
+      "applied": "Applied depth",
+      "requested": "requested"
+    },
+    "refresh": "Refresh",
+    "results": {
+      "heading": "Impact results",
+      "loading": "Loading impact…",
+      "empty": "Search for a node and select it to explore its dependencies."
+    },
+    "truncation": {
+      "banner": "Results are truncated by workload bounds:",
+      "reasons": {
+        "depth": "the maximum traversal depth was reached.",
+        "nodes": "the node limit was reached.",
+        "edges": "the edge limit was reached.",
+        "timeout": "the query time limit was reached.",
+        "unknown": "a workload limit was reached."
+      }
+    },
+    "graph": {
+      "label": "Dependency graph. Use the tables below for an accessible list of nodes and edges.",
+      "unavailable": "The graph view is unavailable; use the tables below."
+    },
+    "table": {
+      "nodes": "Affected nodes",
+      "edges": "Dependencies",
+      "name": "Name",
+      "kind": "Kind",
+      "provenance": "Provenance",
+      "hop": "Hop",
+      "confidence": "Confidence",
+      "dependency": "From → To",
+      "evidence": "Evidence"
+    },
+    "evidence": {
+      "open": "View evidence",
+      "heading": "Edge evidence",
+      "close": "Close",
+      "loading": "Loading evidence…",
+      "notFound": "Evidence not found or not visible to you.",
+      "error": "Could not load edge evidence.",
+      "stale": "The source has changed since this snapshot was indexed; the evidence below is pinned to the indexed commit.",
+      "repository": "Repository",
+      "path": "Path",
+      "commit": "Commit",
+      "lines": "Lines",
+      "noSnippet": "No snippet available for this evidence.",
+      "openCode": "Open commit-pinned source"
+    },
+    "errors": {
+      "notFound": "Node not found or not visible to you.",
+      "generic": "Could not load impact results. Please try again."
     }
   },
   "auth": {

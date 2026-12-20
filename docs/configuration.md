@@ -81,6 +81,15 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:CodeKnowledge:Contracts:MaxTotalReferencedBytes` | `ApiContractParsingOptions` | `8388608` (8 MiB) | `long > 0` | Max total bytes of referenced files per contract |
 | `Hemou:CodeKnowledge:Contracts:MaxExpandedNodes` | `ApiContractParsingOptions` | `200000` | `int > 0` | Max nodes produced by alias/ref expansion |
 | `Hemou:CodeKnowledge:Contracts:ParseTimeoutSeconds` | `ApiContractParsingOptions` | `10` | `int > 0` | Per-contract parse deadline (seconds) |
+| `Hemou:CodeKnowledge:Graph:Organization` | `ServiceGraphOptions` | `"local"` | Required | M10 organization slug used in canonical keys (`service:{org}/{app}`, `endpoint:http:{org}/{app}:…`) |
+| `Hemou:CodeKnowledge:Graph:ServiceAliases` | `ServiceGraphOptions` | `{}` | Non-empty keys and values | Maps repository, compose, or host names to one service name; nodes merge only on an exact key or a configured alias |
+| `Hemou:CodeKnowledge:Graph:MaxSourceFileBytes` | `ServiceGraphOptions` | `1048576` (1 MiB) | `1..16 MiB` | Max source/manifest file size read by graph extractors |
+| `Hemou:CodeKnowledge:Graph:MaxFilesPerSlice` | `ServiceGraphOptions` | `5000` | `1..100000` | Max files scanned per repository graph slice rebuild |
+| `Hemou:CodeKnowledge:Graph:MaxEdgesPerSlice` | `ServiceGraphOptions` | `20000` | `1..500000` | Max edges stored per repository graph slice |
+| `Hemou:CodeKnowledge:Graph:MaxTraversalDepth` | `ServiceGraphOptions` | `4` | `1..8` | Server cap on impact traversal depth; larger requested depths are clamped (`GET /api/graph/limits`) |
+| `Hemou:CodeKnowledge:Graph:MaxExpandedNodes` | `ServiceGraphOptions` | `200` | `1..10000` | Max nodes returned per traversal (`truncationReason = nodes`) |
+| `Hemou:CodeKnowledge:Graph:MaxExpandedEdges` | `ServiceGraphOptions` | `500` | `1..50000` | Max edges expanded per traversal (`truncationReason = edges`) |
+| `Hemou:CodeKnowledge:Graph:QueryTimeoutSeconds` | `ServiceGraphOptions` | `2` | `1..30` | Transaction-local `statement_timeout` for traversal (`truncationReason = timeout`). Also applies to GraphRAG, which goes through the same read service |
 | `Hemou:Ingestion:MaxUploadBytes` | `IngestionOptions` | `52428800` (50 MiB) | `[Range(1, 524288000)]` | Maximum single-document upload size (`POST /api/ingestion/uploads`) |
 | `Hemou:Ingestion:UploadDefaultPrincipals` | `IngestionOptions` | `[]` | `string[]` | Default ACL principals added alongside uploader `user:{sub}` on upload |
 | `Hemou:Ingestion:EnableWorker` | `IngestionOptions` | `true` | `bool` | Enables background `IngestionWorker` |
@@ -118,6 +127,10 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Retrieval:Router:MaxConcurrentBranches` | `QueryRouterOptions` | `3` | `1..8` | Maximum number of per-profile search branches that run in parallel |
 | `Hemou:Retrieval:Router:PerProfileCandidateLimit` | `QueryRouterOptions` | `40` | `1..500` | Candidate cap per profile branch (applied as `min(profile CandidateLimit, this)`) when more than one profile is searched |
 | `Hemou:Retrieval:Router:DefaultProfiles` | `QueryRouterOptions` | `["docs","code","api_specs"]` | Non-empty; each value must be `docs`, `code` or `api_specs` | Profiles the router may target in Auto mode, also used for fallback. They are intersected with the configured `IndexProfiles`. Chat `scopes` overrides (`auto`/`docs`/`code`/`api_specs`) bypass routing. |
+| `Hemou:Retrieval:GraphRag:Enabled` | `GraphRagOptions` | `true` | `bool` | M10: expand `ImpactIntent` questions through the service graph and fuse graph evidence into retrieval |
+| `Hemou:Retrieval:GraphRag:DefaultMaxDepth` | `GraphRagOptions` | `2` | `1..10` | Traversal depth requested by GraphRAG (still clamped to `Hemou:CodeKnowledge:Graph:MaxTraversalDepth`) |
+| `Hemou:Retrieval:GraphRag:MaxSeeds` | `GraphRagOptions` | `3` | `1..10` | Max seed terms extracted from the question; expansion runs only when exactly one authorized node matches |
+| `Hemou:Retrieval:GraphRag:MaxExpandedChunks` | `GraphRagOptions` | `8` | `1..50` | Max graph evidence hits fused (rank-only RRF) into the retrieval candidates |
 | `Hemou:Tools:InternalApiBaseUrl` | `ToolsOptions` | `"http://localhost:5050"` | `[Required, Url]` | Base URL for `Hemou.MockInternalApi` |
 | `Hemou:Tools:TimeoutSeconds` | `ToolsOptions` | `10` | `[Range(1, 120)]` | Per-tool execution and token-exchange timeout |
 | `Hemou:Tools:RateLimitPerMinute` | `ToolsOptions` | `30` | `[Range(1, 1000)]` | Per-user (`sub`) sliding-window tool invocation limit |

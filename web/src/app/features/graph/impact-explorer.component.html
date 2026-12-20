@@ -1,0 +1,219 @@
+<section class="impact">
+  <header class="impact-header">
+    <h1>{{ i18n.t('impact.title') }}</h1>
+    <p class="impact-framing" data-testid="impact-framing">{{ i18n.t('impact.framing') }}</p>
+  </header>
+
+  <div class="impact-layout">
+    <aside class="impact-controls" [attr.aria-label]="i18n.t('impact.search.heading')">
+      <form class="impact-search" role="search" (submit)="search($event)">
+        <input
+          type="search"
+          class="impact-input"
+          [value]="query()"
+          [placeholder]="i18n.t('impact.search.placeholder')"
+          [attr.aria-label]="i18n.t('impact.search.label')"
+          (input)="onQueryInput($event)" />
+        <button type="submit" class="impact-btn">{{ i18n.t('impact.search.button') }}</button>
+      </form>
+      @if (searching()) {
+        <p class="muted">{{ i18n.t('impact.search.loading') }}</p>
+      } @else if (searchError()) {
+        <p class="error-banner" role="alert">{{ searchError() }}</p>
+      } @else if (searched() && searchResults().length === 0) {
+        <p class="muted">{{ i18n.t('impact.search.empty') }}</p>
+      }
+      @if (searchResults().length > 0) {
+        <ul class="node-results" [attr.aria-label]="i18n.t('impact.search.results')">
+          @for (n of searchResults(); track n.id) {
+            <li>
+              <button
+                type="button"
+                class="node-result"
+                [class.selected]="nodeId() === n.id"
+                [attr.aria-current]="nodeId() === n.id ? 'true' : null"
+                [attr.data-node-id]="n.id"
+                (click)="selectNode(n)">
+                <span class="node-name">{{ n.displayName }}</span>
+                <span class="kind-badge">{{ i18n.t('impact.kinds.' + n.kind) }}</span>
+                <span class="prov-badge" [attr.data-provenance]="n.provenance">{{ i18n.t('impact.provenance.' + n.provenance) }}</span>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+
+      <fieldset class="direction-toggle">
+        <legend>{{ i18n.t('impact.direction.label') }}</legend>
+        @for (d of directions; track d) {
+          <button
+            type="button"
+            class="toggle-btn"
+            [attr.aria-pressed]="direction() === d"
+            [attr.data-testid]="'direction-' + d"
+            (click)="setDirection(d)">
+            {{ i18n.t('impact.direction.' + d) }}
+          </button>
+        }
+      </fieldset>
+
+      <label class="depth-control">
+        <span>{{ i18n.t('impact.depth.label') }}: <strong data-testid="depth-value">{{ depth() }}</strong></span>
+        <input
+          type="range"
+          min="1"
+          [max]="sliderMax()"
+          step="1"
+          [value]="depth()"
+          data-testid="depth-slider"
+          (input)="onDepthInput($event)"
+          (change)="onDepthChange($event)" />
+        <span class="muted">{{ i18n.t('impact.depth.max') }}: {{ sliderMax() }}</span>
+      </label>
+
+      <button type="button" class="impact-btn" [disabled]="!nodeId() || loading()" (click)="refresh()">
+        {{ i18n.t('impact.refresh') }}
+      </button>
+    </aside>
+
+    <section class="impact-results" [attr.aria-label]="i18n.t('impact.results.heading')">
+      @if (loading()) {
+        <p class="muted">{{ i18n.t('impact.results.loading') }}</p>
+      } @else if (error()) {
+        <p class="error-banner" role="alert" data-testid="impact-error">{{ error() }}</p>
+      } @else if (result(); as r) {
+        <h2>
+          {{ r.start.displayName }}
+          <span class="kind-badge">{{ i18n.t('impact.kinds.' + r.start.kind) }}</span>
+        </h2>
+        <p class="muted" data-testid="applied-depth">
+          {{ i18n.t('impact.depth.applied') }}: {{ r.appliedDepth }} ({{ i18n.t('impact.depth.requested') }} {{ r.requestedDepth }},
+          {{ i18n.t('impact.depth.max') }} {{ r.maxDepth }}) · {{ i18n.t('impact.direction.' + r.direction) }}
+        </p>
+        @if (r.truncated) {
+          <div class="truncation-banner" role="status" data-testid="truncation-banner">
+            {{ i18n.t('impact.truncation.banner') }}
+            {{ i18n.t('impact.truncation.reasons.' + (r.truncationReason ?? 'unknown')) }}
+          </div>
+        }
+      } @else if (!nodeId()) {
+        <p class="muted">{{ i18n.t('impact.results.empty') }}</p>
+      }
+
+      <div
+        #graphCanvas
+        class="graph-canvas"
+        [hidden]="!result() || loading() || error() || graphUnavailable()"
+        role="img"
+        [attr.aria-label]="i18n.t('impact.graph.label')"></div>
+      @if (graphUnavailable() && result()) {
+        <p class="muted">{{ i18n.t('impact.graph.unavailable') }}</p>
+      }
+
+      @if (result(); as r) {
+        @if (!loading() && !error()) {
+          <table class="impact-table" data-testid="impact-nodes">
+            <caption>{{ i18n.t('impact.table.nodes') }} ({{ r.nodes.length }})</caption>
+            <thead>
+              <tr>
+                <th scope="col">{{ i18n.t('impact.table.name') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.kind') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.provenance') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.hop') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.confidence') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (n of r.nodes; track n.id) {
+                <tr [attr.data-node-id]="n.id">
+                  <th scope="row" [attr.title]="n.canonicalKey">{{ n.displayName }}</th>
+                  <td>{{ i18n.t('impact.kinds.' + n.kind) }}</td>
+                  <td><span class="prov-badge" [attr.data-provenance]="n.provenance">{{ i18n.t('impact.provenance.' + n.provenance) }}</span></td>
+                  <td>{{ n.hop }}</td>
+                  <td>{{ percent(n.confidence) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+
+          <table class="impact-table" data-testid="impact-edges">
+            <caption>{{ i18n.t('impact.table.edges') }} ({{ r.edges.length }})</caption>
+            <thead>
+              <tr>
+                <th scope="col">{{ i18n.t('impact.table.dependency') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.kind') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.provenance') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.confidence') }}</th>
+                <th scope="col">{{ i18n.t('impact.table.evidence') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (e of r.edges; track e.id) {
+                <tr [attr.data-edge-id]="e.id">
+                  <th scope="row">{{ nodeName(e.fromNodeId) }} → {{ nodeName(e.toNodeId) }}</th>
+                  <td>{{ e.kind }}@if (e.protocol) { ({{ e.protocol }})}</td>
+                  <td><span class="prov-badge" [attr.data-provenance]="e.provenance">{{ i18n.t('impact.provenance.' + e.provenance) }}</span></td>
+                  <td>{{ percent(e.confidence) }}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="link-btn"
+                      [attr.aria-label]="i18n.t('impact.evidence.open') + ': ' + nodeName(e.fromNodeId) + ' → ' + nodeName(e.toNodeId)"
+                      (click)="openEvidence(e.id)">
+                      {{ i18n.t('impact.evidence.open') }}
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+      }
+    </section>
+  </div>
+
+  @if (evidenceEdge(); as edge) {
+    <aside
+      class="evidence-drawer"
+      role="dialog"
+      aria-labelledby="evidence-title"
+      data-testid="evidence-drawer"
+      (keydown.escape)="closeEvidence()">
+      <header class="drawer-header">
+        <h2 id="evidence-title">{{ i18n.t('impact.evidence.heading') }}</h2>
+        <button #drawerClose type="button" class="link-btn" (click)="closeEvidence()">{{ i18n.t('impact.evidence.close') }}</button>
+      </header>
+      <p>
+        {{ nodeName(edge.fromNodeId) }} → {{ nodeName(edge.toNodeId) }} ·
+        <span class="prov-badge" [attr.data-provenance]="edge.provenance">{{ i18n.t('impact.provenance.' + edge.provenance) }}</span>
+      </p>
+      @if (evidenceLoading()) {
+        <p class="muted">{{ i18n.t('impact.evidence.loading') }}</p>
+      } @else if (evidenceError()) {
+        <p class="error-banner" role="alert">{{ evidenceError() }}</p>
+      } @else if (evidence(); as ev) {
+        @if (ev.stale) {
+          <p class="stale-warning" role="status" data-testid="evidence-stale">{{ i18n.t('impact.evidence.stale') }}</p>
+        }
+        <dl class="evidence-meta">
+          <dt>{{ i18n.t('impact.evidence.repository') }}</dt>
+          <dd data-testid="evidence-repository">{{ ev.edge.evidence.repository }}</dd>
+          <dt>{{ i18n.t('impact.evidence.path') }}</dt>
+          <dd><code data-testid="evidence-path">{{ ev.edge.evidence.path }}</code></dd>
+          <dt>{{ i18n.t('impact.evidence.commit') }}</dt>
+          <dd>
+            <code data-testid="evidence-commit" [attr.title]="ev.edge.evidence.commitSha">{{ shortSha(ev.edge.evidence.commitSha) }}</code>
+          </dd>
+          <dt>{{ i18n.t('impact.evidence.lines') }}</dt>
+          <dd data-testid="evidence-lines">L{{ ev.edge.evidence.startLine }}-L{{ ev.edge.evidence.endLine }}</dd>
+        </dl>
+        @if (ev.snippet !== null) {
+          <pre class="evidence-snippet" data-testid="evidence-snippet">{{ ev.snippet }}</pre>
+        } @else {
+          <p class="muted">{{ i18n.t('impact.evidence.noSnippet') }}</p>
+        }
+        <a [routerLink]="codeLink(ev.edge.evidence)" [queryParams]="lineQuery(ev.edge.evidence)">{{ i18n.t('impact.evidence.openCode') }}</a>
+      }
+    </aside>
+  }
+</section>

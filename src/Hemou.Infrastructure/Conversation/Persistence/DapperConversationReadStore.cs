@@ -160,7 +160,8 @@ public sealed class DapperConversationReadStore(NpgsqlDataSource dataSource) : I
                             loc.Api.OperationKind,
                             loc.Api.MethodOrDirection,
                             loc.Api.PathOrTopic,
-                            loc.Api.Citation));
+                            loc.Api.Citation),
+                    loc?.GraphSeedNodeId);
 
                 if (!citationsByMessage.TryGetValue(msgId, out var list))
                 {

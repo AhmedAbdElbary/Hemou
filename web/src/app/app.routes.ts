@@ -53,6 +53,18 @@ export const routes: Routes = [
       import('./features/contracts/api-contracts.component').then((m) => m.ApiContractsComponent),
   },
   {
+    path: 'impact',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/graph/impact-explorer.component').then((m) => m.ImpactExplorerComponent),
+  },
+  {
+    path: 'impact/:nodeId',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/graph/impact-explorer.component').then((m) => m.ImpactExplorerComponent),
+  },
+  {
     path: 'privacy',
     canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
     loadComponent: () =>

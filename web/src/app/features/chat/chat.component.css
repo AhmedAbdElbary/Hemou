@@ -97,6 +97,13 @@
   color: #64748b;
 }
 
+.impact-link {
+  display: inline-block;
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+  color: #4338ca;
+}
+
 .composer {
   display: flex;
   flex-direction: column;

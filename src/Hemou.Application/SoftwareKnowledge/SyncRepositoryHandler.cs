@@ -2,6 +2,7 @@ using System.Text;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Application.SoftwareKnowledge.Contracts;
+using Hemou.Application.SoftwareKnowledge.Graph;
 using Hemou.Domain.SoftwareKnowledge;
 using Hemou.SharedKernel;
 using Mediator;
@@ -107,6 +108,7 @@ public sealed class SyncRepositoryHandler(
                 repository.AclVersion));
 
             await SyncContractsAsync(repository, commitSha, sortedPrincipals, [], command.ActorPrincipal, correlationId, cancellationToken);
+            await RebuildGraphSliceAsync(repository, commitSha, sortedPrincipals, [], cancellationToken);
 
             return Result.Success(new SyncRepositoryOutcome(
                 repository.Id.Value,
@@ -262,6 +264,7 @@ public sealed class SyncRepositoryHandler(
         }
 
         await SyncContractsAsync(repository, commitSha, sortedPrincipals, gitResult.ChangedFiles, command.ActorPrincipal, correlationId, cancellationToken);
+        await RebuildGraphSliceAsync(repository, commitSha, sortedPrincipals, gitResult.ChangedFiles, cancellationToken);
 
         return Result.Success(new SyncRepositoryOutcome(
             repository.Id.Value,
@@ -313,6 +316,27 @@ public sealed class SyncRepositoryHandler(
                 changedFiles,
                 actorPrincipal,
                 correlationId),
+            cancellationToken);
+    }
+
+    private async Task RebuildGraphSliceAsync(
+        Repository repository,
+        CommitSha commitSha,
+        IReadOnlyList<string> sortedPrincipals,
+        IReadOnlyList<GitSyncedFile> changedFiles,
+        CancellationToken cancellationToken)
+    {
+        if (sender is null)
+            return;
+
+        await sender.Send(
+            new RebuildRepositoryGraphSliceCommand(
+                repository.Id.Value,
+                repository.Name,
+                commitSha.Value,
+                sortedPrincipals,
+                repository.AclVersion,
+                changedFiles),
             cancellationToken);
     }
 }

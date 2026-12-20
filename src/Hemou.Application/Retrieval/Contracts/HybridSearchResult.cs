@@ -4,4 +4,5 @@ public sealed record HybridSearchResult(
     IReadOnlyList<HybridSearchHitDto> Hits,
     bool UsedExactFallback,
     bool Reranked,
-    bool RerankerTimedOut);
+    bool RerankerTimedOut,
+    GraphImpactSummaryDto? GraphImpact = null);

@@ -19,19 +19,19 @@ describe('App', () => {
     expect(fixture.componentInstance).toBeTruthy();
 
     let links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Privacy']);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Impact Explorer', 'Privacy']);
 
     auth.setTestSession('eng-1', ['Engineer']);
     fixture.detectChanges();
     links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Privacy']);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Impact Explorer', 'Privacy']);
 
     auth.setTestSession('admin-1', ['Admin']);
     fixture.detectChanges();
 
     links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Privacy', 'Approvals', 'Review', 'Jobs', 'Admin', 'Audit', 'Evaluation']);
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/library', '/code', '/contracts', '/privacy', '/approvals', '/review', '/jobs', '/admin', '/audit', '/evaluation']);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Impact Explorer', 'Privacy', 'Approvals', 'Review', 'Jobs', 'Admin', 'Audit', 'Evaluation']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/library', '/code', '/contracts', '/impact', '/privacy', '/approvals', '/review', '/jobs', '/admin', '/audit', '/evaluation']);
   });
 
   it('registers the privacy route with lazy loadComponent', async () => {

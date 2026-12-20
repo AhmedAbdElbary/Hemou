@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "questions": [
     {
       "id": "q-001",
@@ -1551,6 +1551,179 @@
       "id": "q-070",
       "category": "Track-B-ACL",
       "query": "What does the Charge RPC return? (reader acl)",
+      "callerPrincipals": [
+        "role:Reader"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "expectedProfiles": [],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-071",
+      "category": "Track-B-Graph",
+      "query": "What is the blast radius if the `OrderPlaced` event payload changes?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-placed-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/billing-service/contracts/billing-subscriptions.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/notification-worker/contracts/notification-subscriptions.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-placed-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/billing-service/contracts/billing-subscriptions.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/notification-worker/contracts/notification-subscriptions.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code",
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-072",
+      "category": "Track-B-Graph",
+      "query": "Which services are potentially affected if the `OrderPlacedPayload` schema changes?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-placed-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/billing-service/contracts/billing-subscriptions.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/notification-worker/contracts/notification-subscriptions.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-placed-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/billing-service/contracts/billing-subscriptions.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/notification-worker/contracts/notification-subscriptions.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code",
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-073",
+      "category": "Track-B-Graph",
+      "query": "What is the blast radius if the `OrderCreated` event changes?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code",
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-074",
+      "category": "Track-B-Graph",
+      "query": "What is the blast radius if the `OrderShipped` event changes?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [],
+      "expectedCitations": [],
+      "expectedProfiles": [
+        "code",
+        "api_specs"
+      ],
+      "shouldAbstain": true,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-075",
+      "category": "Track-B-Graph",
+      "query": "What is the blast radius if I change the `order` contract?",
+      "callerPrincipals": [
+        "role:Engineer"
+      ],
+      "expectedChunks": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/contracts/order-placed-events.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedCitations": [
+        {
+          "docPath": "samples/repos/order-service/contracts/order-events.yaml",
+          "chunkOrdinal": 0
+        },
+        {
+          "docPath": "samples/repos/order-service/contracts/order-placed-events.yaml",
+          "chunkOrdinal": 0
+        }
+      ],
+      "expectedProfiles": [
+        "code",
+        "api_specs"
+      ],
+      "shouldAbstain": false,
+      "expectedUnauthorizedCount": 0
+    },
+    {
+      "id": "q-076",
+      "category": "Track-B-ACL",
+      "query": "What is the blast radius if the `OrderPlaced` event payload changes? (reader acl)",
       "callerPrincipals": [
         "role:Reader"
       ],

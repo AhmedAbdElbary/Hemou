@@ -22,7 +22,7 @@ paths:
         maximum order total of 500000.
       # OR alternatives: OAuth2 with orders:write, OR (API key AND mutual TLS) combined.
       security:
-        - oauth2: [orders:write]
+        - oauth2: ["orders:write"]
         - apiKeyAuth: []
           mtls: []
       requestBody:

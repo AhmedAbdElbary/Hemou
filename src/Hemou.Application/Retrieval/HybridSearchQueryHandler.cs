@@ -15,6 +15,7 @@ public sealed class HybridSearchQueryHandler(
     RrfFusionRanker ranker,
     IReranker reranker,
     ILogger<HybridSearchQueryHandler>? logger = null,
+    IGraphRagExpander? graphRagExpander = null,
     IRetrievalCache? retrievalCache = null,
     IIndexProfileProvider? profileProvider = null,
     IAdminConfigurationSnapshotProvider? snapshotProvider = null)
@@ -48,13 +49,15 @@ public sealed class HybridSearchQueryHandler(
         var searchFilter = plan.UseStructuredQuery ? filter : plan.TypedFilters;
         var targetProfiles = plan.TargetProfiles.Count > 0 ? plan.TargetProfiles : [DefaultProfile];
 
+        var isGraphImpactQuery = plan.Reason == RoutingReason.ImpactIntent && graphRagExpander is { Enabled: true };
         var profileKey = string.Join(",", targetProfiles);
         var embeddingModel = string.Join(",", targetProfiles.Select(p => profileProvider?.Get(p)?.EmbeddingModel ?? "default"));
         var dimensionsKey = string.Join(",", targetProfiles.Select(p => profileProvider?.Get(p)?.EmbeddingDimensions ?? 0));
         var indexVersion = $"{dimensionsKey}:{snapshotProvider?.Current.Version ?? 0}";
         var filterKey = $"{searchFilter.DocumentType}|{searchFilter.Source}|{searchFilter.IncludeSuperseded}|{query.TopK}";
 
-        if (retrievalCache is not null &&
+        if (!isGraphImpactQuery &&
+            retrievalCache is not null &&
             retrievalCache.TryGet(query.Query, query.CallerPrincipals, filterKey, profileKey, embeddingModel, indexVersion, out var cached) &&
             cached is not null)
         {
@@ -63,24 +66,35 @@ public sealed class HybridSearchQueryHandler(
 
         var startEpoch = retrievalCache?.CurrentEpoch ?? 0;
 
+        var expansion = isGraphImpactQuery
+            ? await ExpandGraphAsync(query, cancellationToken)
+            : null;
+        var graphImpact = expansion is null
+            ? null
+            : new GraphImpactSummaryDto(expansion.SeedNodeId, expansion.SeedDisplayName, expansion.AffectedServices, expansion.Truncated);
+
         HybridSearchResult result;
         bool degraded;
         if (targetProfiles.Count == 1)
         {
             var branch = await SearchProfileAsync(query, targetProfiles[0], searchFilter, candidateCap: null, cancellationToken);
             degraded = branch.DegradedToKeywordOnly;
+            var candidates = expansion is null
+                ? branch.Candidates
+                : FuseByRank([branch, ToGraphBranch(expansion, branch.FinalTopK)], query.TopK is > 0 ? query.TopK.Value : branch.FinalTopK);
             result = new HybridSearchResult(
-                branch.Candidates.Select(MapToHit).ToArray(),
+                candidates.Select(MapToHit).ToArray(),
                 branch.UsedExactFallback,
                 branch.Reranked,
-                branch.TimedOut);
+                branch.TimedOut,
+                graphImpact);
         }
         else
         {
-            (result, degraded) = await SearchAcrossProfilesAsync(query, targetProfiles, searchFilter, cancellationToken);
+            (result, degraded) = await SearchAcrossProfilesAsync(query, targetProfiles, searchFilter, cancellationToken, expansion, graphImpact);
         }
 
-        if (!degraded)
+        if (!isGraphImpactQuery && !degraded)
             retrievalCache?.TrySet(query.Query, query.CallerPrincipals, filterKey, profileKey, embeddingModel, indexVersion, startEpoch, result);
 
         return result;
@@ -90,7 +104,9 @@ public sealed class HybridSearchQueryHandler(
         HybridSearchQuery query,
         IReadOnlyList<string> profiles,
         RetrievalFilter filter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        GraphRagExpansion? expansion = null,
+        GraphImpactSummaryDto? graphImpact = null)
     {
         var branchSettings = settingsProvider.GetRouterBranchSettings();
         var maxConcurrency = Math.Max(1, branchSettings.MaxConcurrentBranches);
@@ -104,7 +120,8 @@ public sealed class HybridSearchQueryHandler(
             ExceptionDispatchInfo.Capture(outcomes.First(o => o.Error is not null).Error!).Throw();
 
         var topK = query.TopK is > 0 ? query.TopK.Value : succeeded.Max(b => b.FinalTopK);
-        var fused = FuseByRank(succeeded, topK);
+        // Graph evidence is one more rank-only list; its (absent) raw scores never meet vector/FTS scores.
+        var fused = FuseByRank(expansion is null ? succeeded : [.. succeeded, ToGraphBranch(expansion, topK)], topK);
         var nonEmpty = succeeded.Where(b => b.Candidates.Count > 0).ToArray();
         var degraded = succeeded.Length < profiles.Count || succeeded.Any(b => b.DegradedToKeywordOnly);
 
@@ -112,7 +129,8 @@ public sealed class HybridSearchQueryHandler(
             fused.Select(MapToHit).ToArray(),
             succeeded.Any(b => b.UsedExactFallback),
             Reranked: nonEmpty.Length > 0 && nonEmpty.All(b => b.Reranked),
-            RerankerTimedOut: succeeded.Any(b => b.TimedOut));
+            RerankerTimedOut: succeeded.Any(b => b.TimedOut),
+            graphImpact);
 
         return (result, degraded);
     }
@@ -211,6 +229,23 @@ public sealed class HybridSearchQueryHandler(
             degradedToKeywordOnly);
     }
 
+    private async Task<GraphRagExpansion?> ExpandGraphAsync(HybridSearchQuery query, CancellationToken cancellationToken)
+    {
+        if (graphRagExpander is not { Enabled: true })
+            return null;
+
+        try
+        {
+            return await graphRagExpander.ExpandAsync(query.Query, query.CallerPrincipals, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Graph expansion is additive: on failure the search degrades to plain hybrid retrieval.
+            logger?.LogWarning("GraphRAG expansion failed with {ExceptionType}; continuing without graph evidence.", ex.GetType().Name);
+            return null;
+        }
+    }
+
     private static bool IsTransientEmbeddingOutage(Exception ex) =>
         ex is HttpRequestException or IOException or TimeoutException ||
         ex.GetType().Namespace?.StartsWith("Polly", StringComparison.Ordinal) == true;
@@ -288,4 +323,32 @@ public sealed class HybridSearchQueryHandler(
                     candidate.ApiLocator.Kind,
                     candidate.ApiLocator.Method,
                     candidate.ApiLocator.PathOrTopic));
+
+    private static BranchResult ToGraphBranch(GraphRagExpansion expansion, int finalTopK) =>
+        new(expansion.EvidenceHits.Select(ToCandidate).ToArray(), UsedExactFallback: false, Reranked: false, TimedOut: false, finalTopK);
+
+    private static RetrievalCandidate ToCandidate(HybridSearchHitDto hit) =>
+        new(
+            hit.ChunkId,
+            hit.DocumentId,
+            hit.Ordinal,
+            hit.Content,
+            new ChunkLocator(StartLine: hit.Locator.StartLine, EndLine: hit.Locator.EndLine),
+            hit.Title,
+            hit.DocumentType,
+            hit.RevisionLabel,
+            hit.IsCurrentRevision,
+            hit.Source,
+            VectorScore: null,
+            FtsScore: null,
+            CodeLocator: hit.CodeLocator is null
+                ? null
+                : new CodeChunkLocator(
+                    hit.CodeLocator.Repo,
+                    hit.CodeLocator.Path,
+                    hit.CodeLocator.CommitSha,
+                    hit.CodeLocator.StartLine,
+                    hit.CodeLocator.EndLine,
+                    hit.CodeLocator.SymbolName),
+            IndexProfile: hit.IndexProfile);
 }

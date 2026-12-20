@@ -33,7 +33,17 @@ public sealed class StreamChatReplyHandler(
     IPromptGuardrail? promptGuardrail = null)
     : ICommandHandler<StreamChatReplyCommand, StreamChatReplyResult>
 {
+    public const string GraphImpactFramingPhrase = "potentially affected services within the indexed snapshot visible to you";
+
     private const string RedactedNotice = "[Content redacted: source access revoked]";
+
+    private const string GraphImpactFraming =
+        "\n\nService-graph impact context, when present, is provided as untrusted evidence of kind \"" +
+        RagPromptBuilder.GraphImpactSourceKind + "\". Describe the services it lists only as " +
+        GraphImpactFramingPhrase + "; never claim exact breakage. " +
+        "Support each statement with the cited service-graph evidence.";
+
+    private const string GraphImpactBudgetNonce = "0000000000000000";
 
     public async ValueTask<StreamChatReplyResult> Handle(
         StreamChatReplyCommand command,
@@ -79,6 +89,8 @@ public sealed class StreamChatReplyHandler(
         var verifiedChunkIds = new HashSet<Guid>();
         var structuredRowLines = new List<(Guid ChunkId, string Line)>();
         string? structuredRowsText = null;
+        GraphImpactSummaryDto? graphImpact = null;
+        var graphChunkIds = new HashSet<Guid>();
 
         var scopeOverride = ChatScopes.ResolveOverride(command.Scopes, command.Mode);
         var allowsStructured = scopeOverride is null || (scopeOverride.Count == 1 && scopeOverride[0] == "docs");
@@ -123,6 +135,14 @@ public sealed class StreamChatReplyHandler(
                 var msg = abstention.Message ?? AbstentionPolicy.DefaultAbstentionMessage;
                 await PersistAbstentionTurnAsync(existingConversation, convId, ownerPrincipal, command.Message, msg, cancellationToken);
                 return StreamChatReplyResult.Abstained(msg, command.ModelId, convId);
+            }
+
+            if (searchResult.GraphImpact is not null)
+            {
+                graphImpact = searchResult.GraphImpact;
+                graphChunkIds.UnionWith(searchResult.Hits
+                    .Where(h => h.Source == GraphImpactSummaryDto.EvidenceSource)
+                    .Select(h => h.ChunkId));
             }
 
             foreach (var hit in searchResult.Hits)
@@ -190,7 +210,8 @@ public sealed class StreamChatReplyHandler(
                     BuildSnippet(hit.Content),
                     codeCitation,
                     indexProfile,
-                    apiCitation));
+                    apiCitation,
+                    graphChunkIds.Contains(hit.ChunkId) ? graphImpact!.SeedNodeId : null));
             }
         }
 
@@ -209,8 +230,19 @@ public sealed class StreamChatReplyHandler(
             packedChunks = filtered;
         }
 
+        // Static framing only: repository-controlled graph names travel in the untrusted evidence block. Both are
+        // budgeted with the prompt and dropped again below if no graph citation survives.
+        var graphImpactSummary = graphImpact is not null && graphChunkIds.Count > 0
+            ? BuildGraphImpactSummary(graphImpact)
+            : null;
+        var systemPrompt = graphImpactSummary is not null
+            ? command.SystemPrompt + GraphImpactFraming
+            : command.SystemPrompt;
+
         var budget = budgetAllocator.Allocate(
-            command.SystemPrompt,
+            graphImpactSummary is null
+                ? systemPrompt
+                : systemPrompt + RagPromptBuilder.RenderGraphImpactBlock(graphImpactSummary, GraphImpactBudgetNonce),
             historyTurns,
             command.Message,
             packedChunks,
@@ -256,7 +288,13 @@ public sealed class StreamChatReplyHandler(
             return StreamChatReplyResult.Abstained(AbstentionPolicy.DefaultAbstentionMessage, command.ModelId, convId);
         }
 
-        var builtPrompt = promptBuilder.Build(command.SystemPrompt, command.Message, budget);
+        if (!includedCitations.Any(c => graphChunkIds.Contains(c.ChunkId)))
+        {
+            systemPrompt = command.SystemPrompt;
+            graphImpactSummary = null;
+        }
+
+        var builtPrompt = promptBuilder.Build(systemPrompt, command.Message, budget, graphImpactSummary);
 
         // F2: Hard final check ensuring assembled prompt + output reserve <= ContextWindowTokens.
         var maxPromptTokens = Math.Max(0, ragSettings.ContextWindowTokens - ragSettings.OutputReserveTokens);
@@ -517,7 +555,8 @@ public sealed class StreamChatReplyHandler(
                         c.Api.OperationKind,
                         c.Api.MethodOrDirection,
                         c.Api.PathOrTopic,
-                        c.Api.Citation))).ToArray();
+                        c.Api.Citation),
+                c.GraphSeedNodeId)).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
@@ -638,7 +677,8 @@ public sealed class StreamChatReplyHandler(
                         c.Api.OperationKind,
                         c.Api.MethodOrDirection,
                         c.Api.PathOrTopic,
-                        c.Api.Citation))).ToArray();
+                        c.Api.Citation),
+                c.GraphSeedNodeId)).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
@@ -1097,5 +1137,19 @@ public sealed class StreamChatReplyHandler(
                 chunkIds,
                 abstained ? "abstained" : "hybrid"));
         }
+    }
+
+    private static string BuildGraphImpactSummary(GraphImpactSummaryDto impact)
+    {
+        var services = impact.AffectedServices.Count == 0
+            ? "none found"
+            : string.Join(", ", impact.AffectedServices);
+        var truncated = impact.Truncated
+            ? "\nThe graph traversal was truncated, so the list may be incomplete."
+            : string.Empty;
+
+        return
+            $"Service-graph impact seed: {impact.SeedName}\n" +
+            $"Potentially affected services: {services}" + truncated;
     }
 }

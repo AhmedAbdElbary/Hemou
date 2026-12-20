@@ -140,6 +140,58 @@ public sealed class HybridSearchRouterHandlerTests
         Assert.Empty(harness.ReadStore.Requests);
     }
 
+    [Fact]
+    public async Task Impact_intent_fuses_graph_evidence_as_an_additional_rank_only_list()
+    {
+        var expander = new FakeGraphExpander();
+        var harness = new Harness(["code", "api_specs"], reason: RoutingReason.ImpactIntent, expander: expander);
+        var code1 = Candidate(0.99);
+        var code2 = Candidate(0.98);
+        harness.ReadStore.Results["code"] = [code1, code2];
+
+        var result = await harness.Handler.Handle(new HybridSearchQuery("what breaks if OrderPlaced changes", Principals), CancellationToken.None);
+
+        Assert.Equal(1, expander.Calls);
+        // Rank fusion: code rank 1, graph rank 1 (tie broken by list order), then code rank 2.
+        Assert.Equal([code1.ChunkId, expander.Hit.ChunkId, code2.ChunkId], result.Hits.Select(h => h.ChunkId).ToArray());
+        var graphHit = result.Hits[1];
+        Assert.Equal(GraphImpactSummaryDto.EvidenceSource, graphHit.Source);
+        Assert.Equal(expander.Hit.CodeLocator, graphHit.CodeLocator);
+        Assert.NotNull(result.GraphImpact);
+        Assert.Equal(expander.SeedId, result.GraphImpact.SeedNodeId);
+        Assert.Equal(["order-service", "billing-service"], result.GraphImpact.AffectedServices);
+    }
+
+    [Fact]
+    public async Task Impact_intent_single_profile_plan_also_fuses_graph_evidence()
+    {
+        var expander = new FakeGraphExpander();
+        var harness = new Harness(["code"], reason: RoutingReason.ImpactIntent, expander: expander);
+        harness.ReadStore.Results["code"] = [Candidate(0.5)];
+
+        var result = await harness.Handler.Handle(new HybridSearchQuery("blast radius of OrderPlaced", Principals), CancellationToken.None);
+
+        Assert.Contains(result.Hits, h => h.ChunkId == expander.Hit.ChunkId);
+        Assert.NotNull(result.GraphImpact);
+    }
+
+    [Fact]
+    public async Task Non_impact_plan_or_disabled_expander_does_not_call_graph()
+    {
+        var expander = new FakeGraphExpander();
+        var fallback = new Harness(["code"], reason: RoutingReason.Fallback, expander: expander);
+        var disabledExpander = new FakeGraphExpander { Enabled = false };
+        var disabled = new Harness(["code"], reason: RoutingReason.ImpactIntent, expander: disabledExpander);
+
+        var first = await fallback.Handler.Handle(new HybridSearchQuery("refunds", Principals), CancellationToken.None);
+        var second = await disabled.Handler.Handle(new HybridSearchQuery("what breaks if OrderPlaced changes", Principals), CancellationToken.None);
+
+        Assert.Equal(0, expander.Calls);
+        Assert.Equal(0, disabledExpander.Calls);
+        Assert.Null(first.GraphImpact);
+        Assert.Null(second.GraphImpact);
+    }
+
     private static RetrievalCandidate Candidate(double vectorScore) =>
         new(
             Guid.NewGuid(),
@@ -160,9 +212,13 @@ public sealed class HybridSearchRouterHandlerTests
         public const int ProfileCandidateLimit = 100;
         public const int PerProfileCandidateLimit = 25;
 
-        public Harness(IReadOnlyList<string> plannedProfiles, int maxConcurrentBranches = 3)
+        public Harness(
+            IReadOnlyList<string> plannedProfiles,
+            int maxConcurrentBranches = 3,
+            RoutingReason reason = RoutingReason.Fallback,
+            IGraphRagExpander? expander = null)
         {
-            Router = new FakeRouter(plannedProfiles);
+            Router = new FakeRouter(plannedProfiles, reason);
             Handler = new HybridSearchQueryHandler(
                 Router,
                 Embeddings,
@@ -170,7 +226,8 @@ public sealed class HybridSearchRouterHandlerTests
                 new FakeSettings(maxConcurrentBranches),
                 new RrfFusionRanker(),
                 new PassThroughReranker(),
-                NullLogger<HybridSearchQueryHandler>.Instance);
+                NullLogger<HybridSearchQueryHandler>.Instance,
+                expander);
         }
 
         public FakeRouter Router { get; }
@@ -182,7 +239,7 @@ public sealed class HybridSearchRouterHandlerTests
         public HybridSearchQueryHandler Handler { get; }
     }
 
-    private sealed class FakeRouter(IReadOnlyList<string> profiles) : IQueryRouter
+    private sealed class FakeRouter(IReadOnlyList<string> profiles, RoutingReason reason) : IQueryRouter
     {
         public int Calls { get; private set; }
 
@@ -196,7 +253,44 @@ public sealed class HybridSearchRouterHandlerTests
         {
             Calls++;
             LastScopeOverride = scopeOverride;
-            return Task.FromResult(new QueryRoutingPlan(profiles, filter ?? RetrievalFilter.Default, RoutingReason.Fallback));
+            return Task.FromResult(new QueryRoutingPlan(profiles, filter ?? RetrievalFilter.Default, reason));
+        }
+    }
+
+    private sealed class FakeGraphExpander : IGraphRagExpander
+    {
+        public Guid SeedId { get; } = Guid.NewGuid();
+
+        public HybridSearchHitDto Hit { get; } = new(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            0,
+            "order-service Publishes OrderPlaced (declared, confidence 0.90)",
+            new ChunkLocatorDto(StartLine: 3, EndLine: 5),
+            "order-service/contracts/order-placed-events.yaml",
+            "code",
+            "0123456789abcdef0123456789abcdef01234567",
+            true,
+            GraphImpactSummaryDto.EvidenceSource,
+            null,
+            null,
+            0,
+            null,
+            new CodeChunkLocatorDto("order-service", "contracts/order-placed-events.yaml", "0123456789abcdef0123456789abcdef01234567", 3, 5, null),
+            "code");
+
+        public bool Enabled { get; set; } = true;
+
+        public int Calls { get; private set; }
+
+        public Task<GraphRagExpansion?> ExpandAsync(
+            string query,
+            IReadOnlyCollection<string> principals,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult<GraphRagExpansion?>(
+                new GraphRagExpansion(SeedId, "OrderPlaced", ["order-service", "billing-service"], false, [Hit]));
         }
     }
 

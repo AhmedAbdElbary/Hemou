@@ -1,0 +1,16 @@
+services:
+  order-service:
+    build: .
+    ports:
+      - "8080:8080"
+    depends_on:
+      - billing-service
+      - orders-db
+    environment:
+      ConnectionStrings__Orders: "Host=orders-db;Database=orders;Username=orders"
+  billing-service:
+    image: shop/billing-service:latest
+  orders-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: orders

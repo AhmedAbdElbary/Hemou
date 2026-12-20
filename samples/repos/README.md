@@ -17,6 +17,17 @@ Contract files are detected by content, so they are indexed wherever they live i
 - `order-service/contracts/order-events.yaml` (AsyncAPI 3.0): `order.created` channel with `send`/`receive` operations and an `order_id` payload.
 - `billing-service/proto/billing.proto` (Protobuf): `BillingService.Charge(ChargeRequest) returns (ChargeResponse)` with `order_id`.
 
+## M10 service graph
+
+The service dependency graph is extracted from contracts, client code, and manifests at sync time:
+
+- `order-service/contracts/order-placed-events.yaml` (AsyncAPI 3.0, server `rabbitmq` → `rabbitmq.shop.internal`, `amqp`): Order Service **publishes** `OrderPlaced` (`OrderPlacedPayload { order_id, customer_id, total }`) to `order.placed`.
+- `billing-service/contracts/billing-subscriptions.yaml` and `notification-worker/contracts/notification-subscriptions.yaml`: the same channel, message, and payload with `action: receive`, so the canonical nodes `channel:amqp:rabbitmq.shop.internal/order.placed` and `event:amqp:rabbitmq.shop.internal/order.placed#OrderPlaced` merge across the three repositories (two consumers).
+- `order-service/docker-compose.yml`: `order-service` depends on `billing-service` (Calls) and `orders-db` (`postgres:16`, ReadsWrites `datastore:postgres/orders-db`).
+- `order-service/src/Orders/InventoryClient.cs`: `HttpClient.GetAsync($"http://inventory-service/api/v1/inventory/{sku}")` → Calls `endpoint:http:local/inventory-service:GET /api/v1/inventory/{}`.
+- `order-service/src/Billing/BillingGateway.cs`: literal `"/shop.billing.BillingService/Charge"` → Calls `endpoint:grpc:shop.billing.BillingService/Charge` (owned by `billing-service/proto/billing.proto`).
+- `billing-service/src/orderLookup.ts`: ``fetch(`http://order-service/api/v1/orders/${orderId}`)`` → Calls `endpoint:http:local/order-service:GET /api/v1/orders/{}`.
+
 ## Initialize local Git repositories
 
 Run the helper script from the repository root (idempotent, offline):
