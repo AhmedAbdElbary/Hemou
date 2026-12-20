@@ -28,9 +28,11 @@ public static class AuditServiceRegistration
         services.AddSingleton<IPiiRedactor, RegexAndFieldPiiRedactor>();
         services.AddScoped<IAuditEntryRepository, PostgresAuditEntryRepository>();
         services.AddScoped<IAuditReadStore, AuditReadStore>();
+        services.AddScoped<IAuditDsrReadStore, PostgresAuditDsrReadStore>();
 
         services.AddScoped<IIntegrationEventOutbox, ScopedIntegrationEventOutbox>();
         services.AddScoped<IOutboxConsumer, AuditOutboxConsumer>();
+        services.AddScoped<IOutboxConsumer, AuditDsrDeletionOutboxConsumer>();
 
         services.AddScoped<EfCoreUnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => new OutboxUnitOfWorkDecorator(

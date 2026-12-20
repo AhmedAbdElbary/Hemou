@@ -69,6 +69,7 @@ public static class RetrievalServiceRegistration
             return cache is null ? writer : new CacheInvalidatingRetrievalProjectionWriter(writer, cache);
         });
         services.AddScoped<ICodeProjectionWriter, PostgresCodeProjectionWriter>();
+        services.AddScoped<IRetrievalDsrRedactor, PostgresRetrievalDsrRedactor>();
         services.AddScoped<IOutboxConsumer, CodeKnowledgeOutboxConsumer>();
         services.AddScoped<IOutboxConsumer, ApiContractsOutboxConsumer>();
         services.AddScoped<IRetrievalChunkReader, PostgresRetrievalChunkReader>();
