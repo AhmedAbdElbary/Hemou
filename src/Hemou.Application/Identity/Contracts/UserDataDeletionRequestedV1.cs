@@ -9,7 +9,8 @@ public sealed record UserDataDeletionRequestedV1(
     Guid RequestId,
     string SubjectId,
     string RequestedBy,
-    DateTimeOffset RequestedAtUtc) : IIntegrationEvent
+    DateTimeOffset RequestedAtUtc,
+    IReadOnlyList<string>? SubjectAliases = null) : IIntegrationEvent
 {
     public const string EventTypeName = "UserDataDeletionRequested";
 

@@ -4,10 +4,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dapper;
 using Hemou.Application.Identity.Contracts;
+using Hemou.Application.Knowledge.Intelligence;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
-using Microsoft.Extensions.Configuration;
 using Npgsql;
 
 namespace Hemou.Infrastructure.Knowledge.Queries;
@@ -16,8 +16,8 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
     IDbConnectionFactory connectionFactory,
     IDbSession dbSession,
     IRetrievalDsrRedactor retrievalDsrRedactor,
-    IDataSubjectDeletionStepTracker stepTracker,
-    IConfiguration? configuration = null) : IOutboxConsumer
+    IDocumentTypeRegistry documentTypeRegistry,
+    IDataSubjectDeletionStepTracker? stepTracker = null) : IOutboxConsumer
 {
     private const string StepName = "knowledge_retrieval";
     private const string RedactedMarker = "[REDACTED]";
@@ -46,193 +46,210 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
 
         var piiFields = LoadPiiFieldNames();
         var pseudonym = Pseudonymize(evt.SubjectId);
-        var likePattern = $"%{EscapeLike(evt.SubjectId)}%";
+        var aliases = evt.SubjectAliases ?? [];
+        var matchTerms = BuildMatchTerms(evt.SubjectId, aliases);
+        var likePatterns = matchTerms.Select(t => $"%{EscapeLike(t)}%").ToArray();
 
-        await using (var conn = await connectionFactory.OpenConnectionAsync(cancellationToken))
-        await using (var tx = await conn.BeginTransactionAsync(cancellationToken))
+        await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+        dbSession.Attach((NpgsqlConnection)conn, (NpgsqlTransaction)tx);
+        try
         {
-            dbSession.Attach((NpgsqlConnection)conn, (NpgsqlTransaction)tx);
-            try
+            const string dedupeSql = """
+                INSERT INTO hemou_meta.outbox_consumer_dedupe (consumer_name, event_id)
+                VALUES (@ConsumerName, @EventId)
+                ON CONFLICT (consumer_name, event_id) DO NOTHING;
+                """;
+
+            var inserted = await conn.ExecuteAsync(new CommandDefinition(
+                dedupeSql,
+                new { ConsumerName, message.EventId },
+                transaction: tx,
+                cancellationToken: cancellationToken));
+
+            if (inserted == 0)
             {
-                const string dedupeSql = """
-                    INSERT INTO hemou_meta.outbox_consumer_dedupe (consumer_name, event_id)
-                    VALUES (@ConsumerName, @EventId)
-                    ON CONFLICT (consumer_name, event_id) DO NOTHING;
-                    """;
-
-                var inserted = await conn.ExecuteAsync(new CommandDefinition(
-                    dedupeSql,
-                    new { ConsumerName, message.EventId },
-                    transaction: tx,
-                    cancellationToken: cancellationToken));
-
-                if (inserted == 0)
-                {
-                    await tx.CommitAsync(cancellationToken);
-                    return;
-                }
-
-                const string affectedDocsSql = """
-                    SELECT DISTINCT doc_id FROM (
-                        SELECT document_id AS doc_id
-                        FROM knowledge.extracted_fields
-                        WHERE (is_personal_data = true AND (value ILIKE @LikePattern ESCAPE '\' OR normalized_value ILIKE @LikePattern ESCAPE '\'))
-                           OR corrected_by = @SubjectId
-                        UNION
-                        SELECT id AS doc_id
-                        FROM knowledge.documents
-                        WHERE acl_overridden_by = @SubjectId
-                           OR @SubjectId = ANY(allowed_principals)
-                           OR metadata::text ILIKE @LikePattern ESCAPE '\'
-                    ) AS affected;
-                    """;
-
-                var affectedDocIds = (await conn.QueryAsync<Guid>(new CommandDefinition(
-                    affectedDocsSql,
-                    new { evt.SubjectId, LikePattern = likePattern },
-                    transaction: tx,
-                    cancellationToken: cancellationToken))).ToArray();
-
-                const string redactExtractedFieldsSql = """
-                    UPDATE knowledge.extracted_fields
-                    SET value = CASE
-                            WHEN is_personal_data = true AND value ILIKE @LikePattern ESCAPE '\' THEN @RedactedMarker
-                            ELSE value
-                        END,
-                        normalized_value = CASE
-                            WHEN is_personal_data = true AND normalized_value IS NOT NULL AND normalized_value ILIKE @LikePattern ESCAPE '\' THEN @RedactedMarker
-                            ELSE normalized_value
-                        END,
-                        corrected_by = CASE
-                            WHEN corrected_by = @SubjectId THEN @Pseudonym
-                            ELSE corrected_by
-                        END,
-                        updated_at = now()
-                    WHERE (is_personal_data = true AND (value ILIKE @LikePattern ESCAPE '\' OR normalized_value ILIKE @LikePattern ESCAPE '\'))
-                       OR corrected_by = @SubjectId;
-                    """;
-
-                await conn.ExecuteAsync(new CommandDefinition(
-                    redactExtractedFieldsSql,
-                    new { evt.SubjectId, LikePattern = likePattern, RedactedMarker, Pseudonym = pseudonym },
-                    transaction: tx,
-                    cancellationToken: cancellationToken));
-
-                const string redactReviewItemsSql = """
-                    UPDATE knowledge.review_items
-                    SET reviewer = @Pseudonym
-                    WHERE reviewer = @SubjectId;
-                    """;
-
-                await conn.ExecuteAsync(new CommandDefinition(
-                    redactReviewItemsSql,
-                    new { evt.SubjectId, Pseudonym = pseudonym },
-                    transaction: tx,
-                    cancellationToken: cancellationToken));
-
-                const string redactJobsSql = """
-                    UPDATE knowledge.ingestion_jobs
-                    SET created_by = @Pseudonym
-                    WHERE created_by = @SubjectId;
-                    """;
-
-                await conn.ExecuteAsync(new CommandDefinition(
-                    redactJobsSql,
-                    new { evt.SubjectId, Pseudonym = pseudonym },
-                    transaction: tx,
-                    cancellationToken: cancellationToken));
-
-                if (affectedDocIds.Length > 0)
-                {
-                    const string selectDocsSql = """
-                        SELECT id AS Id, metadata::text AS MetadataJson
-                        FROM knowledge.documents
-                        WHERE id = ANY(@DocumentIds);
-                        """;
-
-                    var docRows = await conn.QueryAsync<(Guid Id, string MetadataJson)>(new CommandDefinition(
-                        selectDocsSql,
-                        new { DocumentIds = affectedDocIds },
-                        transaction: tx,
-                        cancellationToken: cancellationToken));
-
-                    foreach (var doc in docRows)
-                    {
-                        var updatedMetadata = RedactMetadataJson(doc.MetadataJson, piiFields, evt.SubjectId);
-                        if (!string.Equals(updatedMetadata, doc.MetadataJson, StringComparison.Ordinal))
-                        {
-                            await conn.ExecuteAsync(new CommandDefinition(
-                                """
-                                UPDATE knowledge.documents
-                                SET metadata = CAST(@MetadataJson AS jsonb),
-                                    updated_at = now()
-                                WHERE id = @Id;
-                                """,
-                                new { doc.Id, MetadataJson = updatedMetadata },
-                                transaction: tx,
-                                cancellationToken: cancellationToken));
-                        }
-                    }
-
-                    const string redactDocPrincipalsSql = """
-                        UPDATE knowledge.documents
-                        SET acl_overridden_by = CASE WHEN acl_overridden_by = @SubjectId THEN @Pseudonym ELSE acl_overridden_by END,
-                            allowed_principals = CASE WHEN @SubjectId = ANY(allowed_principals) THEN array_replace(allowed_principals, @SubjectId, @Pseudonym) ELSE allowed_principals END,
-                            updated_at = now()
-                        WHERE id = ANY(@DocumentIds)
-                          AND (acl_overridden_by = @SubjectId OR @SubjectId = ANY(allowed_principals));
-                        """;
-
-                    await conn.ExecuteAsync(new CommandDefinition(
-                        redactDocPrincipalsSql,
-                        new { DocumentIds = affectedDocIds, evt.SubjectId, Pseudonym = pseudonym },
-                        transaction: tx,
-                        cancellationToken: cancellationToken));
-                }
-
-                // Decision X1: atomically redact Retrieval projections in the same transaction.
-                await retrievalDsrRedactor.RedactPersonalDataAsync(
-                    affectedDocIds,
-                    piiFields,
-                    evt.SubjectId,
-                    pseudonym,
-                    cancellationToken);
-
                 await tx.CommitAsync(cancellationToken);
+                return;
             }
-            finally
-            {
-                dbSession.Clear();
-            }
-        }
 
-        await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
+            const string affectedDocsSql = """
+                SELECT DISTINCT doc_id FROM (
+                    SELECT document_id AS doc_id
+                    FROM knowledge.extracted_fields
+                    WHERE (is_personal_data = true AND (
+                               EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE value ILIKE p ESCAPE '\')
+                            OR EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE normalized_value ILIKE p ESCAPE '\')
+                          ))
+                       OR corrected_by = @SubjectId
+                    UNION
+                    SELECT id AS doc_id
+                    FROM knowledge.documents
+                    WHERE acl_overridden_by = @SubjectId
+                       OR @SubjectId = ANY(allowed_principals)
+                       OR EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE metadata::text ILIKE p ESCAPE '\')
+                ) AS affected;
+                """;
+
+            var affectedDocIds = (await conn.QueryAsync<Guid>(new CommandDefinition(
+                affectedDocsSql,
+                new { evt.SubjectId, LikePatterns = likePatterns },
+                transaction: tx,
+                cancellationToken: cancellationToken))).ToArray();
+
+            const string redactExtractedFieldsSql = """
+                UPDATE knowledge.extracted_fields
+                SET value = CASE
+                        WHEN is_personal_data = true AND EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE value ILIKE p ESCAPE '\') THEN @RedactedMarker
+                        ELSE value
+                    END,
+                    normalized_value = CASE
+                        WHEN is_personal_data = true AND normalized_value IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE normalized_value ILIKE p ESCAPE '\') THEN @RedactedMarker
+                        ELSE normalized_value
+                    END,
+                    corrected_by = CASE
+                        WHEN corrected_by = @SubjectId THEN @Pseudonym
+                        ELSE corrected_by
+                    END,
+                    updated_at = now()
+                WHERE (is_personal_data = true AND (
+                           EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE value ILIKE p ESCAPE '\')
+                        OR EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE normalized_value ILIKE p ESCAPE '\')
+                      ))
+                   OR corrected_by = @SubjectId;
+                """;
+
+            await conn.ExecuteAsync(new CommandDefinition(
+                redactExtractedFieldsSql,
+                new { evt.SubjectId, LikePatterns = likePatterns, RedactedMarker, Pseudonym = pseudonym },
+                transaction: tx,
+                cancellationToken: cancellationToken));
+
+            const string redactReviewItemsSql = """
+                UPDATE knowledge.review_items
+                SET reviewer = @Pseudonym
+                WHERE reviewer = @SubjectId;
+                """;
+
+            await conn.ExecuteAsync(new CommandDefinition(
+                redactReviewItemsSql,
+                new { evt.SubjectId, Pseudonym = pseudonym },
+                transaction: tx,
+                cancellationToken: cancellationToken));
+
+            const string redactJobsSql = """
+                UPDATE knowledge.ingestion_jobs
+                SET created_by = @Pseudonym
+                WHERE created_by = @SubjectId;
+                """;
+
+            await conn.ExecuteAsync(new CommandDefinition(
+                redactJobsSql,
+                new { evt.SubjectId, Pseudonym = pseudonym },
+                transaction: tx,
+                cancellationToken: cancellationToken));
+
+            if (affectedDocIds.Length > 0)
+            {
+                const string selectDocsSql = """
+                    SELECT id AS Id, metadata::text AS MetadataJson
+                    FROM knowledge.documents
+                    WHERE id = ANY(@DocumentIds);
+                    """;
+
+                var docRows = await conn.QueryAsync<(Guid Id, string MetadataJson)>(new CommandDefinition(
+                    selectDocsSql,
+                    new { DocumentIds = affectedDocIds },
+                    transaction: tx,
+                    cancellationToken: cancellationToken));
+
+                foreach (var doc in docRows)
+                {
+                    var updatedMetadata = RedactMetadataJson(doc.MetadataJson, piiFields, matchTerms);
+                    if (!string.Equals(updatedMetadata, doc.MetadataJson, StringComparison.Ordinal))
+                    {
+                        await conn.ExecuteAsync(new CommandDefinition(
+                            """
+                            UPDATE knowledge.documents
+                            SET metadata = CAST(@MetadataJson AS jsonb),
+                                updated_at = now()
+                            WHERE id = @Id;
+                            """,
+                            new { doc.Id, MetadataJson = updatedMetadata },
+                            transaction: tx,
+                            cancellationToken: cancellationToken));
+                    }
+                }
+
+                const string redactDocPrincipalsSql = """
+                    UPDATE knowledge.documents
+                    SET acl_overridden_by = CASE WHEN acl_overridden_by = @SubjectId THEN @Pseudonym ELSE acl_overridden_by END,
+                        allowed_principals = CASE WHEN @SubjectId = ANY(allowed_principals) THEN array_replace(allowed_principals, @SubjectId, @Pseudonym) ELSE allowed_principals END,
+                        updated_at = now()
+                    WHERE id = ANY(@DocumentIds)
+                      AND (acl_overridden_by = @SubjectId OR @SubjectId = ANY(allowed_principals));
+                    """;
+
+                await conn.ExecuteAsync(new CommandDefinition(
+                    redactDocPrincipalsSql,
+                    new { DocumentIds = affectedDocIds, evt.SubjectId, Pseudonym = pseudonym },
+                    transaction: tx,
+                    cancellationToken: cancellationToken));
+            }
+
+            // Decision X1: atomically redact Retrieval projections in the same transaction.
+            await retrievalDsrRedactor.RedactPersonalDataAsync(
+                affectedDocIds,
+                piiFields,
+                evt.SubjectId,
+                aliases,
+                pseudonym,
+                cancellationToken);
+
+            if (stepTracker is not null)
+                await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+        }
+        finally
+        {
+            dbSession.Clear();
+        }
     }
 
     private HashSet<string> LoadPiiFieldNames()
     {
         var fields = new HashSet<string>(DefaultPiiFields, StringComparer.OrdinalIgnoreCase);
-        if (configuration is null)
-            return fields;
-
-        var docTypesSection = configuration.GetSection("Hemou:DocumentIntelligence:Types");
-        foreach (var docType in docTypesSection.GetChildren())
+        foreach (var docType in documentTypeRegistry.GetAllTypes())
         {
-            foreach (var field in docType.GetSection("FieldSchemas").GetChildren())
+            foreach (var field in docType.FieldSchemas)
             {
-                if (field.GetValue<bool>("IsPersonalData"))
-                {
-                    var name = field.GetValue<string>("Name");
-                    if (!string.IsNullOrWhiteSpace(name))
-                        fields.Add(name.Trim());
-                }
+                if (field.IsPersonalData && !string.IsNullOrWhiteSpace(field.Name))
+                    fields.Add(field.Name.Trim());
             }
         }
 
         return fields;
     }
 
-    private static string RedactMetadataJson(string metadataJson, HashSet<string> piiFields, string subjectId)
+    private static string[] BuildMatchTerms(string subjectId, IReadOnlyCollection<string> subjectAliases)
+    {
+        var terms = new List<string> { subjectId.Trim() };
+        foreach (var alias in subjectAliases)
+        {
+            if (string.IsNullOrWhiteSpace(alias))
+                continue;
+            var trimmed = alias.Trim();
+            if (trimmed.Length >= 3)
+                terms.Add(trimmed);
+        }
+
+        return terms
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(t => t.Length)
+            .ToArray();
+    }
+
+    private static string RedactMetadataJson(string metadataJson, HashSet<string> piiFields, string[] matchTerms)
     {
         JsonNode? root;
         try
@@ -254,7 +271,7 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
                 continue;
 
             if (prop.Value is JsonValue val && val.TryGetValue<string>(out var str) &&
-                str.Contains(subjectId, StringComparison.OrdinalIgnoreCase))
+                matchTerms.Any(t => str.Contains(t, StringComparison.OrdinalIgnoreCase)))
             {
                 obj[prop.Key] = JsonValue.Create(RedactedMarker);
                 changed = true;
@@ -264,7 +281,7 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
                 for (var i = 0; i < arr.Count; i++)
                 {
                     if (arr[i] is JsonValue item && item.TryGetValue<string>(out var itemStr) &&
-                        itemStr.Contains(subjectId, StringComparison.OrdinalIgnoreCase))
+                        matchTerms.Any(t => itemStr.Contains(t, StringComparison.OrdinalIgnoreCase)))
                     {
                         arr[i] = JsonValue.Create(RedactedMarker);
                         changed = true;

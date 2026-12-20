@@ -3,12 +3,14 @@ using Dapper;
 using Hemou.Application.Identity.Contracts;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
+using Npgsql;
 
 namespace Hemou.Infrastructure.Conversation;
 
 public sealed class ConversationDsrDeletionOutboxConsumer(
     IDbConnectionFactory connectionFactory,
-    IDataSubjectDeletionStepTracker stepTracker) : IOutboxConsumer
+    IDbSession dbSession,
+    IDataSubjectDeletionStepTracker? stepTracker = null) : IOutboxConsumer
 {
     private const string StepName = "conversation";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -27,8 +29,10 @@ public sealed class ConversationDsrDeletionOutboxConsumer(
         var evt = JsonSerializer.Deserialize<UserDataDeletionRequestedV1>(message.PayloadJson, JsonOptions)
             ?? throw new InvalidOperationException("Failed to deserialize UserDataDeletionRequestedV1 payload.");
 
-        await using (var conn = await connectionFactory.OpenConnectionAsync(cancellationToken))
-        await using (var tx = await conn.BeginTransactionAsync(cancellationToken))
+        await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+        dbSession.Attach((NpgsqlConnection)conn, (NpgsqlTransaction)tx);
+        try
         {
             const string dedupeSql = """
                 INSERT INTO hemou_meta.outbox_consumer_dedupe (consumer_name, event_id)
@@ -70,9 +74,13 @@ public sealed class ConversationDsrDeletionOutboxConsumer(
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
+            if (stepTracker is not null)
+                await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
-
-        await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
+        finally
+        {
+            dbSession.Clear();
+        }
     }
 }

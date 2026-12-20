@@ -6,6 +6,7 @@ public interface IRetrievalDsrRedactor
         IReadOnlyCollection<Guid> affectedDocumentIds,
         IReadOnlyCollection<string> piiFieldNames,
         string subjectId,
+        IReadOnlyCollection<string> subjectAliases,
         string pseudonym,
         CancellationToken cancellationToken = default);
 }

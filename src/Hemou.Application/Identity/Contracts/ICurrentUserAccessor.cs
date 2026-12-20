@@ -10,6 +10,8 @@ public interface ICurrentUserAccessor
 
     AuthenticatedUser GetRequiredUser();
 
+    IReadOnlyList<string> GetCurrentUserAliases() => [];
+
     CallerIdentityDto? GetCurrentCallerIdentity()
     {
         var user = GetCurrentUser();

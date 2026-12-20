@@ -6,4 +6,5 @@ namespace Hemou.Application.Identity.Privacy;
 
 public sealed record DeleteUserDataCommand(
     string? SubjectId,
-    string? Reason) : ICommand<Result<DataSubjectRequestDto>>, ITransactionalCommand;
+    string? Reason,
+    IReadOnlyList<string>? SubjectAliases = null) : ICommand<Result<DataSubjectRequestDto>>, ITransactionalCommand;

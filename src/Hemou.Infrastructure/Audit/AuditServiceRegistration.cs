@@ -31,8 +31,8 @@ public static class AuditServiceRegistration
         services.AddScoped<IAuditDsrReadStore, PostgresAuditDsrReadStore>();
 
         services.AddScoped<IIntegrationEventOutbox, ScopedIntegrationEventOutbox>();
-        services.AddScoped<IOutboxConsumer, AuditOutboxConsumer>();
         services.AddScoped<IOutboxConsumer, AuditDsrDeletionOutboxConsumer>();
+        services.AddScoped<IOutboxConsumer, AuditOutboxConsumer>();
 
         services.AddScoped<EfCoreUnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => new OutboxUnitOfWorkDecorator(

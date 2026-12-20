@@ -5,14 +5,16 @@ using Hemou.Domain.Audit;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Hemou.Infrastructure.Audit;
 
 public sealed class AuditDsrDeletionOutboxConsumer(
     IDbConnectionFactory connectionFactory,
+    IDbSession dbSession,
     IOptions<AuditOptions> auditOptions,
-    IPrivacySettingsProvider privacySettingsProvider,
-    IDataSubjectDeletionStepTracker stepTracker,
+    IPrivacySettingsProvider? privacySettingsProvider = null,
+    IDataSubjectDeletionStepTracker? stepTracker = null,
     TimeProvider? timeProvider = null) : IOutboxConsumer
 {
     private const string StepName = "audit";
@@ -34,10 +36,12 @@ public sealed class AuditDsrDeletionOutboxConsumer(
             ?? throw new InvalidOperationException("Failed to deserialize UserDataDeletionRequestedV1 payload.");
 
         var nowUtc = (timeProvider ?? TimeProvider.System).GetUtcNow().ToUniversalTime();
-        var reasonCode = privacySettingsProvider.GetSettings().AuditTombstoneReasonCode;
+        var reasonCode = privacySettingsProvider?.GetSettings().AuditTombstoneReasonCode ?? "gdpr-erasure";
 
-        await using (var conn = await connectionFactory.OpenConnectionAsync(cancellationToken))
-        await using (var tx = await conn.BeginTransactionAsync(cancellationToken))
+        await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+        dbSession.Attach((NpgsqlConnection)conn, (NpgsqlTransaction)tx);
+        try
         {
             await conn.ExecuteAsync(new CommandDefinition(
                 "SELECT pg_advisory_xact_lock(@LockKey);",
@@ -194,9 +198,13 @@ public sealed class AuditDsrDeletionOutboxConsumer(
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
+            if (stepTracker is not null)
+                await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
-
-        await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
+        finally
+        {
+            dbSession.Clear();
+        }
     }
 }

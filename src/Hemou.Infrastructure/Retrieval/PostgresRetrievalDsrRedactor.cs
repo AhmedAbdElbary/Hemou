@@ -15,6 +15,7 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
         IReadOnlyCollection<Guid> affectedDocumentIds,
         IReadOnlyCollection<string> piiFieldNames,
         string subjectId,
+        IReadOnlyCollection<string> subjectAliases,
         string pseudonym,
         CancellationToken cancellationToken = default)
     {
@@ -24,6 +25,7 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
             ?? throw new InvalidOperationException("IRetrievalDsrRedactor requires an active IDbSession transaction.");
 
         var piiSet = new HashSet<string>(piiFieldNames, StringComparer.OrdinalIgnoreCase);
+        var matchTerms = BuildMatchTerms(subjectId, subjectAliases);
 
         if (affectedDocumentIds.Count > 0)
         {
@@ -43,7 +45,7 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
 
             foreach (var row in metaRows)
             {
-                var updated = RedactMetadataJson(row.MetadataJson, piiSet, subjectId);
+                var updated = RedactMetadataJson(row.MetadataJson, piiSet, matchTerms);
                 if (!string.Equals(updated, row.MetadataJson, StringComparison.Ordinal))
                 {
                     await conn.ExecuteAsync(new CommandDefinition(
@@ -87,28 +89,33 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
                 cancellationToken: cancellationToken));
         }
 
-        // Redact subject identity from chunk content (tsv is a STORED generated column and updates automatically).
-        var likePattern = $"%{EscapeLike(subjectId)}%";
+        // Redact subject identity and aliases from chunk content (tsv is a STORED generated column and updates automatically).
+        var likePatterns = matchTerms.Select(t => $"%{EscapeLike(t)}%").ToArray();
         const string selectChunksSql = """
             SELECT id AS Id, content AS Content
             FROM retrieval.chunks
-            WHERE content ILIKE @LikePattern ESCAPE '\';
+            WHERE EXISTS (
+                SELECT 1
+                FROM unnest(@LikePatterns) AS pattern
+                WHERE content ILIKE pattern ESCAPE '\'
+            );
             """;
 
         var chunkRows = await conn.QueryAsync<(Guid Id, string Content)>(new CommandDefinition(
             selectChunksSql,
-            new { LikePattern = likePattern },
+            new { LikePatterns = likePatterns },
             transaction: tx,
             cancellationToken: cancellationToken));
 
-        var escapedPattern = Regex.Escape(subjectId);
+        var regexes = matchTerms
+            .Select(t => new Regex(Regex.Escape(t), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            .ToArray();
+
         foreach (var chunk in chunkRows)
         {
-            var redactedContent = Regex.Replace(
-                chunk.Content,
-                escapedPattern,
-                RedactedMarker,
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var redactedContent = chunk.Content;
+            foreach (var regex in regexes)
+                redactedContent = regex.Replace(redactedContent, RedactedMarker);
 
             if (!string.Equals(redactedContent, chunk.Content, StringComparison.Ordinal))
             {
@@ -121,7 +128,25 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
         }
     }
 
-    private static string RedactMetadataJson(string metadataJson, HashSet<string> piiFields, string subjectId)
+    private static string[] BuildMatchTerms(string subjectId, IReadOnlyCollection<string> subjectAliases)
+    {
+        var terms = new List<string> { subjectId.Trim() };
+        foreach (var alias in subjectAliases)
+        {
+            if (string.IsNullOrWhiteSpace(alias))
+                continue;
+            var trimmed = alias.Trim();
+            if (trimmed.Length >= 3)
+                terms.Add(trimmed);
+        }
+
+        return terms
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(t => t.Length)
+            .ToArray();
+    }
+
+    private static string RedactMetadataJson(string metadataJson, HashSet<string> piiFields, string[] matchTerms)
     {
         JsonNode? root;
         try
@@ -143,7 +168,7 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
                 continue;
 
             if (prop.Value is JsonValue val && val.TryGetValue<string>(out var str) &&
-                str.Contains(subjectId, StringComparison.OrdinalIgnoreCase))
+                matchTerms.Any(t => str.Contains(t, StringComparison.OrdinalIgnoreCase)))
             {
                 obj[prop.Key] = JsonValue.Create(RedactedMarker);
                 changed = true;
@@ -153,7 +178,7 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
                 for (var i = 0; i < arr.Count; i++)
                 {
                     if (arr[i] is JsonValue item && item.TryGetValue<string>(out var itemStr) &&
-                        itemStr.Contains(subjectId, StringComparison.OrdinalIgnoreCase))
+                        matchTerms.Any(t => itemStr.Contains(t, StringComparison.OrdinalIgnoreCase)))
                     {
                         arr[i] = JsonValue.Create(RedactedMarker);
                         changed = true;

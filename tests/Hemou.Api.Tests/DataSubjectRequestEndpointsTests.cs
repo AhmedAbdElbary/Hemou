@@ -196,13 +196,27 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
     public async Task AdminDelete_ForAnotherUser_AuditsAction_DeletesRedactsPseudonymizesRetainsBlobs_KeepsChainValid_AndIsIdempotent()
     {
         using var baseFactory = new HemouApiFactory();
-        using var factory = ConfigureFactory(baseFactory);
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Hemou", postgres.ConnectionString);
+            builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
+            builder.UseSetting("Hemou:DocumentIntelligence:Types:0:Name", "CustomCert");
+            builder.UseSetting("Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:Name", "custom_witness_name");
+            builder.UseSetting("Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:DataType", "String");
+            builder.UseSetting("Hemou:DocumentIntelligence:Types:0:FieldSchemas:0:IsPersonalData", "true");
+        });
         using var client = factory.CreateClient();
 
-        const string targetUser = "dsr-delete-target-user";
+        const string targetUser = "b7a1f3c2-9d4e-4b8a-9123-000000000042";
+        const string targetAlias = "Alice Mercer";
         const string adminUser = "dsr-admin-operator";
 
-        var seeded = await SeedSubjectDataAsync(targetUser, "Target Conv", "Target Doc", "drawn_by");
+        var seeded = await SeedSubjectDataAsync(
+            targetUser,
+            "Target Conv",
+            "Target Doc",
+            "custom_witness_name",
+            piiValueOverride: targetAlias);
 
         var adminToken = TestJwtTokenIssuer.IssueToken(adminUser, ["Admin"]);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
@@ -211,7 +225,8 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
         {
             type = "Delete",
             subjectId = targetUser,
-            reason = "GDPR Art. 17 erasure"
+            reason = "GDPR Art. 17 erasure",
+            subjectAliases = new[] { targetAlias, "xy" }
         });
         Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
 
@@ -275,9 +290,9 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
             Assert.NotNull(evidentialApprover);
             Assert.StartsWith("dsr-erased:", evidentialApprover, StringComparison.Ordinal);
 
-            // 3. Knowledge + Retrieval PII redacted, search no longer matches targetUser, blob retained
+            // 3. Knowledge + Retrieval PII redacted (including config-tagged field + human name alias), search no longer matches alias, blob retained
             var extractedVal = await conn.ExecuteScalarAsync<string?>(
-                "SELECT value FROM knowledge.extracted_fields WHERE document_id = @DocId AND field_name = 'drawn_by';",
+                "SELECT value FROM knowledge.extracted_fields WHERE document_id = @DocId AND field_name = 'custom_witness_name';",
                 new { DocId = seeded.DocumentId });
             Assert.Equal("[REDACTED]", extractedVal);
 
@@ -285,11 +300,17 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
                 "SELECT metadata::text FROM knowledge.documents WHERE id = @DocId;",
                 new { DocId = seeded.DocumentId });
             Assert.NotNull(docMetaJson);
-            Assert.DoesNotContain(targetUser, docMetaJson, StringComparison.Ordinal);
+            Assert.DoesNotContain(targetAlias, docMetaJson, StringComparison.OrdinalIgnoreCase);
+
+            var retrievalMetaJson = await conn.ExecuteScalarAsync<string?>(
+                "SELECT metadata::text FROM retrieval.document_metadata WHERE document_id = @DocId;",
+                new { DocId = seeded.DocumentId });
+            Assert.NotNull(retrievalMetaJson);
+            Assert.DoesNotContain(targetAlias, retrievalMetaJson, StringComparison.OrdinalIgnoreCase);
 
             var searchMatchCount = await conn.ExecuteScalarAsync<int>(
                 "SELECT COUNT(*) FROM retrieval.chunks WHERE document_id = @DocId AND tsv @@ plainto_tsquery('english', @Query);",
-                new { DocId = seeded.DocumentId, Query = targetUser });
+                new { DocId = seeded.DocumentId, Query = targetAlias });
             Assert.Equal(0, searchMatchCount);
 
             var blobCount = await conn.ExecuteScalarAsync<int>(
@@ -297,7 +318,11 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
                 new { Hash = seeded.BlobHash });
             Assert.Equal(1, blobCount);
 
-            // 4. Audit: admin action audited, subject payloads deleted, tombstone present
+            // 4. Audit: admin action audited, subject payloads deleted, tombstone present, and aliases never copied into audit_payloads
+            var aliasInAuditPayloads = await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM audit.audit_payloads WHERE redacted_payload_json::text ILIKE @AliasPattern;",
+                new { AliasPattern = $"%{targetAlias}%" });
+            Assert.Equal(0, aliasInAuditPayloads);
             var adminActionAuditCount = await conn.ExecuteScalarAsync<int>(
                 "SELECT COUNT(*) FROM audit.audit_entries WHERE action_type = 'DataSubjectRequestActioned' AND actor_principal = @Admin;",
                 new { Admin = adminUser });
@@ -363,8 +388,10 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
         string subjectId,
         string conversationTitle,
         string documentTitle,
-        string piiFieldName)
+        string piiFieldName,
+        string? piiValueOverride = null)
     {
+        var piiValue = piiValueOverride ?? subjectId;
         var convId = Guid.NewGuid();
         var msgId = Guid.NewGuid();
         var fbId = Guid.NewGuid();
@@ -431,7 +458,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
             new { Hash = blobHash },
             tx);
 
-        var metaJson = JsonSerializer.Serialize(new Dictionary<string, string> { [piiFieldName] = subjectId });
+        var metaJson = JsonSerializer.Serialize(new Dictionary<string, string> { [piiFieldName] = piiValue });
         await conn.ExecuteAsync(
             """
             INSERT INTO knowledge.documents (
@@ -465,7 +492,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
                 1, 612, 792, '{}'::jsonb, true, '1.0'
             );
             """,
-            new { Id = Guid.NewGuid(), DocId = docId, FieldName = piiFieldName, Value = subjectId },
+            new { Id = Guid.NewGuid(), DocId = docId, FieldName = piiFieldName, Value = piiValue },
             tx);
 
         await conn.ExecuteAsync(
@@ -491,7 +518,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
             {
                 Id = chunkId,
                 DocId = docId,
-                Content = $"Drawing prepared by {subjectId} for inspection.",
+                Content = $"Drawing prepared by {piiValue} for inspection.",
                 Principals = new[] { subjectId, "role:Admin" }
             },
             tx);

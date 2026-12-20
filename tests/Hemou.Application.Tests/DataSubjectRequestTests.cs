@@ -80,10 +80,12 @@ public sealed class DataSubjectRequestTests
     }
 
     [Fact]
-    public async Task DeleteUserDataHandler_Self_EnqueuesDeletionRequested_WithoutAdminActionEvent()
+    public async Task DeleteUserDataHandler_Self_EnqueuesDeletionRequested_WithDerivedAliases_AndFiltersShortOnes()
     {
         var repo = new InMemoryDsrRepository();
-        var userAccessor = new StubCurrentUserAccessor(new AuthenticatedUser("user-a", "A", null, [HemouRole.Reader], []));
+        var userAccessor = new StubCurrentUserAccessor(
+            new AuthenticatedUser("user-a", "Alice Mercer", "alice@hemou.local", [HemouRole.Reader], []),
+            ["Alice Mercer", "al", "alice@hemou.local", "user-a"]);
         var outbox = new RecordingOutbox();
 
         var handler = new DeleteUserDataHandler(repo, userAccessor, outbox);
@@ -93,6 +95,11 @@ public sealed class DataSubjectRequestTests
         Assert.Equal("InProgress", result.Value.Status);
         var evt = Assert.IsType<UserDataDeletionRequestedV1>(Assert.Single(outbox.Enqueued));
         Assert.Equal("user-a", evt.SubjectId);
+        Assert.NotNull(evt.SubjectAliases);
+        Assert.Contains("Alice Mercer", evt.SubjectAliases);
+        Assert.Contains("alice@hemou.local", evt.SubjectAliases);
+        Assert.DoesNotContain("al", evt.SubjectAliases);
+        Assert.DoesNotContain("user-a", evt.SubjectAliases);
     }
 
     [Fact]
@@ -154,11 +161,14 @@ public sealed class DataSubjectRequestTests
             Task.FromResult<IReadOnlyList<DataSubjectRequestDto>>(item is null ? [] : [item]);
     }
 
-    private sealed class StubCurrentUserAccessor(AuthenticatedUser? user) : ICurrentUserAccessor
+    private sealed class StubCurrentUserAccessor(
+        AuthenticatedUser? user,
+        IReadOnlyList<string>? aliases = null) : ICurrentUserAccessor
     {
         public string? GetCurrentUserSubject() => user?.Subject;
         public AuthenticatedUser? GetCurrentUser() => user;
         public AuthenticatedUser GetRequiredUser() => user ?? throw new InvalidOperationException();
+        public IReadOnlyList<string> GetCurrentUserAliases() => aliases ?? [];
     }
 
     private sealed class StubPrivacySettingsProvider(PrivacySettingsDto settings) : IPrivacySettingsProvider

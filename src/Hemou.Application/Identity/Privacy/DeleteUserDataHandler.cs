@@ -46,6 +46,15 @@ public sealed class DeleteUserDataHandler(
 
         await repository.AddAsync(request, cancellationToken);
 
+        var aliases = (isSelf
+                ? currentUserAccessor.GetCurrentUserAliases()
+                : command.SubjectAliases ?? [])
+            .Where(a => !string.IsNullOrWhiteSpace(a))
+            .Select(a => a.Trim())
+            .Where(a => a.Length >= 3 && !string.Equals(a, targetSubjectId, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
         var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D");
         outbox.Enqueue(new UserDataDeletionRequestedV1(
             Guid.NewGuid(),
@@ -54,7 +63,8 @@ public sealed class DeleteUserDataHandler(
             request.Id.Value,
             targetSubjectId,
             currentUser.Subject,
-            nowUtc));
+            nowUtc,
+            aliases));
 
         if (!isSelf)
         {

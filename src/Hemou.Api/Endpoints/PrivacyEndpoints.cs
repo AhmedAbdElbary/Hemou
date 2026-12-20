@@ -29,7 +29,7 @@ public static class PrivacyEndpoints
 
             Result<DataSubjectRequestDto> result = requestType == DataSubjectRequestType.Export
                 ? await mediator.Send(new ExportUserDataCommand(body.SubjectId, body.Reason), ct)
-                : await mediator.Send(new DeleteUserDataCommand(body.SubjectId, body.Reason), ct);
+                : await mediator.Send(new DeleteUserDataCommand(body.SubjectId, body.Reason, body.SubjectAliases), ct);
 
             if (result.IsFailure)
                 return MapFailure(result.Error);

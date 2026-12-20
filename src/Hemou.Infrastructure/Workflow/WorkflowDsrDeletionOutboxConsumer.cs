@@ -5,12 +5,14 @@ using Dapper;
 using Hemou.Application.Identity.Contracts;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
+using Npgsql;
 
 namespace Hemou.Infrastructure.Workflow;
 
 public sealed class WorkflowDsrDeletionOutboxConsumer(
     IDbConnectionFactory connectionFactory,
-    IDataSubjectDeletionStepTracker stepTracker) : IOutboxConsumer
+    IDbSession dbSession,
+    IDataSubjectDeletionStepTracker? stepTracker = null) : IOutboxConsumer
 {
     private const string StepName = "workflow";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -31,8 +33,10 @@ public sealed class WorkflowDsrDeletionOutboxConsumer(
 
         var pseudonym = Pseudonymize(evt.SubjectId);
 
-        await using (var conn = await connectionFactory.OpenConnectionAsync(cancellationToken))
-        await using (var tx = await conn.BeginTransactionAsync(cancellationToken))
+        await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken);
+        dbSession.Attach((NpgsqlConnection)conn, (NpgsqlTransaction)tx);
+        try
         {
             const string dedupeSql = """
                 INSERT INTO hemou_meta.outbox_consumer_dedupe (consumer_name, event_id)
@@ -101,10 +105,14 @@ public sealed class WorkflowDsrDeletionOutboxConsumer(
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
+            if (stepTracker is not null)
+                await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
-
-        await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
+        finally
+        {
+            dbSession.Clear();
+        }
     }
 
     private static string Pseudonymize(string subjectId)
