@@ -21,6 +21,13 @@ public static class IdentityServiceRegistration
 
         services.AddSingleton<IValidateOptions<AuthOptions>, AuthOptionsValidator>();
 
+        services.AddOptions<ComplianceOptions>()
+            .Bind(configuration.GetSection(ComplianceOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddSingleton<IComplianceSettingsProvider, OptionsComplianceSettingsProvider>();
+
         var authOptions = configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
 
         services.AddHttpContextAccessor();
