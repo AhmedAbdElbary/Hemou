@@ -143,6 +143,42 @@ public static class AdminEndpoints
 
             return Results.Accepted(value: new AdminReprocessResponse(result.Value));
         });
+
+        group.MapGet("/access-review", async (
+            string? format,
+            IMediator mediator,
+            CancellationToken ct) =>
+        {
+            AccessReviewExportFormat exportFormat;
+            if (string.IsNullOrWhiteSpace(format) || string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+            {
+                exportFormat = AccessReviewExportFormat.Json;
+            }
+            else if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
+            {
+                exportFormat = AccessReviewExportFormat.Csv;
+            }
+            else
+            {
+                return Results.BadRequest(new { error = "Unsupported export format. Allowed values: csv, json." });
+            }
+
+            var result = await mediator.Send(new GenerateAccessReviewReportQuery(exportFormat), ct);
+            if (result.IsFailure)
+            {
+                return result.Error.Code switch
+                {
+                    "compliance.access_review_disabled" => Results.NotFound(),
+                    "compliance.forbidden" => Results.Forbid(),
+                    _ => Results.Problem(detail: result.Error.Message, statusCode: StatusCodes.Status400BadRequest)
+                };
+            }
+
+            return Results.File(
+                System.Text.Encoding.UTF8.GetBytes(result.Value.Content),
+                result.Value.ContentType,
+                result.Value.FileName);
+        });
     }
 
     private static IResult ToHttpResult<T>(Result<T> result)
