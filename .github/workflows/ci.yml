@@ -109,3 +109,29 @@ jobs:
 
       - name: Run deterministic evaluation smoke gate (no Ollama)
         run: dotnet test tests/Hemou.Infrastructure.Tests/Hemou.Infrastructure.Tests.csproj --no-build --filter EvaluationSmokeIntegrationTests --verbosity normal
+
+  ops-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Docker Compose overlays and profiles
+        run: |
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local.yml config -q
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local.yml --profile observability config -q
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml config -q
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml --profile observability config -q
+
+      - name: Validate Prometheus config, alert rules, and Alertmanager config
+        run: ./scripts/ops/test-alert-rules.sh
+
+      - name: Validate Caddyfile
+        run: |
+          docker run --rm \
+            -e HEMOU_PUBLIC_HOSTNAME=hemou.example.com \
+            -e HEMOU_TLS_MODE=acme \
+            -e HEMOU_ACME_EMAIL=ops@example.com \
+            -v "${{ github.workspace }}/docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -v "${{ github.workspace }}/docker/caddy/snippets:/etc/caddy/snippets:ro" \
+            caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0 \
+            caddy validate --config /etc/caddy/Caddyfile

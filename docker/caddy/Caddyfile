@@ -1,0 +1,27 @@
+{
+	admin off
+}
+
+http://{$HEMOU_PUBLIC_HOSTNAME:localhost} {
+	redir https://{host}{uri} permanent
+}
+
+https://{$HEMOU_PUBLIC_HOSTNAME:localhost} {
+	import /etc/caddy/snippets/tls-{$HEMOU_TLS_MODE:local}.caddy
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy web:8080
+	}
+}

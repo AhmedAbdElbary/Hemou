@@ -84,3 +84,19 @@ Pinned to **ASVS 4.0.3** chapter numbering (V1 Architecture … V14 Configuratio
 | **V12 Files & Resources** — 12.1.1–12.1.3, 12.2.1, 12.3.1, 12.4.1, 12.5.2 | Upload size/type limits, decompression-bomb protection, path traversal, untrusted file execution isolation | **Y** | Magic-byte sniffing (`415` on spoof); `MaxUploadBytes` (`413`); `ZipArchiveHandler` ratio/bytes/entries/depth/`../` guards; out-of-process `Hemou.ParseWorker` with memory/CPU/time limits (fail closed if OS limits cannot be applied); OCR pixel budget for PNG/JPEG/TIFF | `DocumentUploadEndpointTests` (`Upload_SpoofedPdfExtension_Returns415UnsupportedMediaType`, `Upload_ExceedingMaxUploadBytes_Returns413PayloadTooLarge`); `ZipArchiveSecurityTests`; `ParseWorkerAndFormatParsersTests`; `ParseWorkerIsolationTests.KillingParseWorkerMidParse_NeverTakesDownLiveApi_AndSubsequentParseSucceeds`; `ParseWorkerAndFormatParsersTests.ParseWorker_JobObjectFailure_FailsClosedAndKillsWorker`; `OcrPipelineTests.ImageOcrParser_OversizedTiff_AndUnknownDimensions_FailClosed`; `OcrPipelineTests` |
 | **V13 API & Web Service** — 13.1.1, 13.1.3, 13.2.1–13.2.3, 13.2.6 | REST verbs/authorization per route, schema validation, CORS, content-type | **Y** — REST/SSE Minimal APIs; **13.3 (SOAP) and 13.4 (GraphQL) N/A** (not used) | Per-route authorization policies; explicit CORS origin allow-list without credentials; validated request DTOs (`400 ValidationProblem`) | `EndpointAuthorizationMatrixTests`; `CorsPolicyTests`; `AdminEndpointsTests.AdminReprocess_Us6_Returns202Accepted_AndValidationRejectsInvalidConfigs` |
 | **V14 Configuration** — 14.1.x, 14.2.1, 14.3.2, 14.4.1–14.4.7, 14.5.x | Build hygiene, dependency management, no debug leakage, HTTP security headers | **Y** | `-warnaserror` builds; NuGet vulnerability audit; security headers middleware (CSP, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`) | `SecurityHeadersAndRateLimitTests`; `docs/plans/m007-license-scan.md` |
+
+---
+
+## 10. M11 Operations & Observability Permissive Licenses
+
+| Component | License | Usage |
+| :--- | :--- | :--- |
+| **Caddy** (`caddy:2.9-alpine`) | `Apache-2.0` | TLS 1.2/1.3 reverse proxy (ACME & mounted certificates) |
+| **Prometheus** (`prom/prometheus:v3.2.1`) | `Apache-2.0` | Metrics scraping & SLO alert rule evaluation |
+| **Alertmanager** (`prom/alertmanager:v0.28.1`) | `Apache-2.0` | Alert routing & inhibition |
+| **Prometheus Pushgateway** (`prom/pushgateway:v1.11.0`) | `Apache-2.0` | Batch backup & TLS cert-expiry metrics ingestion |
+| **OpenTelemetry Collector Contrib** (`0.120.0`) | `Apache-2.0` | OTLP ingestion & Prometheus/Aspire export |
+| **.NET Aspire Dashboard** (`9.1`) | `MIT` | Primary traces, logs, and metrics dashboard |
+| **Perses** *(optional dashboard definition)* | `Apache-2.0` | Optional Prometheus dashboard JSON |
+| **Apache JMeter** (`5.6.3`) | `Apache-2.0` | Medium-scale load testing (`tests/Hemou.LoadTests/`) |
+

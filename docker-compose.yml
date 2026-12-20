@@ -1,137 +1,96 @@
+# Base Compose file defining shared application, proxy, and optional observability/S3/OCR services.
+# Pair with an environment overlay:
+#   Local:      docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+#   Production: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Note: Hemou.ParseWorker is NOT a standalone service; it runs as an isolated per-document
+# subprocess spawned by Hemou.Api using the /tmp tmpfs mount.
+
 services:
-  postgres:
-    image: pgvector/pgvector:pg17
-    container_name: hemou-pg
-    environment:
-      POSTGRES_DB: ${HEMOU_PG_DB:?HEMOU_PG_DB is required}
-      POSTGRES_USER: ${HEMOU_PG_USER:?HEMOU_PG_USER is required}
-      POSTGRES_PASSWORD: ${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}
-    ports:
-      - "127.0.0.1:${HEMOU_PG_PORT:?HEMOU_PG_PORT is required}:5432"
-    volumes:
-      - hemou_pg_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    mem_limit: 512m
-
-  ollama:
-    image: ollama/ollama:${HEMOU_OLLAMA_IMAGE_TAG:?HEMOU_OLLAMA_IMAGE_TAG is required}
-    container_name: hemou-ollama
-    environment:
-      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:?OLLAMA_MAX_LOADED_MODELS is required}
-      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:?OLLAMA_NUM_PARALLEL is required}
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:?OLLAMA_KEEP_ALIVE is required}
-      OLLAMA_FLASH_ATTENTION: ${OLLAMA_FLASH_ATTENTION:?OLLAMA_FLASH_ATTENTION is required}
-      OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:?OLLAMA_KV_CACHE_TYPE is required}
-    ports:
-      - "127.0.0.1:${HEMOU_OLLAMA_PORT:?HEMOU_OLLAMA_PORT is required}:11434"
-    volumes:
-      - hemou_ollama_data:/root/.ollama
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-    mem_limit: 3500m
-
-  keycloak:
-    image: quay.io/keycloak/keycloak:${HEMOU_KEYCLOAK_IMAGE_TAG:-26.1.4}
-    container_name: hemou-keycloak
-    command: ["start-dev", "--import-realm", "--http-port=8080", "--health-enabled=true"]
-    environment:
-      KEYCLOAK_ADMIN: ${HEMOU_KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${HEMOU_KEYCLOAK_ADMIN_PASSWORD:-HemouDemoAdmin!2026}
-      KC_HTTP_RELATIVE_PATH: /
-      KC_HOSTNAME_STRICT: "false"
-    ports:
-      - "127.0.0.1:${HEMOU_KEYCLOAK_PORT:-8180}:8080"
-    volumes:
-      - ./infra/keycloak/hemou-realm.json:/opt/keycloak/data/import/hemou-realm.json:ro
-    healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-    mem_limit: 768m
-
   api:
+    image: hemou/api:${HEMOU_IMAGE_TAG:-1.0.0}
     build:
       context: .
       dockerfile: src/Hemou.Api/Dockerfile
     container_name: hemou-api
+    user: "1654:1654"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__Hemou: "Host=postgres;Port=5432;Database=${HEMOU_PG_DB:?HEMOU_PG_DB is required};Username=${HEMOU_PG_USER:?HEMOU_PG_USER is required};Password=${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}"
-      Hemou__Persistence__RunMigrationsOnStartup: "true"
-      Hemou__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
-      Hemou__Auth__Audience: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
-      Hemou__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
-      Hemou__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
-      Hemou__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
       Hemou__Tools__InternalApiBaseUrl: http://mock-internal-api:8080
       Hemou__BlobStore__LocalRootPath: /app/data/blobs
       Hemou__Retrieval__Reranker__ModelPath: /models/reranker
-      Hemou__Retrieval__Reranker__Enabled: "false"
-      Hemou__Ai__Endpoint: http://ollama:11434
+      Hemou__Retrieval__Reranker__Enabled: ${HEMOU_RERANKER_ENABLED:-false}
+      Hemou__Ai__HostingMode: ${HEMOU_AI_HOSTING_MODE:-Ollama}
+      Hemou__Ai__Provider: ${HEMOU_AI_PROVIDER:-Ollama}
+      Hemou__Ai__Endpoint: ${HEMOU_AI_ENDPOINT:-http://ollama:11434}
       Hemou__Ai__ChatModel: ${HEMOU_AI_CHAT_MODEL:?HEMOU_AI_CHAT_MODEL is required}
       Hemou__Ai__EmbeddingModel: ${HEMOU_AI_EMBEDDING_MODEL:?HEMOU_AI_EMBEDDING_MODEL is required}
       Hemou__Ai__EmbeddingDimensions: ${HEMOU_AI_EMBEDDING_DIMENSIONS:?HEMOU_AI_EMBEDDING_DIMENSIONS is required}
       Hemou__Cors__AllowedOrigins__0: ${HEMOU_CORS_ORIGIN:?HEMOU_CORS_ORIGIN is required}
-    ports:
-      - "127.0.0.1:${HEMOU_API_PORT:?HEMOU_API_PORT is required}:8080"
+      Hemou__Observability__ServiceName: hemou-api
+      Hemou__Observability__OtlpEndpoint: ${HEMOU_OTLP_ENDPOINT:-http://otel-collector:4317}
     volumes:
       - hemou_blob_data:/app/data/blobs
       - ${HEMOU_RERANKER_MODELS_PATH:-./.data/models/reranker}:/models/reranker:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-      ollama:
-        condition: service_healthy
-      keycloak:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
     mem_limit: 512m
 
   mock-internal-api:
+    image: hemou/mock-internal-api:${HEMOU_IMAGE_TAG:-1.0.0}
     build:
       context: .
       dockerfile: src/Hemou.MockInternalApi/Dockerfile
     container_name: hemou-mock-internal-api
+    user: "1654:1654"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      MockInternalApi__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
       MockInternalApi__Auth__ValidAudiences__0: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
       MockInternalApi__Auth__ValidAudiences__1: hemou-internal-api
-      MockInternalApi__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
-      MockInternalApi__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
-      MockInternalApi__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
-    ports:
-      - "127.0.0.1:${HEMOU_MOCK_API_PORT:-5050}:8080"
-    depends_on:
-      keycloak:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 15s
     mem_limit: 256m
 
   web:
+    image: hemou/web:${HEMOU_IMAGE_TAG:-1.0.0}
     build:
       context: ./web
       dockerfile: Dockerfile
     container_name: hemou-web
-    ports:
-      - "127.0.0.1:${HEMOU_WEB_PORT:?HEMOU_WEB_PORT is required}:8080"
+    user: "101:101"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/cache/nginx:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
@@ -140,55 +99,188 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 10s
+    mem_limit: 128m
+
+  caddy:
+    image: caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0 # caddy:2.9-alpine (Apache-2.0)
+    container_name: hemou-caddy
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    environment:
+      HEMOU_PUBLIC_HOSTNAME: ${HEMOU_PUBLIC_HOSTNAME:-localhost}
+      HEMOU_TLS_MODE: ${HEMOU_TLS_MODE:-local}
+      HEMOU_ACME_EMAIL: ${HEMOU_ACME_EMAIL:-ops@example.com}
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docker/caddy/snippets:/etc/caddy/snippets:ro
+      - hemou_caddy_data:/data
+      - hemou_caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 443"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     mem_limit: 128m
 
   seaweedfs:
-    image: chrislusf/seaweedfs:3.79
+    image: chrislusf/seaweedfs:3.79@sha256:21425305e04b355904ef350ff75a4e81b8afc5124f63e0485b946164b58562d3 # chrislusf/seaweedfs:3.79 (Apache-2.0)
     container_name: hemou-seaweedfs
     profiles: ["s3", "seaweedfs"]
     command: "server -s3 -s3.port=8333"
-    ports:
-      - "127.0.0.1:${HEMOU_S3_PORT:?HEMOU_S3_PORT is required}:8333"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
     volumes:
       - hemou_s3_data:/data
     mem_limit: 256m
 
+  ocr:
+    image: hertzg/tesseract-server@sha256:29f62caf8cb22f6d47ee13e297f259e36597b7294d5b886c0fe78d9fbf82ef65 # hertzg/tesseract-server (multi-arch, git-421c25d4, MIT)
+    container_name: hemou-ocr
+    profiles: ["ocr"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    environment:
+      OMP_THREAD_LIMIT: "1"
+    mem_limit: 512m
+
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.120.0
+    image: otel/opentelemetry-collector-contrib:0.120.0@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917 # otel-collector-contrib:0.120.0 (Apache-2.0)
     container_name: hemou-otel-collector
     profiles: ["observability"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     volumes:
-      - ./infra/otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
-    ports:
-      - "127.0.0.1:4317:4317"
-      - "127.0.0.1:4318:4318"
+      - ./docker/observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
     depends_on:
       - aspire-dashboard
     mem_limit: 256m
 
-  aspire-dashboard:
-    image: mcr.microsoft.com/dotnet/aspire-dashboard:9.1
-    container_name: hemou-aspire-dashboard
+  prometheus:
+    image: prom/prometheus:v3.2.1@sha256:6927e0919a144aa7616fd0137d4816816d42f6b816de3af269ab065250859a62 # prom/prometheus:v3.2.1 (Apache-2.0)
+    container_name: hemou-prometheus
     profiles: ["observability"]
-    environment:
-      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
-    ports:
-      - "127.0.0.1:18888:18888"
-    mem_limit: 256m
-
-  ocr:
-    image: hertzg/tesseract-server:latest
-    container_name: hemou-ocr
-    profiles: ["ocr"]
-    environment:
-      OMP_THREAD_LIMIT: "1"
-    ports:
-      - "127.0.0.1:${HEMOU_OCR_PORT:-8884}:8884"
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./docker/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/observability/rules:/etc/prometheus/rules:ro
+      - hemou_prometheus_data:/prometheus
+    depends_on:
+      - otel-collector
+      - alertmanager
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/healthy >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     mem_limit: 512m
 
+  alertmanager:
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba # prom/alertmanager:v0.28.1 (Apache-2.0)
+    container_name: hemou-alertmanager
+    profiles: ["observability"]
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    volumes:
+      - ./docker/observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - hemou_alertmanager_data:/alertmanager
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9093/-/healthy >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.0@sha256:99392035ae99754b40e579088710df184b6a730b77670148f44102ba9ee01d2f # prom/pushgateway:v1.11.0 (Apache-2.0)
+    container_name: hemou-pushgateway
+    profiles: ["observability"]
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9091/-/healthy >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m
+
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:9.1@sha256:bd9d365a596747a7d5eaf68f3d755a527cde4b0be0bc0547894566c16fa204c5 # aspire-dashboard:9.1 (MIT)
+    container_name: hemou-aspire-dashboard
+    profiles: ["observability"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    mem_limit: 256m
+
 volumes:
-  hemou_pg_data:
-  hemou_ollama_data:
   hemou_blob_data:
   hemou_s3_data:
+  hemou_caddy_data:
+  hemou_caddy_config:
+  hemou_prometheus_data:
+  hemou_alertmanager_data:

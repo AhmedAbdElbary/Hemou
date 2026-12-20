@@ -10,6 +10,10 @@ processors:
   batch:
 
 exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion:
+      enabled: true
   otlp:
     endpoint: aspire-dashboard:18889
     tls:
@@ -24,7 +28,7 @@ service:
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp]
+      exporters: [prometheus, otlp]
     logs:
       receivers: [otlp]
       processors: [batch]

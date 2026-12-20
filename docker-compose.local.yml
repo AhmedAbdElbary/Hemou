@@ -1,0 +1,162 @@
+# Local offline development & demo overlay (zero cloud credentials).
+# Usage: docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87 # pgvector:0.8.0-pg17 (PostgreSQL License)
+    container_name: hemou-pg
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${HEMOU_PG_DB:?HEMOU_PG_DB is required}
+      POSTGRES_USER: ${HEMOU_PG_USER:?HEMOU_PG_USER is required}
+      POSTGRES_PASSWORD: ${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}
+    ports:
+      - "127.0.0.1:${HEMOU_PG_PORT:?HEMOU_PG_PORT is required}:5432"
+    volumes:
+      - hemou_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+
+  ollama:
+    image: ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec # ollama/ollama:0.40.18 (MIT)
+    container_name: hemou-ollama
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:?OLLAMA_MAX_LOADED_MODELS is required}
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:?OLLAMA_NUM_PARALLEL is required}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:?OLLAMA_KEEP_ALIVE is required}
+      OLLAMA_FLASH_ATTENTION: ${OLLAMA_FLASH_ATTENTION:?OLLAMA_FLASH_ATTENTION is required}
+      OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:?OLLAMA_KV_CACHE_TYPE is required}
+    ports:
+      - "127.0.0.1:${HEMOU_OLLAMA_PORT:?HEMOU_OLLAMA_PORT is required}:11434"
+    volumes:
+      - hemou_ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 3500m
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1.4@sha256:044a457e04987e1fff756be3d2fa325a4ef420fa356b7034ecc9f1b693c32761 # keycloak:26.1.4 (Apache-2.0)
+    container_name: hemou-keycloak
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--health-enabled=true"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      KEYCLOAK_ADMIN: ${HEMOU_KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${HEMOU_KEYCLOAK_ADMIN_PASSWORD:-HemouDemoAdmin!2026}
+      KC_HTTP_RELATIVE_PATH: /
+      KC_HOSTNAME_STRICT: "false"
+    ports:
+      - "127.0.0.1:${HEMOU_KEYCLOAK_PORT:-8180}:8080"
+    volumes:
+      - ./infra/keycloak/hemou-realm.json:/opt/keycloak/data/import/hemou-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 768m
+
+  api:
+    environment:
+      ConnectionStrings__Hemou: "Host=postgres;Port=5432;Database=${HEMOU_PG_DB:?HEMOU_PG_DB is required};Username=${HEMOU_PG_USER:?HEMOU_PG_USER is required};Password=${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}"
+      Hemou__Deployment__Mode: Local
+      Hemou__Database__RequireTls: "false"
+      Hemou__Persistence__RunMigrationsOnStartup: "true"
+      Hemou__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
+      Hemou__Auth__Audience: ${HEMOU_AUTH_AUDIENCE:-hemou-api}
+      Hemou__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
+      Hemou__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
+      Hemou__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
+    ports:
+      - "127.0.0.1:${HEMOU_API_PORT:?HEMOU_API_PORT is required}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+
+  mock-internal-api:
+    environment:
+      MockInternalApi__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
+      MockInternalApi__Auth__ValidIssuers__0: ${HEMOU_AUTH_ISSUER_INTERNAL:-http://keycloak:8080/realms/hemou}
+      MockInternalApi__Auth__ValidIssuers__1: ${HEMOU_AUTH_ISSUER_PUBLIC:-http://localhost:8180/realms/hemou}
+      MockInternalApi__Auth__RequireHttpsMetadata: ${HEMOU_AUTH_REQUIRE_HTTPS_METADATA:-false}
+    ports:
+      - "127.0.0.1:${HEMOU_MOCK_API_PORT:-5050}:8080"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  web:
+    ports:
+      - "127.0.0.1:${HEMOU_WEB_PORT:?HEMOU_WEB_PORT is required}:8080"
+
+  caddy:
+    environment:
+      HEMOU_TLS_MODE: local
+    ports:
+      - "127.0.0.1:${HEMOU_LOCAL_HTTP_PORT:-8080}:80"
+      - "127.0.0.1:${HEMOU_LOCAL_HTTPS_PORT:-8443}:443"
+
+  seaweedfs:
+    ports:
+      - "127.0.0.1:${HEMOU_S3_PORT:?HEMOU_S3_PORT is required}:8333"
+
+  ocr:
+    ports:
+      - "127.0.0.1:${HEMOU_OCR_PORT:-8884}:8884"
+
+  otel-collector:
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+
+  prometheus:
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  alertmanager:
+    ports:
+      - "127.0.0.1:9093:9093"
+
+  pushgateway:
+    ports:
+      - "127.0.0.1:9091:9091"
+
+  aspire-dashboard:
+    environment:
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+    ports:
+      - "127.0.0.1:18888:18888"
+
+volumes:
+  hemou_pg_data:
+  hemou_ollama_data:
