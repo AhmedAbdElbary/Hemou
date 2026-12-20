@@ -130,6 +130,16 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Resilience:{RetryCount,BaseDelayMs,CircuitBreakerFailureRatio,BreakDurationSeconds,RequestTimeoutSeconds}` | `ResilienceOptions` | `2`, `200`, `0.5`, `30`, `30` | Positive bounds / `(0,1]` ratio | Polly v8 retry, circuit breaker, and timeout policies |
 | `Hemou:Caching:{EmbeddingCacheMaxEntries,RetrievalCacheEnabled,RetrievalCacheTtlSeconds}` | `CachingOptions` | `10000`, `false`, `60` | Non-negative bounds | Bounded embedding cache & ACL-aware retrieval cache (per-instance invalidation epoch; keep disabled for multi-instance deployments) |
 | `Hemou:Ingestion:MaxJobRetries` | `IngestionOptions` | `3` | `[Range(1, 20)]` | Max retries before `IngestionJob` transitions to `DeadLettered` |
+| `Hemou:Deployment:Mode` | `DeploymentOptions` | `"Local"` | `Local` \| `Production` | Deployment topology; `Production` enables strict `ProductionConfigStartupValidator` checks (HTTPS authority, HSTS, https-only CORS, DB TLS) |
+| `Hemou:Tls:CertificateSource` | `TlsOptions` | `"Acme"` | `Acme` \| `Mounted` | Caddy TLS certificate source (ADR 0015) |
+| `Hemou:Ai:HostingMode` | `AiProviderOptions` | `"Ollama"` | `Ollama` \| `Vllm` \| `Hosted` | Where model inference is hosted |
+| `Hemou:Database:{RequireTls,ExpectedPgMajorVersion,RequirePgVector}` | `DatabaseSafetyOptions` | `false`, `17`, `true` | Checked by `DatabasePreflightChecker` before DbUp | DB TLS (`SSL Mode=Require/VerifyCA/VerifyFull`), PostgreSQL major version, `pgvector` availability; superuser role rejected in `Production` mode |
+| `Hemou:Database:{PreMigrationBackupRequired,PreMigrationBackupMarkerPath,PreMigrationBackupMaxAgeMinutes}` | `DatabaseSafetyOptions` | `false`, `.data/backups/pre-migration.marker.json`, `60` | `PreMigrationBackupGate` | Blocks pending migrations unless `scripts/ops/pre-migration-backup.*` wrote a fresh JSON marker (`completedAtUtc`, `sha256`, `target`) |
+| `Hemou:Observability:{MetricsExportEnabled,AlertmanagerUrl}` | `ObservabilityOptions` | `true`, `""` | — | OTel metrics export (incl. `OpsMetrics` queue gauges) and Alertmanager endpoint |
+| `Hemou:Compliance:{AccessReviewExportEnabled,RetentionPolicyVersion}` | `ComplianceOptions` | `true`, `"1.0"` | `ValidateOnStart` | `GET /api/admin/access-review` (Admin-only, audited as `AccessReviewExported`) |
+| `Hemou:Slo:*`, `Hemou:Backup:*`, `Hemou:LoadTest:*`, `Hemou:Privacy:*` | *(ops/docs; not bound by the API in Phase A)* | see `appsettings.json` | — | SLO targets, backup schedule/retention/`MaxAgeAlertHours` (26 h alert), JMeter targets, and DSR retention settings consumed by `scripts/ops`, `docker/observability` rules, and `tests/Hemou.LoadTests` |
+
+Outside the `Development` environment, `ProductionConfigStartupValidator` runs before migrations and fails fast on `RequireHttpsMetadata=false`, anonymous dashboard flags, wildcard CORS, missing DB TLS (when required), and weak/default passwords or secrets.
 
 ### SeaweedFS S3-Compatible `Hemou:BlobStore` Example
 
