@@ -53,6 +53,14 @@ export const routes: Routes = [
       import('./features/contracts/api-contracts.component').then((m) => m.ApiContractsComponent),
   },
   {
+    path: 'privacy',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/privacy/data-subject-requests.component').then(
+        (m) => m.DataSubjectRequestsComponent,
+      ),
+  },
+  {
     path: 'review',
     canActivate: [roleGuard(['DocumentController', 'Admin'])],
     loadComponent: () =>

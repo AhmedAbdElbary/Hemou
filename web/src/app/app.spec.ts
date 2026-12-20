@@ -19,18 +19,27 @@ describe('App', () => {
     expect(fixture.componentInstance).toBeTruthy();
 
     let links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts']);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Privacy']);
 
     auth.setTestSession('eng-1', ['Engineer']);
     fixture.detectChanges();
     links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts']);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Privacy']);
 
     auth.setTestSession('admin-1', ['Admin']);
     fixture.detectChanges();
 
     links = Array.from(fixture.nativeElement.querySelectorAll('nav a') as NodeListOf<HTMLAnchorElement>);
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Approvals', 'Review', 'Jobs', 'Admin', 'Audit', 'Evaluation']);
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/library', '/code', '/contracts', '/approvals', '/review', '/jobs', '/admin', '/audit', '/evaluation']);
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['Chat', 'Library', 'Code', 'API Contracts', 'Privacy', 'Approvals', 'Review', 'Jobs', 'Admin', 'Audit', 'Evaluation']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/library', '/code', '/contracts', '/privacy', '/approvals', '/review', '/jobs', '/admin', '/audit', '/evaluation']);
+  });
+
+  it('registers the privacy route with lazy loadComponent', async () => {
+    const privacyRoute = routes.find((r) => r.path === 'privacy');
+    expect(privacyRoute).toBeDefined();
+    expect(typeof privacyRoute?.loadComponent).toBe('function');
+    expect(privacyRoute?.canActivate?.length).toBe(1);
+    const loaded = await privacyRoute!.loadComponent!();
+    expect(loaded).toBeTruthy();
   });
 });
