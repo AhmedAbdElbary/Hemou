@@ -8,7 +8,7 @@
           class="citation-chip"
           [attr.aria-label]="i18n.t('chat.citations.openPreview') + ': ' + formatLabel(c, idx)"
           (click)="citationSelected.emit(c)">
-          {{ formatLabel(c, idx) }}
+          <app-profile-badge [citation]="c" />{{ formatLabel(c, idx) }}
         </button>
       }
     </div>

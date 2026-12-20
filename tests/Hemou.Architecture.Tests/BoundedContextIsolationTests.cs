@@ -71,6 +71,29 @@ public sealed class BoundedContextIsolationTests
     }
 
     [Fact]
+    public void QueryRouterAndHybridSearch_ShouldNotDependOnKnowledgeOrSoftwareKnowledgeDomain()
+    {
+        var allTypes = Types.InAssemblies(EnforcedAssemblies);
+        var result = allTypes
+            .That()
+            .HaveNameStartingWith("RuleAndLlmQueryRouter")
+            .Or()
+            .HaveNameStartingWith("QueryRouterOptions")
+            .Or()
+            .HaveNameStartingWith("IQueryRouter")
+            .Or()
+            .HaveNameStartingWith("HybridSearchQueryHandler")
+            .Or()
+            .HaveNameStartingWith("QueryRoutingPlan")
+            .ShouldNot()
+            .HaveDependencyOnAny("Hemou.Domain.SoftwareKnowledge", "Hemou.Domain.Knowledge")
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, $"Router/handler depends on Knowledge tables: {string.Join(", ", result.FailingTypeNames ?? [])}");
+        Assert.NotEmpty(allTypes.That().HaveNameStartingWith("RuleAndLlmQueryRouter").GetTypes());
+    }
+
+    [Fact]
     public void Conversation_ShouldNeverDependOnWorkflowDomainOrInfrastructure()
     {
         var allTypes = Types.InAssemblies(EnforcedAssemblies);

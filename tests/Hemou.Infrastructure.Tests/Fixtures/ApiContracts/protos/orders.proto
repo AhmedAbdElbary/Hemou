@@ -1,0 +1,12 @@
+syntax = "proto3";
+package shop.orders;
+import "protos/common.proto";
+
+service OrderService {
+  rpc GetOrder (GetOrderRequest) returns (shop.common.Order);
+  rpc StreamOrders (GetOrderRequest) returns (stream shop.common.Order);
+}
+
+message GetOrderRequest {
+  string id = 1;
+}

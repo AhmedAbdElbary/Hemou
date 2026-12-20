@@ -1,0 +1,17 @@
+@if (apiItems().length > 0) {
+  <div class="api-citations" role="region" [attr.aria-label]="i18n.t('contracts.citations.heading')">
+    <span class="api-citations-label">{{ i18n.t('contracts.citations.heading') }}:</span>
+    <div class="api-chips">
+      @for (item of apiItems(); track item.chunkId) {
+        <a
+          class="api-citation-chip"
+          [routerLink]="['/contracts', item.api.contractId]"
+          [attr.data-citation]="item.api.citation"
+          [attr.title]="item.api.citation"
+          [attr.aria-label]="i18n.t('contracts.citations.openContract') + ': ' + item.api.citation">
+          <app-profile-badge [citation]="item.citation" />{{ formatChipLabel(item.api, item.number) }}
+        </a>
+      }
+    </div>
+  </div>
+}

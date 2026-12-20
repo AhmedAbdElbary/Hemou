@@ -9,6 +9,7 @@ using Hemou.Application.SoftwareKnowledge.Contracts;
 using Hemou.Domain.SoftwareKnowledge;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
@@ -107,6 +108,7 @@ public sealed class MixedProfileIsolationTests(PostgresContainerFixture postgres
         services.AddHemouAi(config);
         services.AddHemouPersistence(config);
         services.AddHemouAuditAndOutbox(config);
+        services.AddHemouKnowledgeChunking(config);
         services.AddHemouRetrieval(config);
         services.AddHemouSoftwareKnowledge(config);
         services.Replace(ServiceDescriptor.Singleton<IEmbeddingGenerator<string, Embedding<float>>>(_embeddingGenerator));
@@ -234,7 +236,7 @@ public sealed class MixedProfileIsolationTests(PostgresContainerFixture postgres
         var delayedIndexed = new CodeUnitIndexedV1(
             Guid.NewGuid(), now.AddSeconds(-30), "role:admin", "corr-index", codeUnitId, repositoryId, "billing-service",
             "src/Invoice.cs", "abc123", "csharp", ["group:a", "group:b"], AclVersion: 1,
-            Chunks: [new CodeUnitChunkPayloadV1(0, "billing-service · src/Invoice.cs · class Invoice\npublic sealed class Invoice { }", 20, 1, 1, "Invoice")]);
+            Chunks: [new CodeUnitChunkPayloadV1(0, "billing-service ï¿½ src/Invoice.cs ï¿½ class Invoice\npublic sealed class Invoice { }", 20, 1, 1, "Invoice")]);
 
         await consumer.ConsumeAsync(ToOutboxRecord(1, revoked.EventId, RepositoryAclChangedV1.EventTypeName, revoked));
         await consumer.ConsumeAsync(ToOutboxRecord(2, delayedIndexed.EventId, CodeUnitIndexedV1.EventTypeName, delayedIndexed));

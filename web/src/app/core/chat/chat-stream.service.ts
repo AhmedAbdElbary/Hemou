@@ -6,13 +6,21 @@ import { ChatStreamEvent } from './chat-stream-event';
 import { ChatStreamHttpError } from './chat-stream-http-error';
 import { SseParser } from './sse-parser';
 
-export type ChatMode = 'docs' | 'code';
+export type ChatScope = 'auto' | 'docs' | 'code' | 'api_specs';
 
 export interface ChatFilterOptions {
-  mode?: ChatMode;
+  /** Empty/omitted means `['auto']` (router decides). */
+  scopes?: ChatScope[];
   documentType?: string | null;
   source?: string | null;
   includeSuperseded?: boolean;
+}
+
+/** Normalizes a scope selection: `auto` is exclusive and an empty selection reverts to `auto`. */
+export function normalizeScopes(scopes: readonly ChatScope[] | undefined): ChatScope[] {
+  const specific = (scopes ?? []).filter((s): s is Exclude<ChatScope, 'auto'> => s !== 'auto');
+  const unique = Array.from(new Set(specific));
+  return unique.length === 0 ? ['auto'] : unique;
 }
 
 @Injectable({
@@ -109,7 +117,7 @@ export class ChatStreamService {
       body: JSON.stringify({
         conversationId,
         message,
-        mode: filter?.mode ?? 'docs',
+        scopes: normalizeScopes(filter?.scopes),
         documentType: filter?.documentType || null,
         source: filter?.source || null,
         includeSuperseded: filter?.includeSuperseded ?? false,

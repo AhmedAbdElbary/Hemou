@@ -220,12 +220,34 @@ public sealed class CodeEndpointsAndImmutableCitationTests(ApiPostgresFixture po
         var sseBody = await chatResp.Content.ReadAsStringAsync();
         Assert.Contains("event: citation", sseBody, StringComparison.Ordinal);
         Assert.Contains("order-service/src/OrderValidator.cs:L", sseBody, StringComparison.Ordinal);
+        Assert.Contains("\"indexProfile\":\"code\"", sseBody, StringComparison.Ordinal);
+
+        var badScopeResp = await devClient.PostAsJsonAsync("/api/chat/stream", new
+        {
+            conversationId = string.Empty,
+            message = "ValidateOrder",
+            scopes = new[] { "wiki" }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badScopeResp.StatusCode);
+
+        var scopedResp = await devClient.PostAsJsonAsync("/api/chat/stream", new
+        {
+            conversationId = string.Empty,
+            message = "ValidateOrder",
+            scopes = new[] { "code" }
+        });
+        Assert.Equal(HttpStatusCode.OK, scopedResp.StatusCode);
+        var scopedBody = await scopedResp.Content.ReadAsStringAsync();
+        Assert.Contains("order-service/src/OrderValidator.cs:L", scopedBody, StringComparison.Ordinal);
+        Assert.Contains("\"indexProfile\":\"code\"", scopedBody, StringComparison.Ordinal);
 
         var convId = ExtractConversationIdFromSse(sseBody);
         var convDetail = await devClient.GetFromJsonAsync<JsonElement>($"/api/chat/conversations/{convId}");
         var assistantMsg = convDetail.GetProperty("messages").EnumerateArray()
             .First(m => m.GetProperty("role").GetString() == "assistant");
-        var persistedCodeCit = assistantMsg.GetProperty("citations")[0].GetProperty("code");
+        var persistedCit = assistantMsg.GetProperty("citations")[0];
+        Assert.Equal("code", persistedCit.GetProperty("indexProfile").GetString());
+        var persistedCodeCit = persistedCit.GetProperty("code");
         Assert.Equal("order-service", persistedCodeCit.GetProperty("repositoryName").GetString());
         Assert.Equal("src/OrderValidator.cs", persistedCodeCit.GetProperty("relativePath").GetString());
 

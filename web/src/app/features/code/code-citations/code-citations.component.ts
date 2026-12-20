@@ -2,10 +2,11 @@ import { Component, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CitationEventDto, CodeCitationDto } from '../../../core/chat/chat-stream-event';
 import { I18nService } from '../../../core/i18n/i18n.service';
+import { ProfileBadgeComponent } from '../../chat/profile-badge/profile-badge.component';
 
 @Component({
   selector: 'app-code-citations',
-  imports: [RouterLink],
+  imports: [RouterLink, ProfileBadgeComponent],
   templateUrl: './code-citations.component.html',
   styleUrl: './code-citations.component.css',
 })
@@ -13,18 +14,20 @@ export class CodeCitationsComponent {
   protected readonly i18n = inject(I18nService);
 
   readonly citations = input<CitationEventDto[]>([]);
+  readonly citationNumbers = input<number[]>([]);
 
-  protected codeItems(): { chunkId: string; code: CodeCitationDto }[] {
+  protected codeItems(): { chunkId: string; code: CodeCitationDto; citation: CitationEventDto; number: number }[] {
     return this.citations()
-      .filter((c): c is CitationEventDto & { code: CodeCitationDto } => Boolean(c.code))
-      .map((c) => ({ chunkId: c.chunkId, code: c.code }));
+      .map((c, i) => ({ citation: c, number: this.citationNumbers()[i] ?? i + 1 }))
+      .filter((x): x is { citation: CitationEventDto & { code: CodeCitationDto }; number: number } => Boolean(x.citation.code))
+      .map((x) => ({ chunkId: x.citation.chunkId, code: x.citation.code, citation: x.citation, number: x.number }));
   }
 
-  protected formatChipLabel(code: CodeCitationDto, index: number): string {
+  protected formatChipLabel(code: CodeCitationDto, number: number): string {
     const shortCommit = code.commitSha.slice(0, 7);
     const range = `L${code.startLine}-L${code.endLine}`;
     const symbolSuffix = code.symbolName ? ` (${code.symbolName})` : '';
-    return `[${index + 1}] ${code.repositoryName} · ${code.relativePath}:${range} · ${shortCommit}${symbolSuffix}`;
+    return `[${number}] ${code.repositoryName} · ${code.relativePath}:${range} · ${shortCommit}${symbolSuffix}`;
   }
 
   protected formatCanonicalCitation(code: CodeCitationDto): string {

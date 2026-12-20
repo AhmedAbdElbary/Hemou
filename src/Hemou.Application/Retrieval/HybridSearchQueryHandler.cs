@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Hemou.Application.Admin;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Retrieval;
@@ -13,12 +14,15 @@ public sealed class HybridSearchQueryHandler(
     IRetrievalSettingsProvider settingsProvider,
     RrfFusionRanker ranker,
     IReranker reranker,
+    ILogger<HybridSearchQueryHandler>? logger = null,
     IRetrievalCache? retrievalCache = null,
     IIndexProfileProvider? profileProvider = null,
-    ILogger<HybridSearchQueryHandler>? logger = null,
     IAdminConfigurationSnapshotProvider? snapshotProvider = null)
     : IQueryHandler<HybridSearchQuery, HybridSearchResult>
 {
+    private const string DefaultProfile = "docs";
+    private const int CrossProfileRrfK = 60;
+
     public async ValueTask<HybridSearchResult> Handle(
         HybridSearchQuery query,
         CancellationToken cancellationToken)
@@ -34,18 +38,24 @@ public sealed class HybridSearchQueryHandler(
                 query.Filter.IncludeSuperseded,
                 query.Filter.MetadataPredicates);
 
-        var plan = queryRouter.Route(query.Query, filter);
-        var targetProfile = string.IsNullOrWhiteSpace(query.IndexProfile)
-            ? plan.TargetProfile
-            : query.IndexProfile.Trim();
-        var settings = settingsProvider.GetForProfile(targetProfile);
-        var profile = profileProvider?.Get(targetProfile);
-        var embeddingModel = profile?.EmbeddingModel ?? "default";
-        var indexVersion = $"{profile?.EmbeddingDimensions ?? 0}:{snapshotProvider?.Current.Version ?? 0}";
-        var filterKey = $"{filter.DocumentType}|{filter.Source}|{filter.IncludeSuperseded}|{query.TopK}";
+        IReadOnlyCollection<string>? scopeOverride = query.ScopeOverride is { Count: > 0 }
+            ? query.ScopeOverride
+            : string.IsNullOrWhiteSpace(query.IndexProfile) ? null : [query.IndexProfile.Trim()];
+
+        var plan = await queryRouter.RouteAsync(query.Query, filter, scopeOverride, cancellationToken);
+
+        // Structured plans are executed by the structured metadata path; hybrid evidence keeps the caller's filter.
+        var searchFilter = plan.UseStructuredQuery ? filter : plan.TypedFilters;
+        var targetProfiles = plan.TargetProfiles.Count > 0 ? plan.TargetProfiles : [DefaultProfile];
+
+        var profileKey = string.Join(",", targetProfiles);
+        var embeddingModel = string.Join(",", targetProfiles.Select(p => profileProvider?.Get(p)?.EmbeddingModel ?? "default"));
+        var dimensionsKey = string.Join(",", targetProfiles.Select(p => profileProvider?.Get(p)?.EmbeddingDimensions ?? 0));
+        var indexVersion = $"{dimensionsKey}:{snapshotProvider?.Current.Version ?? 0}";
+        var filterKey = $"{searchFilter.DocumentType}|{searchFilter.Source}|{searchFilter.IncludeSuperseded}|{query.TopK}";
 
         if (retrievalCache is not null &&
-            retrievalCache.TryGet(query.Query, query.CallerPrincipals, filterKey, targetProfile, embeddingModel, indexVersion, out var cached) &&
+            retrievalCache.TryGet(query.Query, query.CallerPrincipals, filterKey, profileKey, embeddingModel, indexVersion, out var cached) &&
             cached is not null)
         {
             return cached;
@@ -53,35 +63,129 @@ public sealed class HybridSearchQueryHandler(
 
         var startEpoch = retrievalCache?.CurrentEpoch ?? 0;
 
+        HybridSearchResult result;
+        bool degraded;
+        if (targetProfiles.Count == 1)
+        {
+            var branch = await SearchProfileAsync(query, targetProfiles[0], searchFilter, candidateCap: null, cancellationToken);
+            degraded = branch.DegradedToKeywordOnly;
+            result = new HybridSearchResult(
+                branch.Candidates.Select(MapToHit).ToArray(),
+                branch.UsedExactFallback,
+                branch.Reranked,
+                branch.TimedOut);
+        }
+        else
+        {
+            (result, degraded) = await SearchAcrossProfilesAsync(query, targetProfiles, searchFilter, cancellationToken);
+        }
+
+        if (!degraded)
+            retrievalCache?.TrySet(query.Query, query.CallerPrincipals, filterKey, profileKey, embeddingModel, indexVersion, startEpoch, result);
+
+        return result;
+    }
+
+    private async Task<(HybridSearchResult Result, bool Degraded)> SearchAcrossProfilesAsync(
+        HybridSearchQuery query,
+        IReadOnlyList<string> profiles,
+        RetrievalFilter filter,
+        CancellationToken cancellationToken)
+    {
+        var branchSettings = settingsProvider.GetRouterBranchSettings();
+        var maxConcurrency = Math.Max(1, branchSettings.MaxConcurrentBranches);
+        using var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+
+        var outcomes = await Task.WhenAll(profiles.Select(profile =>
+            RunBranchAsync(query, profile, filter, branchSettings.PerProfileCandidateLimit, gate, cancellationToken)));
+
+        var succeeded = outcomes.Where(o => o.Result is not null).Select(o => o.Result!).ToArray();
+        if (succeeded.Length == 0)
+            ExceptionDispatchInfo.Capture(outcomes.First(o => o.Error is not null).Error!).Throw();
+
+        var topK = query.TopK is > 0 ? query.TopK.Value : succeeded.Max(b => b.FinalTopK);
+        var fused = FuseByRank(succeeded, topK);
+        var nonEmpty = succeeded.Where(b => b.Candidates.Count > 0).ToArray();
+        var degraded = succeeded.Length < profiles.Count || succeeded.Any(b => b.DegradedToKeywordOnly);
+
+        var result = new HybridSearchResult(
+            fused.Select(MapToHit).ToArray(),
+            succeeded.Any(b => b.UsedExactFallback),
+            Reranked: nonEmpty.Length > 0 && nonEmpty.All(b => b.Reranked),
+            RerankerTimedOut: succeeded.Any(b => b.TimedOut));
+
+        return (result, degraded);
+    }
+
+    private async Task<(BranchResult? Result, Exception? Error)> RunBranchAsync(
+        HybridSearchQuery query,
+        string profile,
+        RetrievalFilter filter,
+        int candidateCap,
+        SemaphoreSlim gate,
+        CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            return (await SearchProfileAsync(query, profile, filter, candidateCap, cancellationToken), null);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Exception details are not logged: provider/store messages may echo the user's query.
+            logger?.LogWarning(
+                "Retrieval branch for index profile '{IndexProfile}' failed with {ExceptionType}; fusing the remaining profiles.",
+                profile,
+                ex.GetType().Name);
+            return (null, ex);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<BranchResult> SearchProfileAsync(
+        HybridSearchQuery query,
+        string profile,
+        RetrievalFilter filter,
+        int? candidateCap,
+        CancellationToken cancellationToken)
+    {
+        var settings = settingsProvider.GetForProfile(profile);
+
         float[] queryEmbedding = [];
+        var degradedToKeywordOnly = false;
         try
         {
             var embedResult = await embeddingService.EmbedAsync(
                 [query.Query],
-                targetProfile,
+                profile,
                 cancellationToken);
             if (embedResult.Vectors.Count > 0)
                 queryEmbedding = embedResult.Vectors[0];
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (IsTransientEmbeddingOutage(ex) && !cancellationToken.IsCancellationRequested)
         {
-            logger?.LogWarning(ex, "Embedding provider unavailable; degrading to authorized keyword-only FTS retrieval.");
+            logger?.LogWarning(
+                "Embedding provider unavailable for index profile '{IndexProfile}' ({ExceptionType}); degrading to authorized keyword-only FTS retrieval.",
+                profile,
+                ex.GetType().Name);
             queryEmbedding = [];
+            degradedToKeywordOnly = true;
         }
 
         var batch = await readStore.SearchCandidatesAsync(
             new HybridReadStoreRequest(
                 query.Query,
                 queryEmbedding,
-                targetProfile,
+                profile,
                 query.CallerPrincipals,
-                plan.Filter,
-                settings.CandidateLimit),
+                filter,
+                candidateCap.HasValue ? Math.Min(settings.CandidateLimit, candidateCap.Value) : settings.CandidateLimit),
             cancellationToken);
 
-        var effectiveTopK = query.TopK.HasValue && query.TopK.Value > 0
-            ? query.TopK.Value
-            : settings.FinalTopK;
+        var effectiveTopK = query.TopK is > 0 ? query.TopK.Value : settings.FinalTopK;
 
         var fused = ranker.Fuse(
             batch.VectorCandidates,
@@ -91,23 +195,51 @@ public sealed class HybridSearchQueryHandler(
             settings.RrfK,
             topK: null);
 
+        // Reranking stays inside the branch; cross-encoder scores are never compared across profiles.
         var rerankOutcome = await reranker.RerankAsync(
             query.Query,
             fused,
             effectiveTopK,
             cancellationToken);
 
-        var hits = rerankOutcome.Candidates.Select(MapToHit).ToArray();
-        var result = new HybridSearchResult(
-            hits,
+        return new BranchResult(
+            rerankOutcome.Candidates.Select(c => c with { IndexProfile = profile }).ToArray(),
             batch.UsedExactFallback,
             rerankOutcome.Reranked,
-            rerankOutcome.TimedOut);
+            rerankOutcome.TimedOut,
+            settings.FinalTopK,
+            degradedToKeywordOnly);
+    }
 
-        if (queryEmbedding.Length > 0)
-            retrievalCache?.TrySet(query.Query, query.CallerPrincipals, filterKey, targetProfile, embeddingModel, indexVersion, startEpoch, result);
+    private static bool IsTransientEmbeddingOutage(Exception ex) =>
+        ex is HttpRequestException or IOException or TimeoutException ||
+        ex.GetType().Namespace?.StartsWith("Polly", StringComparison.Ordinal) == true;
 
-        return result;
+    // Rank-only RRF across profiles: raw similarity scores from different embedding models are never compared.
+    private static IReadOnlyList<RetrievalCandidate> FuseByRank(IReadOnlyList<BranchResult> branches, int topK)
+    {
+        var fused = new Dictionary<Guid, (RetrievalCandidate Candidate, double Score, int BranchOrder)>();
+
+        for (var branchOrder = 0; branchOrder < branches.Count; branchOrder++)
+        {
+            var candidates = branches[branchOrder].Candidates;
+            for (var rank = 1; rank <= candidates.Count; rank++)
+            {
+                var candidate = candidates[rank - 1];
+                var contribution = 1.0 / (CrossProfileRrfK + rank);
+                fused[candidate.ChunkId] = fused.TryGetValue(candidate.ChunkId, out var existing)
+                    ? existing with { Score = existing.Score + contribution }
+                    : (candidate, contribution, branchOrder);
+            }
+        }
+
+        return fused.Values
+            .OrderByDescending(e => e.Score)
+            .ThenBy(e => e.BranchOrder)
+            .ThenBy(e => e.Candidate.ChunkId)
+            .Take(topK)
+            .Select(e => e.Candidate)
+            .ToArray();
     }
 
     private static HybridSearchHitDto MapToHit(RetrievalCandidate candidate) =>
@@ -144,5 +276,16 @@ public sealed class HybridSearchQueryHandler(
                     candidate.CodeLocator.CommitSha,
                     candidate.CodeLocator.StartLine,
                     candidate.CodeLocator.EndLine,
-                    candidate.CodeLocator.SymbolName));
+                    candidate.CodeLocator.SymbolName),
+            candidate.IndexProfile,
+            candidate.ApiLocator is null
+                ? null
+                : new ApiChunkLocatorDto(
+                    candidate.ApiLocator.ContractId,
+                    candidate.ApiLocator.RelativePath,
+                    candidate.ApiLocator.CommitSha,
+                    candidate.ApiLocator.OperationIdentifier,
+                    candidate.ApiLocator.Kind,
+                    candidate.ApiLocator.Method,
+                    candidate.ApiLocator.PathOrTopic));
 }

@@ -15,4 +15,6 @@ public sealed record HybridSearchHitDto(
     double? FtsScore,
     double RrfScore,
     double? RerankerScore,
-    CodeChunkLocatorDto? CodeLocator = null);
+    CodeChunkLocatorDto? CodeLocator = null,
+    string IndexProfile = "docs",
+    ApiChunkLocatorDto? ApiLocator = null);

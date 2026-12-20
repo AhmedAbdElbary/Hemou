@@ -54,7 +54,14 @@ This starts PostgreSQL, Ollama, Keycloak (imported `hemou` realm), `Hemou.MockIn
 
 ---
 
-## Features (M0–M8)
+## Features (M0–M9)
+
+- **API Contracts & Automatic Query Routing (M9, `v0.10.0`, US-7):**
+  - OpenAPI 3.0/3.1, AsyncAPI 2.x/3.x, and Protobuf contracts parsed from synced repositories with pinned permissive parsers inside an immutable-snapshot `$ref`/import sandbox; effective auth keeps **Unknown (not declared)** distinct from **Anonymous (explicit)**.
+  - New `api_specs` Retrieval profile and deterministic-first `IQueryRouter` (LLM classification off by default) fusing ACL-pre-filtered `docs`, `code`, and `api_specs` branches with rank-only RRF ([ADR 0013](docs/adr/0013-api-contract-indexing-and-query-routing.md)).
+  - Endpoints: `GET /api/contracts` (paging, `kind`/`repositoryId`/`path` filters) and `GET /api/contracts/{id}`.
+  - Angular **API Contracts** page (`/contracts`) with operations grouped by kind, schema viewer, security schemes, and effective auth; chat **scope selector** (`Auto (Router)` default, multi-select `Docs` / `Code` / `API Specs`) and profile badges on citations with links to contract details.
+  - Sample contracts under `samples/repos/` (`order-service/contracts/*.yaml`, `billing-service/proto/billing.proto`).
 
 - **Track B Code Knowledge, AST Indexing & Code Explorer (M8, `v0.9.0`, US-7):**
   - Separate `SoftwareKnowledge` bounded context (`software_knowledge.*` schema) with hardened bounded `git` CLI connector (hooks/filters/LFS/submodules/credential helpers disabled, bare repo `git cat-file --batch` blob reads, partial fetch quotas, credential redaction, and ACL-only sync with 0 re-embedding calls).

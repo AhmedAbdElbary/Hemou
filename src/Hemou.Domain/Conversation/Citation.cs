@@ -13,4 +13,6 @@ public sealed record Citation(
     double? BboxRight,
     double? BboxTop,
     string QuoteSnippet,
-    CodeCitation? Code = null);
+    CodeCitation? Code = null,
+    string? IndexProfile = null,
+    ApiCitation? Api = null);

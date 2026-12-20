@@ -1,0 +1,34 @@
+openapi: 3.0.3
+info:
+  title: Inventory API
+  version: 0.1.0
+  description: >-
+    Synthetic fixture with no root or operation-level security. Hemou must report the effective
+    auth of these operations as "unknown" (not declared), never as anonymous/public.
+paths:
+  /api/v1/inventory/{sku}:
+    get:
+      operationId: getStockLevel
+      summary: Get the stock level for a SKU referenced by an order line item
+      parameters:
+        - name: sku
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current stock level.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sku, available]
+                properties:
+                  sku:
+                    type: string
+                  available:
+                    type: integer
+                  reserved_for_order_id:
+                    type: string
+                    format: uuid

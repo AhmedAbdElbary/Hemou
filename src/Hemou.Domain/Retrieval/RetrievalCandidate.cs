@@ -15,4 +15,6 @@ public sealed record RetrievalCandidate(
     double? FtsScore,
     double RrfScore = 0.0,
     double? RerankerScore = null,
-    CodeChunkLocator? CodeLocator = null);
+    CodeChunkLocator? CodeLocator = null,
+    string IndexProfile = "docs",
+    ApiChunkLocator? ApiLocator = null);

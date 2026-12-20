@@ -80,9 +80,10 @@ public sealed class StreamChatReplyHandler(
         var structuredRowLines = new List<(Guid ChunkId, string Line)>();
         string? structuredRowsText = null;
 
-        var isCodeMode = string.Equals(command.Mode, "code", StringComparison.OrdinalIgnoreCase);
+        var scopeOverride = ChatScopes.ResolveOverride(command.Scopes, command.Mode);
+        var allowsStructured = scopeOverride is null || (scopeOverride.Count == 1 && scopeOverride[0] == "docs");
 
-        var structuredQuery = isCodeMode
+        var structuredQuery = !allowsStructured
             ? null
             : structuredQuestionDetector.TryDetect(
                 command.Message,
@@ -113,7 +114,7 @@ public sealed class StreamChatReplyHandler(
                     command.Message,
                     principals,
                     new RetrievalFilterDto(command.DocumentType, command.Source, command.IncludeSuperseded),
-                    IndexProfile: isCodeMode ? "code" : null),
+                    ScopeOverride: scopeOverride),
                 cancellationToken);
 
             var abstention = abstentionPolicy.Evaluate(searchResult, ragSettings);
@@ -128,6 +129,8 @@ public sealed class StreamChatReplyHandler(
             {
                 verifiedChunkIds.Add(hit.ChunkId);
                 CodeCitationDto? codeCitation = null;
+                ApiCitationDto? apiCitation = null;
+                var indexProfile = hit.IndexProfile;
                 string title;
                 string header;
 
@@ -147,6 +150,14 @@ public sealed class StreamChatReplyHandler(
                     header = string.IsNullOrWhiteSpace(hit.CodeLocator.SymbolName)
                         ? formattedCitation
                         : $"{formattedCitation} ({hit.CodeLocator.SymbolName})";
+                    indexProfile = "code";
+                }
+                else if (hit.ApiLocator is not null)
+                {
+                    apiCitation = BuildApiCitation(hit.ApiLocator);
+                    title = apiCitation.Citation;
+                    header = apiCitation.Citation;
+                    indexProfile = "api_specs";
                 }
                 else
                 {
@@ -177,7 +188,9 @@ public sealed class StreamChatReplyHandler(
                     hit.Locator.BboxRight,
                     hit.Locator.BboxTop,
                     BuildSnippet(hit.Content),
-                    codeCitation));
+                    codeCitation,
+                    indexProfile,
+                    apiCitation));
             }
         }
 
@@ -322,6 +335,25 @@ public sealed class StreamChatReplyHandler(
 
         var trimmed = content.Trim();
         return trimmed.Length <= 200 ? trimmed : trimmed[..200];
+    }
+
+    private static ApiCitationDto BuildApiCitation(ApiChunkLocatorDto locator)
+    {
+        var operation = !string.IsNullOrWhiteSpace(locator.Method) && !string.IsNullOrWhiteSpace(locator.PathOrTopic)
+            ? $"{(locator.Kind == "HttpEndpoint" ? locator.Method.ToUpperInvariant() : locator.Method)} {locator.PathOrTopic}"
+            : !string.IsNullOrWhiteSpace(locator.PathOrTopic)
+                ? locator.PathOrTopic
+                : locator.OperationIdentifier;
+
+        return new ApiCitationDto(
+            locator.ContractId.ToString(),
+            locator.RelativePath,
+            locator.CommitSha,
+            locator.OperationIdentifier,
+            locator.Kind,
+            locator.Method,
+            locator.PathOrTopic,
+            $"{locator.RelativePath} › {operation}");
     }
 
     private static string FormatStructuredRows(
@@ -473,7 +505,19 @@ public sealed class StreamChatReplyHandler(
                         c.Code.StartLine,
                         c.Code.EndLine,
                         c.Code.SymbolName,
-                        c.Code.Citation))).ToArray();
+                        c.Code.Citation),
+                c.IndexProfile,
+                c.Api is null
+                    ? null
+                    : new ApiCitation(
+                        Guid.Parse(c.Api.ContractId),
+                        c.Api.RelativePath,
+                        c.Api.CommitSha,
+                        c.Api.OperationIdentifier,
+                        c.Api.OperationKind,
+                        c.Api.MethodOrDirection,
+                        c.Api.PathOrTopic,
+                        c.Api.Citation))).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(
@@ -582,7 +626,19 @@ public sealed class StreamChatReplyHandler(
                         c.Code.StartLine,
                         c.Code.EndLine,
                         c.Code.SymbolName,
-                        c.Code.Citation))).ToArray();
+                        c.Code.Citation),
+                c.IndexProfile,
+                c.Api is null
+                    ? null
+                    : new ApiCitation(
+                        Guid.Parse(c.Api.ContractId),
+                        c.Api.RelativePath,
+                        c.Api.CommitSha,
+                        c.Api.OperationIdentifier,
+                        c.Api.OperationKind,
+                        c.Api.MethodOrDirection,
+                        c.Api.PathOrTopic,
+                        c.Api.Citation))).ToArray();
 
             var safeAssistantText = piiRedactor is null ? assistantText : piiRedactor.RedactText(assistantText);
             var assistantMessage = conv.AppendAssistantMessage(

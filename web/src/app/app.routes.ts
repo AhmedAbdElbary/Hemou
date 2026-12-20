@@ -41,6 +41,18 @@ export const routes: Routes = [
       import('./features/code/code-explorer.component').then((m) => m.CodeExplorerComponent),
   },
   {
+    path: 'contracts',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/contracts/api-contracts.component').then((m) => m.ApiContractsComponent),
+  },
+  {
+    path: 'contracts/:id',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/contracts/api-contracts.component').then((m) => m.ApiContractsComponent),
+  },
+  {
     path: 'review',
     canActivate: [roleGuard(['DocumentController', 'Admin'])],
     loadComponent: () =>

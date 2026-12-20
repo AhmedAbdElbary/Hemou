@@ -61,7 +61,7 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Knowledge:TokenCounter:SafetyMarginRatio` | `TokenCounterOptions` | `0.05` | `[Range(0.0, 1.0)]` | Safety margin added to token estimates |
 | `Hemou:Knowledge:Library:DefaultPageSize` | `LibraryQueryOptions` | `20` | `[Range(1, 200)]` | Default page size for library/jobs queries |
 | `Hemou:Knowledge:Library:MaxPageSize` | `LibraryQueryOptions` | `100` | `[Range(1, 500)]` | Maximum allowed page size |
-| `Hemou:Knowledge:IndexProfiles:{name}` | `IndexProfileOptions` | `docs` (`qwen3-embedding:0.6b`, `1024`, `english`, `400/512/50`); `code` (`simple`, `300/512/40`) | Distinct embedding model/dimensions supported per profile with strict dimension isolation; `0 <= Overlap < Target <= Max` | Retrieval index profile configuration (`docs`, `code`) |
+| `Hemou:Knowledge:IndexProfiles:{name}` | `IndexProfileOptions` | `docs` (`qwen3-embedding:0.6b`, `1024`, `english`, `400/512/50`); `code` (`simple`, `300/512/40`); `api_specs` (`nomic-embed-text`, `768`, `simple`, `300/512/0`) | Distinct embedding model/dimensions supported per profile with strict dimension isolation; `0 <= Overlap < Target <= Max`; `api_specs` dimensions must stay `768` to match the 0017 HNSW partial index | Retrieval index profile configuration (`docs`, `code`, `api_specs`). `api_specs` indexes one chunk per API operation/channel/RPC/message (overlap `0`); chunk text is truncated to `MaxTokens` |
 | `Hemou:CodeKnowledge:WorkspaceRoot` | `CodeKnowledgeOptions` | `".data/code-knowledge/repos"` | `string` | Root directory for bare Git workspaces |
 | `Hemou:CodeKnowledge:SnapshotRoot` | `CodeKnowledgeOptions` | `".data/code-knowledge/snapshots"` | `string` | Offline immutable commit snapshot storage root |
 | `Hemou:CodeKnowledge:MaxRepoBytes` | `CodeKnowledgeOptions` | `104857600` (100 MiB) | `long > 0` | Max repository size quota |
@@ -75,6 +75,12 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:CodeKnowledge:AllowedProtocols` | `CodeKnowledgeOptions` | `"https:file"` | `string` | Colon-delimited allowed Git URL protocols |
 | `Hemou:CodeKnowledge:ExcludeGlobs` | `CodeKnowledgeOptions` | `["**/node_modules/**","**/bin/**","**/obj/**","**/.git/**"]` | `List<string>` | Globs excluded during repository indexing |
 | `Hemou:CodeKnowledge:Repositories` | `CodeKnowledgeRepositoryOptions[]` | `[]` | `{Name, RemoteUrl, Branch, AllowedPrincipals, CredentialSecretName}` | Configured Git repositories for Track B |
+| `Hemou:CodeKnowledge:Contracts:MaxSchemaDepth` | `ApiContractParsingOptions` | `32` | `int > 0` | Max `$ref`/import chain and rendered schema depth |
+| `Hemou:CodeKnowledge:Contracts:MaxSpecFileBytes` | `ApiContractParsingOptions` | `1048576` (1 MiB) | `int > 0` | Max contract file size |
+| `Hemou:CodeKnowledge:Contracts:MaxReferencedFiles` | `ApiContractParsingOptions` | `64` | `int > 0` | Max referenced files per contract |
+| `Hemou:CodeKnowledge:Contracts:MaxTotalReferencedBytes` | `ApiContractParsingOptions` | `8388608` (8 MiB) | `long > 0` | Max total bytes of referenced files per contract |
+| `Hemou:CodeKnowledge:Contracts:MaxExpandedNodes` | `ApiContractParsingOptions` | `200000` | `int > 0` | Max nodes produced by alias/ref expansion |
+| `Hemou:CodeKnowledge:Contracts:ParseTimeoutSeconds` | `ApiContractParsingOptions` | `10` | `int > 0` | Per-contract parse deadline (seconds) |
 | `Hemou:Ingestion:MaxUploadBytes` | `IngestionOptions` | `52428800` (50 MiB) | `[Range(1, 524288000)]` | Maximum single-document upload size (`POST /api/ingestion/uploads`) |
 | `Hemou:Ingestion:UploadDefaultPrincipals` | `IngestionOptions` | `[]` | `string[]` | Default ACL principals added alongside uploader `user:{sub}` on upload |
 | `Hemou:Ingestion:EnableWorker` | `IngestionOptions` | `true` | `bool` | Enables background `IngestionWorker` |
@@ -107,6 +113,11 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Retrieval:HnswIterativeScanMaxTuples` | `RetrievalOptions` | `20000` | `[Range(1, 1000000)]` | Default `hnsw.max_scan_tuples` budget |
 | `Hemou:Retrieval:StructuredQuery:MaxRows` | `StructuredQueryOptions` | `50` | `[Range(1, 500)]` | Max rows returned by `StructuredMetadataQuery` |
 | `Hemou:Retrieval:Reranker:{Enabled,ModelPath,Expected*Sha256,MaxCandidates,MaxSequenceLength,IntraOpThreads,MaxConcurrency,TopN,TimeoutSeconds}` | `RerankerOptions` | `Enabled=false`, `MaxCandidates=16`, `MaxSequenceLength=256`, `IntraOpThreads=2`, `MaxConcurrency=1`, `TopN=10`, `TimeoutSeconds=2.0` | Validated on startup; SHA-256 required when `Enabled=true` | Local CPU ONNX cross-encoder reranker (provision via `scripts/download-reranker-model.ps1`) |
+| `Hemou:Retrieval:Router:EnableLlmClassification` | `QueryRouterOptions` | `false` | `bool` | M9 multi-index router: when `true`, an LLM classifies only queries that no deterministic rule matched. Failures and timeouts fall back to all permitted profiles. |
+| `Hemou:Retrieval:Router:LlmTimeoutSeconds` | `QueryRouterOptions` | `2` | `1..60` | Upper bound on the time allowed for LLM classification |
+| `Hemou:Retrieval:Router:MaxConcurrentBranches` | `QueryRouterOptions` | `3` | `1..8` | Maximum number of per-profile search branches that run in parallel |
+| `Hemou:Retrieval:Router:PerProfileCandidateLimit` | `QueryRouterOptions` | `40` | `1..500` | Candidate cap per profile branch (applied as `min(profile CandidateLimit, this)`) when more than one profile is searched |
+| `Hemou:Retrieval:Router:DefaultProfiles` | `QueryRouterOptions` | `["docs","code","api_specs"]` | Non-empty; each value must be `docs`, `code` or `api_specs` | Profiles the router may target in Auto mode, also used for fallback. They are intersected with the configured `IndexProfiles`. Chat `scopes` overrides (`auto`/`docs`/`code`/`api_specs`) bypass routing. |
 | `Hemou:Tools:InternalApiBaseUrl` | `ToolsOptions` | `"http://localhost:5050"` | `[Required, Url]` | Base URL for `Hemou.MockInternalApi` |
 | `Hemou:Tools:TimeoutSeconds` | `ToolsOptions` | `10` | `[Range(1, 120)]` | Per-tool execution and token-exchange timeout |
 | `Hemou:Tools:RateLimitPerMinute` | `ToolsOptions` | `30` | `[Range(1, 1000)]` | Per-user (`sub`) sliding-window tool invocation limit |

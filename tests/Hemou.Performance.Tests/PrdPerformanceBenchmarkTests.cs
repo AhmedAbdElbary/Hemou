@@ -518,12 +518,17 @@ public sealed class PrdPerformanceBenchmarkTests(ITestOutputHelper output) : IAs
         public ProfileRetrievalSettings GetForProfile(string profileName) =>
             new(0.5, 0.5, 60, 40, 10, "strict_order", 1000, 40);
         public int GetStructuredMaxRows() => 100;
+        public RouterBranchSettings GetRouterBranchSettings() => new(3, 40);
     }
 
     private sealed class PerfQueryRouter : IQueryRouter
     {
-        public QueryRoutingPlan Route(string queryText, RetrievalFilter? filter = null) =>
-            new("docs", filter ?? RetrievalFilter.Default);
+        public Task<QueryRoutingPlan> RouteAsync(
+            string query,
+            RetrievalFilter? filter,
+            IReadOnlyCollection<string>? scopeOverride,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new QueryRoutingPlan(["docs"], filter ?? RetrievalFilter.Default, RoutingReason.Fallback));
     }
 
     private sealed class PerfDistinctEmbeddingService : IBatchEmbeddingService

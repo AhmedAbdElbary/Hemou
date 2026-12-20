@@ -48,10 +48,18 @@
           @if (docCitations(message).length) {
             <app-citation-chips
               [citations]="docCitations(message)"
+              [citationNumbers]="citationNumbers(message, docCitations(message))"
               (citationSelected)="openCitation($event)" />
           }
           @if (codeCitations(message).length) {
-            <app-code-citations [citations]="codeCitations(message)" />
+            <app-code-citations
+              [citations]="codeCitations(message)"
+              [citationNumbers]="citationNumbers(message, codeCitations(message))" />
+          }
+          @if (apiCitations(message).length) {
+            <app-api-citations
+              [citations]="apiCitations(message)"
+              [citationNumbers]="citationNumbers(message, apiCitations(message))" />
           }
           @if (message.role === 'assistant' && !message.isError && !(isStreaming() && $last)) {
             <app-feedback-buttons [messageId]="message.id" />

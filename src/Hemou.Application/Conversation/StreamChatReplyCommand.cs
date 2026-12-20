@@ -14,7 +14,8 @@ public sealed record StreamChatReplyCommand(
     string? DocumentType = null,
     string? Source = null,
     bool IncludeSuperseded = false,
-    string? Mode = null) : ICommand<StreamChatReplyResult>, IValidatableCommand
+    string? Mode = null,
+    IReadOnlyList<string>? Scopes = null) : ICommand<StreamChatReplyResult>, IValidatableCommand
 {
     public IReadOnlyDictionary<string, string[]> Validate()
     {
@@ -32,6 +33,9 @@ public sealed record StreamChatReplyCommand(
         {
             errors["mode"] = ["Mode must be 'docs' or 'code'."];
         }
+
+        if (Scopes is not null && Scopes.Any(s => !ChatScopes.IsAllowed(s)))
+            errors["scopes"] = [$"Scopes may only contain {string.Join(", ", ChatScopes.Allowed.Select(s => $"'{s}'"))}."];
 
         return errors;
     }
