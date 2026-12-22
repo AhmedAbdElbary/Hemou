@@ -16,7 +16,7 @@
     "tar": "^8.1.4"
   },
   "dependencies": {
-    "@angular/common": "^21.2.0",
+    "@angular/common": "^22.3.4",
     "@angular/compiler": "^21.2.0",
     "@angular/core": "^21.2.0",
     "@angular/forms": "^21.2.0",
