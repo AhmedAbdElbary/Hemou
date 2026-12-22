@@ -16,7 +16,7 @@
     <PackageReference Include="ByteBard.AsyncAPI.NET.Readers" Version="4.0.0" />
     <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="dbup-postgresql" Version="7.0.1" />
-    <PackageReference Include="Markdig" Version="1.6.0" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="Microsoft.Agents.AI.Workflows" Version="1.29.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
