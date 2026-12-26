@@ -10,9 +10,11 @@ import {
   viewChild,
 } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { environment } from '../../../../environments/environment';
 import { CitationEventDto } from '../../../core/chat/chat-stream-event';
 import { ConversationService, DocumentPreviewDto } from '../../../core/chat/conversation.service';
 import { I18nService } from '../../../core/i18n/i18n.service';
+import { DocumentLibraryService } from '../../../core/knowledge/document-library.service';
 import { BoundingBoxDto } from '../../../core/knowledge/knowledge.models';
 import { sanitizeMarkdownToHtml } from '../../../core/security/markdown-sanitizer';
 import { PdfRegionViewerComponent } from '../../../shared/pdf-region-viewer/pdf-region-viewer.component';
@@ -25,6 +27,7 @@ import { PdfRegionViewerComponent } from '../../../shared/pdf-region-viewer/pdf-
 })
 export class SourcePreviewDrawerComponent {
   private readonly conversationService = inject(ConversationService);
+  private readonly documentLibrary = inject(DocumentLibraryService, { optional: true });
   private readonly sanitizer = inject(DomSanitizer);
   protected readonly i18n = inject(I18nService);
 
@@ -114,6 +117,31 @@ export class SourcePreviewDrawerComponent {
       });
 
       onCleanup(() => sub.unsubscribe());
+    });
+  }
+
+  protected onDownloadClick(event: MouseEvent): void {
+    if (!environment.demoMode || !this.documentLibrary) {
+      return;
+    }
+
+    const docId = this.activeDocumentId();
+    if (!docId) {
+      return;
+    }
+
+    event.preventDefault();
+    const fileName = this.preview()?.fileName ?? `${docId}.txt`;
+    this.documentLibrary.download(docId).subscribe({
+      next: (blob) => {
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = fileName;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      },
+      error: () => undefined,
     });
   }
 

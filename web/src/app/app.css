@@ -4,6 +4,35 @@
   height: 100dvh;
 }
 
+.demo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: #eff6ff;
+  border-bottom: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 0.85rem;
+}
+
+.demo-banner a {
+  color: #1d4ed8;
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.demo-banner-dismiss {
+  padding: 2px 10px;
+  border: 1px solid #93c5fd;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1e3a8a;
+  cursor: pointer;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
 .top-nav {
   display: flex;
   align-items: center;
