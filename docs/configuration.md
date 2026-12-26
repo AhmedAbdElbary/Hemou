@@ -209,3 +209,16 @@ Every variable in `docker-compose.yml` uses `:?` fail-fast interpolation.
 | `OLLAMA_KEEP_ALIVE` | `5m` | Idle model unload timeout |
 | `OLLAMA_FLASH_ATTENTION` | `1` | Enables flash attention |
 | `OLLAMA_KV_CACHE_TYPE` | `q8_0` | KV-cache quantization to fit ~4.8 GB RAM |
+
+### M12 External AI Ingestion & Secret Resolution Keys
+
+| Key | Options Class | Default (`appsettings.json`) | Validation | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `Hemou:Secrets:Directory` | `SecretOptions` | `""` | Absolute directory path | Root directory for `file:NAME` secret references (path traversal `..` rejected) |
+| `Hemou:ExternalAi:AllowInsecureLoopbackForDevelopment` | `ExternalAiOptions` | `false` | `bool` | Allows `http://` loopback endpoints in `Development` only (used for local/test probes) |
+| `Hemou:ExternalAi:AllowedHosts` | `ExternalAiOptions` | `[]` | `string[]` | Optional host allowlist for external AI endpoints |
+| `Hemou:ExternalAi:TimeoutSeconds` | `ExternalAiOptions` | `60` | `1..600` | HTTP request timeout for `"HemouExternalAi"` client |
+| `Hemou:ExternalAi:MaxResponseBytes` | `ExternalAiOptions` | `16777216` (16 MiB) | `long > 0` | Max buffered response size for external AI responses |
+| `Hemou:ExternalAi:UseProxy` | `ExternalAiOptions` | `true` | `bool` | Whether `"HemouExternalAi"` honors system HTTP proxy settings |
+
+Provider rows in `hemou_meta.admin_ai_providers` (migration `0021`) store reference-only `secret_ref` values such as `env:HEMOU_OPENAI_API_KEY` or `file:openai_key.txt`, capability flags (`supports_embeddings`, `supports_extraction`, `supports_ocr`), `auth_scheme` (`none` \| `bearer` \| `api-key` \| `custom-header`), `auth_header_name`, `is_external`, `embedding_dimensions`, `max_requests_per_minute`, and `max_tokens_per_day`.

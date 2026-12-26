@@ -17,3 +17,4 @@
 | [0013](0013-api-contract-indexing-and-query-routing.md) | API Contract Indexing and Automatic Query Routing | M9 |
 | [0014](0014-postgres-service-graph-and-graphrag.md) | Postgres Service Dependency Graph and GraphRAG | M10 |
 | [0015](0015-production-readiness-and-compliance.md) | Production Readiness, Permissive Observability, and DSR/Audit Reconciliation | M11 |
+| [0016](0016-external-ai-ingestion-providers-and-egress-policy.md) | External AI Ingestion Providers, Secret References, and Egress Policy | M12 |
