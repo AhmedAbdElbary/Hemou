@@ -409,7 +409,7 @@ window.HEMOU_COURSE.modulesPart3 = [
       {
         heading: "1. Source DataClassification, Default-Deny Egress & Reference-Only Secrets",
         bodyHtml: `
-<p>Milestone M12 (<code>v1.1.0</code> unreleased, <code>ADR-0016</code>, verified at <code>0cedd35</code>) lets administrators bind external API-key AI providers per index profile and ingestion stage while preserving air-gapped Ollama as the safe default:</p>
+<p>Milestone M12 (<code>v1.1.0</code>, <code>ADR-0016</code>, feature baseline verified at commit <code>0cedd35</code>) lets administrators bind external API-key AI providers per index profile and ingestion stage while preserving air-gapped Ollama as the safe default:</p>
 <ul>
   <li><strong>Data Classification &amp; Default-Deny Egress (D1):</strong> migration <code>0021_external_ai_ingestion_providers.sql</code> adds <code>data_classification</code> (<code>Public</code> | <code>Internal</code> | <code>Confidential</code> | <code>Restricted</code>; default <code>Internal</code>), <code>allow_external_ai_egress</code> (default <code>false</code>), and <code>pii_redaction_before_external</code> (default <code>true</code>) to <code>hemou_meta.admin_sources</code>. <code>ExternalAiEgressPolicy</code> permits external egress <strong>only</strong> when <code>allow_external_ai_egress = true</code> <strong>AND</strong> <code>data_classification</code> is <code>Public</code> or <code>Internal</code>. Attempting to enable external egress on <code>Confidential</code> or <code>Restricted</code> sources is rejected with <code>400 admin.egress_not_allowed_for_classification</code> in both the API and Admin UI.</li>
   <li><strong>Reference-Only <code>ISecretResolver</code> (D2):</strong> <code>SecretReferenceResolver</code> resolves <code>env:NAME</code> or <code>file:NAME</code> (rooted under <code>Hemou:Secrets:Directory</code> with path-traversal and symlink-escape rejection) into a <code>RedactedSecret</code> whose <code>ToString()</code> always returns <code>"***"</code>. Missing/invalid references throw <code>SecretResolutionException</code> without ever surfacing secret values. Both PostgreSQL CHECK constraints and API validators enforce <code>^(env|file):[A-Za-z0-9_.\\-/]{1,120}$</code> (no <code>..</code>). During upgrade, migration <code>0021</code> explicitly clears (<code>SET secret_ref = NULL</code>) any pre-existing non-conforming <code>secret_ref</code> rather than auto-prefixing raw keys—operators must re-bind those rows and rotate any legacy keys.</li>
@@ -557,12 +557,12 @@ window.HEMOU_COURSE.modulesPart3 = [
     id: "m14",
     code: "M-14",
     milestone: "M12",
-    release: "v1.1.0",
+    release: "v1.1.2",
     title: "Angular 16-Route SPA, CI/Test Pyramid, Delivery Plans & Audit Synthesis",
-    subtitle: "All 16 Angular routes & roleGuards, 6 CI jobs, CHANGELOG v0.1.0–v1.1.0, 10 test folders & verified 0cedd35 counts, docs/plans/*, 14 audit-hardening case studies & 9-screenshot gallery",
+    subtitle: "All 16 Angular routes & roleGuards, 6 CI jobs, CHANGELOG v0.1.0–v1.1.2, 10 test folders & verified v1.1.2 counts, docs/plans/*, 14 audit-hardening case studies & 9-screenshot gallery",
     objectives: [
       "Audit every one of the 16 Angular routes in web/src/app/app.routes.ts, their exact roleGuard mappings, fetch() SSE + 401 refresh, offline PDF.js, DOMPurify, lazy Cytoscape, and Chromium focus trapping.",
-      "Map the 6 CI jobs in .github/workflows/ci.yml, the v0.1.0–v1.1.0 CHANGELOG timeline, all 10 test folders (9 in Hemou.slnx + Hemou.LoadTests), and the exact verified test counts at commit 0cedd35.",
+      "Map the 6 CI jobs in .github/workflows/ci.yml, the v0.1.0–v1.1.2 CHANGELOG timeline, all 10 test folders (9 in Hemou.slnx + Hemou.LoadTests), and the verified v1.1.2 test counts (plus the historical M12 0cedd35 baseline).",
       "Explain the 3-tier delivery governance in docs/plans/* (delivery-plan.md, credit-timing-audit.md, assumptions-register.md, m002–m011 prep digests).",
       "Synthesize the 14 real audit-hardening case studies across M4–M12 and navigate the full 9-screenshot visual gallery of Hemou's UI."
     ],
@@ -616,7 +616,7 @@ window.HEMOU_COURSE.modulesPart3 = [
         ]
       },
       {
-        heading: "2. CI Pipeline (6 Jobs), CHANGELOG Timeline & Verified 0cedd35 Test Pyramid",
+        heading: "2. CI Pipeline (6 Jobs), CHANGELOG Timeline & Verified v1.1.2 Test Pyramid",
         bodyHtml: `
 <p><code>.github/workflows/ci.yml</code> executes <strong>6 independent CI jobs</strong> on every push/PR to <code>develop</code> and <code>master</code>:</p>
 <ol>
@@ -627,14 +627,15 @@ window.HEMOU_COURSE.modulesPart3 = [
   <li><strong><code>eval-smoke</code>:</strong> runs <code>EvaluationSmokeIntegrationTests</code> deterministically with frozen embeddings (zero Ollama dependency).</li>
   <li><strong><code>ops-validation</code>:</strong> validates all 4 Compose overlay/profile combinations (<code>local</code>/<code>prod</code> &times; default/<code>observability</code>), executes <code>./scripts/ops/test-alert-rules.sh</code> (<code>promtool</code>/<code>amtool</code>), and validates <code>docker/caddy/Caddyfile</code> via the digest-pinned Caddy image.</li>
 </ol>
-<h4>10 Test Folders &amp; Verified Counts at <code>0cedd35</code></h4>
-<p>The repository contains <strong>10 test folders</strong> under <code>tests/</code>: <strong>9 <code>.csproj</code> assemblies</strong> listed in <code>Hemou.slnx</code> plus <strong><code>tests/Hemou.LoadTests/</code></strong> (Apache JMeter <code>.jmx</code> plans, explicitly <strong>NOT</strong> in <code>Hemou.slnx</code>). Verified baseline at commit <code>0cedd35</code>:</p>
+<h4>10 Test Folders &amp; Verified <code>v1.1.2</code> Counts</h4>
+<p>The repository contains <strong>10 test folders</strong> under <code>tests/</code>: <strong>9 <code>.csproj</code> assemblies</strong> listed in <code>Hemou.slnx</code> plus <strong><code>tests/Hemou.LoadTests/</code></strong> (Apache JMeter <code>.jmx</code> plans, explicitly <strong>NOT</strong> in <code>Hemou.slnx</code>). Verified <code>v1.1.2</code> counts (per <code>README.md</code>, commit <code>8e42d08</code>):</p>
 <ul>
-  <li><strong>.NET (<code>--filter Category!=Performance</code>):</strong> <strong>1,025 passed / 0 failed / 0 skipped</strong> across the 8 non-performance test assemblies (<code>Hemou.Api.Tests</code>: <strong>284</strong>, <code>Hemou.Application.Tests</code>: <strong>68</strong>, <code>Hemou.Architecture.Tests</code>: <strong>79</strong>, <code>Hemou.CorpusGenerator.Tests</code>: <strong>3</strong>, <code>Hemou.Domain.Tests</code>: <strong>101</strong>, <code>Hemou.Infrastructure.Tests</code>: <strong>363</strong>, <code>Hemou.MockInternalApi.Tests</code>: <strong>17</strong>, <code>Hemou.Security.Tests</code>: <strong>112</strong>; <code>Hemou.Performance.Tests</code> runs separately as the 9th <code>.csproj</code>).</li>
-  <li><strong>Angular SPA (<code>web/</code>):</strong> <strong>109/109 Vitest</strong> passing across <strong>38 test files</strong>, <strong>11/11 Playwright E2E</strong> specs passing (including <code>m12-external-ai-admin.spec.ts</code>), <code>npm run lint</code> PASS, <code>npm run build</code> PASS.</li>
+  <li><strong>.NET (non-performance assemblies):</strong> <strong>1,113 passing tests</strong> across the 8 non-performance test assemblies in <code>Hemou.slnx</code> (<code>Hemou.Performance.Tests</code> runs separately as the 9th <code>.csproj</code>).</li>
+  <li><strong>Angular SPA (<code>web/</code>):</strong> <strong>120 Vitest tests</strong> across <strong>39 spec files</strong> and <strong>11 Playwright E2E tests</strong> across <strong>10 spec files</strong> (including <code>m12-external-ai-admin.spec.ts</code>).</li>
+  <li><strong>Historical M12 Baseline (<code>0cedd35</code>):</strong> at M12 completion (before O1 A1 runtime-split, OIDC config, and admin-regex tests in <code>v1.1.0</code>), the suite recorded 1,025 passed .NET tests (<code>Hemou.Api.Tests</code>: 284, <code>Hemou.Application.Tests</code>: 68, <code>Hemou.Architecture.Tests</code>: 79, <code>Hemou.CorpusGenerator.Tests</code>: 3, <code>Hemou.Domain.Tests</code>: 101, <code>Hemou.Infrastructure.Tests</code>: 363, <code>Hemou.MockInternalApi.Tests</code>: 17, <code>Hemou.Security.Tests</code>: 112), 109/109 Vitest across 38 files, and 11/11 Playwright E2E.</li>
 </ul>
-<h4><code>CHANGELOG.md</code> Progression (<code>v0.1.0</code> &ndash; <code>v1.1.0</code>)</h4>
-<p><code>0.1.0</code> (M0 foundation) &rarr; <code>0.2.0</code> (M1 DDD/CQRS/Open File Model + L1–L7 fixes) &rarr; <code>v0.3.0</code>–<code>v0.8.0</code> (M2–M7 Doc Intel, Hybrid Search, OIDC/Tools, Workflows/Approvals, Outbox/Audit/Eval, ParseWorker/Admin/ASVS L2) &rarr; <code>v0.9.0</code>–<code>v0.11.0</code> (M8–M10 Track B Code, Contracts/Router, Service Graph/GraphRAG) &rarr; <code>v1.0.0</code> (M11 Prod Readiness, DSRs, Compliance, PG-1..PG-8) &rarr; <code>v1.1.0</code> Unreleased (M12 External AI Ingestion Providers &amp; Egress Governance).</p>
+<h4><code>CHANGELOG.md</code> Progression (<code>v0.1.0</code> &ndash; <code>v1.1.2</code>)</h4>
+<p><code>0.1.0</code> (M0 foundation) &rarr; <code>0.2.0</code> (M1 DDD/CQRS/Open File Model + L1–L7 fixes) &rarr; <code>v0.3.0</code>–<code>v0.8.0</code> (M2–M7 Doc Intel, Hybrid Search, OIDC/Tools, Workflows/Approvals, Outbox/Audit/Eval, ParseWorker/Admin/ASVS L2) &rarr; <code>v0.9.0</code>–<code>v0.11.0</code> (M8–M10 Track B Code, Contracts/Router, Service Graph/GraphRAG) &rarr; <code>v1.0.0</code> (M11 Prod Readiness, DSRs, Compliance, PG-1..PG-8) &rarr; <code>v1.1.0</code> (M12 External AI Ingestion Providers &amp; Egress Governance + O1 A1 Runtime Role Split &amp; Postgres Backplane, migrations <code>0021</code>–<code>0025</code>) &rarr; <code>v1.1.1</code> (digest-pinned base &amp; permissive dependency updates) &rarr; <code>v1.1.2</code> (modernized README, synced ERD through <code>0025</code> &amp; docs).</p>
         `,
         codeRefs: [
           ".github/workflows/ci.yml",
@@ -684,7 +685,7 @@ window.HEMOU_COURSE.modulesPart3 = [
       { path: "web/src/app/features/preview/source-preview-drawer/source-preview-drawer.component.ts", role: "Source preview drawer with microtask close focus, Escape handling, and Tab/Shift+Tab focus trap" },
       { path: ".github/workflows/ci.yml", role: "6-job CI pipeline (dotnet, web, secret-scan gitleaks v8.30.1, docker-build, eval-smoke, ops-validation)" },
       { path: "Hemou.slnx", role: "Solution file containing 9 .NET test projects (excluding tests/Hemou.LoadTests JMeter suite)" },
-      { path: "CHANGELOG.md", role: "Complete v0.1.0–v1.1.0 release and audit-fix chronology" },
+      { path: "CHANGELOG.md", role: "Complete v0.1.0–v1.1.2 release and audit-fix chronology" },
       { path: "docs/plans/delivery-plan.md", role: "3-tier Coordinator/Opus/Hydrogen/Auditor delivery model, phase batching, and credit ledger" },
       { path: "docs/plans/credit-timing-audit.md", role: "Analysis cutting projected M1–M11 turn-billed premium by ~54% (~2,015 to ~930)" }
     ],
@@ -717,15 +718,15 @@ window.HEMOU_COURSE.modulesPart3 = [
       },
       {
         id: "m14-q3",
-        question: "At verified commit 0cedd35, what is the test footprint across tests/ and web/?",
+        question: "As of release v1.1.2 (commit 8e42d08), what is the test footprint across tests/ and web/?",
         options: [
           "10 .csproj projects in Hemou.slnx totaling 500 .NET tests and 25 Vitest tests",
-          "8 test folders totaling 1,025 Vitest tests and 109 Playwright tests",
-          "10 test folders (9 .csproj in Hemou.slnx + JMeter tests/Hemou.LoadTests outside it); 1,025 passed / 0 failed / 0 skipped .NET tests (Category!=Performance), 109/109 Vitest (38 files), and 11/11 Playwright E2E tests",
+          "8 test folders totaling 1,113 Vitest tests and 120 Playwright tests",
+          "10 test folders (9 .csproj in Hemou.slnx + JMeter tests/Hemou.LoadTests outside it); 1,113 passing .NET tests across 8 non-performance assemblies, 120 Vitest tests across 39 spec files, and 11 Playwright E2E tests across 10 spec files",
           "9 test folders where Hemou.LoadTests is executed during dotnet test Hemou.slnx"
         ],
         correctIndex: 2,
-        explanation: "Hemou.slnx includes 9 test .csproj projects while tests/Hemou.LoadTests holds JMeter .jmx plans outside the solution. At 0cedd35, non-performance .NET tests passed 1,025/1,025 (0 failed, 0 skipped), web Vitest passed 109/109 across 38 files, and Playwright E2E passed 11/11 (including m12-external-ai-admin.spec.ts).",
+        explanation: "Hemou.slnx includes 9 test .csproj projects while tests/Hemou.LoadTests holds JMeter .jmx plans outside the solution. As of v1.1.2 (8e42d08), README.md records 1,113 passing .NET tests across 8 non-performance assemblies, 120 Vitest tests across 39 spec files, and 11 Playwright E2E tests across 10 spec files (up from the historical M12 0cedd35 baseline of 1,025 .NET / 109 Vitest across 38 files / 11 Playwright E2E).",
         refPath: "Hemou.slnx"
       },
       {

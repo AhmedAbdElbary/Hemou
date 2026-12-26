@@ -1,6 +1,7 @@
 import { ChangeDetectorRef, Component, ElementRef, OnInit, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
+import { environment } from '../../../environments/environment';
 import { ChatMessage } from '../../core/chat/chat-message';
 import { CitationEventDto } from '../../core/chat/chat-stream-event';
 import { ChatStreamHttpError } from '../../core/chat/chat-stream-http-error';
@@ -48,6 +49,7 @@ export class ChatComponent implements OnInit {
   private abortController: AbortController | null = null;
   private lastFocusedElement: HTMLElement | null = null;
   private streamGeneration = 0;
+  private initialDemoSelectionDone = false;
 
   // G2: Start with empty conversationId on first turn and reuse server-assigned ID from SSE.
   protected readonly conversationId = signal('');
@@ -286,7 +288,21 @@ export class ChatComponent implements OnInit {
 
   private refreshConversations(): void {
     this.conversationService?.list().subscribe({
-      next: (list) => this.conversations.set(list),
+      next: (list) => {
+        this.conversations.set(list);
+        if (
+          environment.demoMode &&
+          !this.initialDemoSelectionDone &&
+          !this.conversationId() &&
+          this.messages().length === 0 &&
+          list.length > 0
+        ) {
+          this.initialDemoSelectionDone = true;
+          this.selectConversation(list[0].id);
+        } else {
+          this.initialDemoSelectionDone = true;
+        }
+      },
       error: () => undefined,
     });
   }

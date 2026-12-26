@@ -3011,7 +3011,7 @@ window.HEMOU_COURSE.assumptions = {
       statement:
         "Assign docs/db/erd.md exclusively to a persistent Neon ERD maintainer session that syncs schema diagrams post-audit rather than editing the ERD inside milestone coding branches.",
       rationale:
-        "Milestone branches frequently add migrations (0001-0021); centralizing ERD updates prevents repeated merge conflicts across branches.",
+        "Milestone branches frequently add migrations (0001-0021 through M12; 0001-0025 as of v1.1.2); centralizing ERD updates prevents repeated merge conflicts across branches.",
       alternatives: "Require every milestone coding branch to manually edit docs/db/erd.md",
       chosenImpact: "Zero ERD merge conflicts across M1-M12; ERD synced cleanly after milestone audit sign-off.",
       alternativeImpact:

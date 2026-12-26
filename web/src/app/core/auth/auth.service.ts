@@ -2,6 +2,8 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { OidcSecurityService } from 'angular-auth-oidc-client';
 import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { DEMO_RUNTIME } from '../demo/demo-runtime.token';
 import { HemouRole } from './auth.models';
 
 const POST_LOGIN_REDIRECT_KEY = 'hemou.post_login_redirect';
@@ -18,7 +20,9 @@ const KNOWN_ROLES = new Set<HemouRole>([
   providedIn: 'root',
 })
 export class AuthService {
-  private readonly oidc = inject(OidcSecurityService, { optional: true });
+  private readonly demoRuntime = inject(DEMO_RUNTIME, { optional: true });
+  private readonly isDemoMode = environment.demoMode || this.demoRuntime !== null;
+  private readonly oidc = this.isDemoMode ? null : inject(OidcSecurityService, { optional: true });
   private readonly router = inject(Router, { optional: true });
   private initPromise: Promise<void> | null = null;
 
@@ -34,6 +38,11 @@ export class AuthService {
   }
 
   private async runInitialize(): Promise<void> {
+    if (this.isDemoMode) {
+      this.applyDemoSession();
+      return;
+    }
+
     if (!this.oidc) {
       return;
     }
@@ -60,6 +69,14 @@ export class AuthService {
 
   login(redirectUrl?: string): void {
     this.requiresRelogin.set(false);
+    if (this.isDemoMode) {
+      this.applyDemoSession();
+      if (redirectUrl && redirectUrl.startsWith('/') && !redirectUrl.startsWith('//')) {
+        void this.router?.navigateByUrl(redirectUrl);
+      }
+      return;
+    }
+
     if (
       redirectUrl &&
       redirectUrl.startsWith('/') &&
@@ -73,12 +90,19 @@ export class AuthService {
 
   async logout(): Promise<void> {
     this.clearState();
+    if (this.isDemoMode) {
+      return;
+    }
     if (this.oidc) {
       await firstValueFrom(this.oidc.logoff());
     }
   }
 
   async getValidAccessToken(): Promise<string | null> {
+    if (this.isDemoMode) {
+      return this.isAuthenticated() ? 'demo-static-token' : null;
+    }
+
     if (!this.oidc) {
       return null;
     }
@@ -96,12 +120,24 @@ export class AuthService {
   }
 
   async isCurrentTokenExpiredOrMissing(): Promise<boolean> {
-    if (!this.oidc) {
+    if (this.isDemoMode || !this.oidc) {
       return !this.isAuthenticated();
     }
 
     const token = await firstValueFrom(this.oidc.getAccessToken());
     return !token || this.isTokenExpiringSoon(token);
+  }
+
+  private applyDemoSession(): void {
+    const user = this.demoRuntime?.user;
+    if (!user) {
+      return;
+    }
+    this.isAuthenticated.set(true);
+    this.subject.set(user.subject);
+    this.displayName.set(user.displayName);
+    this.roles.set([...user.roles]);
+    this.requiresRelogin.set(false);
   }
 
   async forceRefreshToken(): Promise<string | null> {

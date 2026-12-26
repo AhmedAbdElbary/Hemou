@@ -7,11 +7,11 @@ window.HEMOU_COURSE.modulesPart1 = [
     milestone: "M0",
     release: "v0.1.0",
     title: "Course Orientation & M0 Foundation",
-    subtitle: "The engineering knowledge problem, six personas, US-1..US-7, PRD §1.5 targets, v0.1.0–v1.1.0 roadmap, and the M0 vertical slice",
+    subtitle: "The engineering knowledge problem, six personas, US-1..US-7, PRD §1.5 targets, v0.1.0–v1.1.2 roadmap, and the M0 vertical slice",
     objectives: [
       "Articulate the enterprise engineering knowledge problem and how Hemou's 6 personas and 7 demoable user stories (US-1..US-7) solve it.",
       "Distinguish explicit v1 scope from v1 non-goals and verify the measurable PRD §1.5 quality, security, and latency targets.",
-      "Trace the milestone release timeline from M0 (v0.1.0) through M11 (v1.0.0) and unreleased M12 (v1.1.0).",
+      "Trace the milestone release timeline from M0 (v0.1.0) through M11 (v1.0.0), M12 + O1 A1 (v1.1.0), and v1.1.1–v1.1.2.",
       "Explain the M0 vertical slice (Hemou.Core, SSE chat, Ollama llama3.2:3b & qwen3-embedding:0.6b, PostgreSQL 17 + pgvector) and the 4.8 GB CPU Docker envelope vs production sizing targets."
     ],
     diagramIds: [],
@@ -71,7 +71,7 @@ window.HEMOU_COURSE.modulesPart1 = [
         codeRefs: ["docs/PRD.md", "README.md"]
       },
       {
-        heading: "3. PRD §1.5 Success Metrics & v0.1.0–v1.1.0 Release Timeline",
+        heading: "3. PRD §1.5 Success Metrics & v0.1.0–v1.1.2 Release Timeline",
         bodyHtml: `
 <p>Hemou enforces quantitative acceptance targets across faithfulness, retrieval recall, extraction accuracy, zero-leak security, and operational throughput:</p>
 <table>
@@ -104,7 +104,9 @@ window.HEMOU_COURSE.modulesPart1 = [
     <tr><td><strong>M7</strong></td><td><code>v0.8.0</code></td><td>Out-of-process <code>Hemou.ParseWorker</code> (Office, CSV, HTML, EML, safe ZIP), optional OCR, Admin UI (US-6), ASVS L2 hardening, Polly v8 resilience &amp; provider portability.</td></tr>
     <tr><td><strong>M8–M10</strong></td><td><code>v0.9.0</code>–<code>v0.11.0</code></td><td>Track B: hardened Git connector + Roslyn/TreeSitter AST indexing (<code>code</code>), OpenAPI/AsyncAPI/Protobuf + <code>RuleAndLlmQueryRouter</code> (<code>api_specs</code>), PostgreSQL service graph &amp; GraphRAG.</td></tr>
     <tr><td><strong>M11</strong></td><td><code>v1.0.0</code></td><td>Production Compose parity, Caddy TLS 1.2/1.3 + HSTS, startup/DB preflight checks, Prometheus/Alertmanager/Aspire, backup/DR/chaos scripts, JMeter sizing, GDPR DSRs (<code>AuditPayloadTombstoned</code>), ISO 27001/SOC 2 pack.</td></tr>
-    <tr><td><strong>M12</strong></td><td><code>v1.1.0</code> (Unreleased)</td><td>External AI ingestion providers &amp; API-key governance: <code>ExternalAiEgressPolicy</code> (D1–D4), <code>ISecretResolver</code> (<code>env:</code>/<code>file:</code>), SSRF-safe HTTP client, per-stage routing.</td></tr>
+    <tr><td><strong>M12 + O1 A1</strong></td><td><code>v1.1.0</code></td><td>External AI ingestion providers &amp; API-key governance (<code>ExternalAiEgressPolicy</code> D1–D4, <code>ISecretResolver</code> <code>env:</code>/<code>file:</code>, SSRF-safe HTTP client, per-stage routing), O1 A1 Runtime Role Split (<code>All</code>/<code>Api</code>/<code>Worker</code>) &amp; Postgres <code>LISTEN/NOTIFY</code> backplane, runtime <code>/api/identity/oidc-config</code>, and migrations <code>0021</code>–<code>0025</code>.</td></tr>
+    <tr><td><strong>Maintenance</strong></td><td><code>v1.1.1</code></td><td>Nginx <code>1.31-alpine</code> base bump (digest-pinned), permissive dependency updates (<code>AngleSharp</code>, <code>AWSSDK.S3</code>, <code>Microsoft.Agents.AI.Workflows</code>, <code>coverlet.collector</code>, <code>cytoscape</code>, <code>jsdom</code>), and Node 24-compatible GitHub Actions majors.</td></tr>
+    <tr><td><strong>Docs Sync</strong></td><td><code>v1.1.2</code></td><td>Modernized <code>README.md</code>, synchronized <code>docs/db/erd.md</code> through migration <code>0025</code>, finalized <code>CHANGELOG.md</code>, and updated architecture/security/configuration/course docs.</td></tr>
   </tbody>
 </table>
         `,
@@ -138,7 +140,7 @@ window.HEMOU_COURSE.modulesPart1 = [
     codeTrace: [
       { path: "docs/PRD.md", role: "Master requirements: personas, US-1..US-7, §1.5 metrics, §1.6 non-goals, §11 engineering rules" },
       { path: "docs/milestones/M000-foundation.md", role: "As-built M0 record: Hemou.Core seams, SSE chat, Ollama models, carry-over items L1–L7" },
-      { path: "CHANGELOG.md", role: "Release timeline from v0.1.0 (M0) through v1.0.0 (M11) and unreleased v1.1.0 (M12)" },
+      { path: "CHANGELOG.md", role: "Release timeline from v0.1.0 (M0) through v1.0.0 (M11), v1.1.0 (M12 + O1 A1), v1.1.1, and v1.1.2" },
       { path: "docs/capacity-and-sizing.md", role: "Measured 1-vCPU / 4.8 GB local JMeter results vs unmeasured 500-user / 500k-doc production estimates" },
       { path: "Hemou.slnx", role: "Solution layout showing all src/, tests/, tools/, and docs/ artifacts" },
       { path: "docker-compose.yml", role: "Base multi-service Compose topology with fail-fast environment variable interpolation" }
@@ -192,12 +194,12 @@ window.HEMOU_COURSE.modulesPart1 = [
     milestone: "M1",
     release: "v0.2.0",
     title: "DDD, Clean Architecture & Schema Evolution",
-    subtitle: "5-layer modular monolith, 8 bounded contexts + Shared Kernel + M12 governance, NetArchTest rules, source-generated Mediator, CQRS, Decision X1, and 0001–0021 migrations",
+    subtitle: "5-layer modular monolith, 8 bounded contexts + Shared Kernel + M12 governance, NetArchTest rules, source-generated Mediator, CQRS, Decision X1, and 0001–0025 migrations",
     objectives: [
       "Map the 5-layer project split (SharedKernel, Domain, Application, Infrastructure, Api) and explain why Hemou uses layer projects with bounded-context namespaces.",
       "Identify all 8 bounded contexts, Shared Kernel, Ubiquitous Language invariants, and §5.9 M12 External AI Ingestion Governance.",
       "Explain the automated NetArchTest and Roslyn/reflection rules in Hemou.Architecture.Tests (inward deps, Domain purity, foreign-schema SQL scanner, no nested types, 1 type/file).",
-      "Justify Mediator.SourceGenerator over MediatR, CQRS persistence (EF Core write + Dapper read + DbUp sole migrator), Decision X1 (IDbSession), and the full 0001–0021 schema evolution (9 schemas, 41 CREATE TABLE + 1 DbUp journal = 42 tables)."
+      "Justify Mediator.SourceGenerator over MediatR, CQRS persistence (EF Core write + Dapper read + DbUp sole migrator), Decision X1 (IDbSession), and the full 0001–0025 schema evolution (9 schemas, 42 CREATE TABLE + 1 DbUp journal = 43 tables)."
     ],
     diagramIds: ["svg-01-layers"],
     screenshots: [],
@@ -292,9 +294,9 @@ window.HEMOU_COURSE.modulesPart1 = [
         ]
       },
       {
-        heading: "5. Complete Schema Evolution: Migrations 0001–0021 (9 Schemas, 42 Tables)",
+        heading: "5. Complete Schema Evolution: Migrations 0001–0025 (9 Schemas, 43 Tables)",
         bodyHtml: `
-<p>Across embedded DbUp migrations <code>0001</code> through <code>0021</code>, PostgreSQL contains <strong>9 schemas</strong>, <strong>41 <code>CREATE TABLE</code> statements</strong> in migration SQL, and <strong>1 DbUp journal table</strong> (<code>hemou_meta.schemaversions</code> created by <code>DbMigrationRunner.cs</code>) = <strong>42 tables total</strong> (with extensions <code>vector</code>, <code>btree_gist</code>, and <code>pg_trgm</code>). Note that <code>docs/db/erd.md</code> captures <code>0001</code>–<code>0019</code> (8 schemas / 41 tables); <code>0020</code> adds the 9th schema <code>identity</code> and <code>0021</code> extends <code>hemou_meta.admin_*</code>.</p>
+<p>Across embedded DbUp migrations <code>0001</code> through <code>0025</code>, PostgreSQL contains <strong>9 schemas</strong>, <strong>42 <code>CREATE TABLE</code> statements</strong> in migration SQL, and <strong>1 DbUp journal table</strong> (<code>hemou_meta.schemaversions</code> created by <code>DbMigrationRunner.cs</code>) = <strong>43 tables total</strong> (with extensions <code>vector</code>, <code>btree_gist</code>, and <code>pg_trgm</code>). As of <code>v1.1.2</code>, <code>docs/db/erd.md</code> is synchronized through <code>0001</code>–<code>0025</code> across all 9 schemas.</p>
 <table>
   <thead>
     <tr><th>Migrations</th><th>Milestone</th><th>Schemas &amp; Key Objects Created</th></tr>
@@ -309,6 +311,7 @@ window.HEMOU_COURSE.modulesPart1 = [
     <tr><td><code>0012</code>–<code>0013</code></td><td>M7</td><td><code>hemou_meta.admin_{sources, formats, document_types, templates, index_profiles, ai_providers, settings}</code> (<code>0012</code>); <code>parent_document_id</code>, <code>retry_count</code>, and <code>DeadLettered</code> status (<code>0013</code>).</td></tr>
     <tr><td><code>0014</code>–<code>0019</code></td><td>M8–M10</td><td><code>pg_trgm</code> + <code>software_knowledge.{code_repositories, code_snapshots, code_units, code_symbols}</code> (<code>0014</code>); <code>retrieval.code_repository_acls</code> + <code>code</code> HNSW (<code>0015</code>); <code>api_contracts</code>, <code>api_operations</code> (<code>0016</code>); <code>retrieval.api_contract_acls</code> + <code>api_specs</code> HNSW (<code>0017</code>); <code>service_nodes</code>, <code>node_assertions</code>, <code>graph_edges</code> (<code>0018</code>); <code>graph_slices</code> + traversal indexes (<code>0019</code>).</td></tr>
     <tr><td><code>0020</code>–<code>0021</code></td><td>M11–M12</td><td><code>identity.data_subject_requests</code> (9th schema, 41st migration <code>CREATE TABLE</code>, <code>0020</code>); M12 capability, <code>secret_ref</code> CHECK, classification, external egress, and per-stage provider FKs on <code>hemou_meta.admin_*</code> (<code>0021</code>).</td></tr>
+    <tr><td><code>0022</code>–<code>0025</code></td><td><code>v1.1.0</code> (O1 A1 &amp; fixes)</td><td><code>workflow.approval_requests.status_updated_at</code> + <code>hemou_meta.retrieval_cache_state</code> (42nd migration <code>CREATE TABLE</code>, <code>0022</code>); timestamp backfill (<code>0023</code>); non-transactional concurrent workflow recovery indexes (<code>0024</code>); legacy <code>validatorKey</code> migration on <code>admin_document_types.fields</code> (<code>0025</code>).</td></tr>
   </tbody>
 </table>
         `,
@@ -329,7 +332,10 @@ window.HEMOU_COURSE.modulesPart1 = [
       { path: "src/Hemou.Infrastructure/Persistence/DbMigrationRunner.cs", role: "Sole DDL schema owner running embedded DbUp scripts into hemou_meta.schemaversions" },
       { path: "src/Hemou.Infrastructure/Persistence/Migrations/0001_initial_schema.sql", role: "Initial knowledge and retrieval schemas, generated tsvector, and GIN indexes" },
       { path: "src/Hemou.Infrastructure/Persistence/Migrations/0020_data_subject_requests.sql", role: "Adds the 9th PostgreSQL schema (identity) and data_subject_requests table" },
-      { path: "src/Hemou.Infrastructure/Persistence/Migrations/0021_external_ai_ingestion_providers.sql", role: "M12 external AI provider capabilities, secret_ref CHECK, classification, and egress controls" }
+      { path: "src/Hemou.Infrastructure/Persistence/Migrations/0021_external_ai_ingestion_providers.sql", role: "M12 external AI provider capabilities, secret_ref CHECK, classification, and egress controls" },
+      { path: "src/Hemou.Infrastructure/Persistence/Migrations/0022_workflow_approval_status_updated_at_and_cache_state.sql", role: "O1 A1 status_updated_at column and retrieval_cache_state singleton for LISTEN/NOTIFY cache epoch coordination" },
+      { path: "src/Hemou.Infrastructure/Persistence/Migrations/0024_workflow_recovery_indexes.nontransactional.sql", role: "Non-transactional concurrent workflow recovery indexes" },
+      { path: "src/Hemou.Infrastructure/Persistence/Migrations/0025_admin_document_types_legacy_validator_key.sql", role: "Migrates legacy built-in validator keys from validationRegex to validatorKey" }
     ],
     quiz: [
       {
@@ -373,15 +379,15 @@ window.HEMOU_COURSE.modulesPart1 = [
       },
       {
         id: "m01-q4",
-        question: "Across DbUp migrations 0001 through 0021 plus DbMigrationRunner, what is the total schema and table footprint in PostgreSQL?",
+        question: "Across DbUp migrations 0001 through 0025 plus DbMigrationRunner, what is the total schema and table footprint in PostgreSQL?",
         options: [
           "5 schemas and 24 tables",
           "8 schemas and 40 tables",
           "12 schemas and 53 tables",
-          "9 schemas, 41 CREATE TABLE statements in SQL migrations + 1 DbUp journal table (hemou_meta.schemaversions) = 42 tables total"
+          "9 schemas, 42 CREATE TABLE statements in SQL migrations + 1 DbUp journal table (hemou_meta.schemaversions) = 43 tables total"
         ],
         correctIndex: 3,
-        explanation: "Migrations 0001–0021 create 9 schemas (knowledge, retrieval, conversation, workflow, audit, evaluation, software_knowledge, hemou_meta, and identity in 0020) and 41 tables via CREATE TABLE, plus DbMigrationRunner's hemou_meta.schemaversions journal = 42 tables total.",
+        explanation: "Migrations 0001–0025 create 9 schemas (knowledge, retrieval, conversation, workflow, audit, evaluation, software_knowledge, hemou_meta, and identity in 0020) and 42 tables via CREATE TABLE (adding hemou_meta.retrieval_cache_state in 0022), plus DbMigrationRunner's hemou_meta.schemaversions journal = 43 tables total.",
         refPath: "src/Hemou.Infrastructure/Persistence/Migrations/0020_data_subject_requests.sql"
       }
     ]

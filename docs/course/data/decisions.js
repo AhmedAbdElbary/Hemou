@@ -1025,7 +1025,7 @@ window.HEMOU_COURSE.decisions = {
       milestone: "M1–M12",
       title: "3-Tier Delivery & Audit Governance Model",
       context:
-        "Delivering 12 milestones (83+ commits, 21 migrations, 16 ADRs) with AI coding agents risked context saturation, 15x Opus premium exhaustion (observed Nov 30 HTTP 402 stall), redundant Testcontainers re-runs on 4.8 GB CPU Docker, and unverified test claims.",
+        "Delivering 12 milestones (83+ commits, 21 migrations through M12 / 25 as of v1.1.2, 16 ADRs) with AI coding agents risked context saturation, 15x Opus premium exhaustion (observed Nov 30 HTTP 402 stall), redundant Testcontainers re-runs on 4.8 GB CPU Docker, and unverified test claims.",
       decision:
         "Establish a 3-tier governance architecture documented in docs/plans/delivery-plan.md, docs/plans/credit-timing-audit.md, and docs/plans/assumptions-register.md (in-repo A-01–A-14, tracked as P-01–P-14 alongside Coordinator session extensions P-15–P-20 across M2–M12): (1) Coordinator (1x model, event-driven notify_on_idle, 85% budget guard, M(n+1) prep digests during M(n) audit, plan-review gate); (2) Milestone Lead (Claude Opus 5.5 15x, strictly <=4 turns and <=30 tool calls/milestone, reviews only high-risk Domain/migration/authz/contract diffs while delegating mechanical diff checks to a 1x code-review subagent, never re-runs tests on SHA-pinned fast-forwards); (3) Coding Worker (1x model, 3–5 commit phase batches, self-verification gate before reporting once per phase); and Independent Read-Only Auditor (1x model, tiered Deep for M1/M4/M5/M7/M11 vs Light for M2/M3/M6/M8/M9/M10, single authoritative full-suite re-run on final HEAD SHA).",
       chosenImpact: {

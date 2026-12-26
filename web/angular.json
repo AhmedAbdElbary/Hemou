@@ -48,6 +48,32 @@
               ],
               "outputHashing": "all"
             },
+            "pages": {
+              "baseHref": "/Hemou/",
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "750kB",
+                  "maximumError": "1MB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "8kB"
+                }
+              ],
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.pages.ts"
+                },
+                {
+                  "replace": "src/app/core/demo/demo-runtime.ts",
+                  "with": "src/app/core/demo/demo-runtime.pages.ts"
+                }
+              ],
+              "outputHashing": "all"
+            },
             "development": {
               "optimization": false,
               "extractLicenses": false,

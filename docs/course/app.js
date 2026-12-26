@@ -8,7 +8,7 @@
   var decisions = C.decisions || {};
   var assumptions = C.assumptions || {};
   var archMap = C.architectureMap || {};
-  var meta = C.meta || { verifiedHeadSha: "0cedd35", versionRange: "v0.1.0–v1.1.0 (M0–M12)", totalModules: 15, totalQuizzes: 58 };
+  var meta = C.meta || { verifiedHeadSha: "8e42d08", versionRange: "v0.1.0–v1.1.2 (M0–M12 + O1 A1)", totalModules: 15, totalQuizzes: 58 };
 
   var state = loadState();
   var ui = {
@@ -267,7 +267,7 @@
     var activeCtx = contexts.find(function (c) { return c.id === ui.selectedContextId; }) || contexts[0];
     var migrations = arr(archMap.migrations).filter(function (m) { return matchesFilter(m.milestone, m); });
     var summaryHtml = '<section class="card"><h2>Architecture &amp; PostgreSQL Schema Map</h2><div class="kpi-grid">' +
-      '<div class="kpi-card"><div class="kpi-val">' + esc(ts.totalTables || 42) + "</div><div>41 CREATE TABLE + 1 DbUp journal = 42 tables</div></div>" +
+      '<div class="kpi-card"><div class="kpi-val">' + esc(ts.totalTables || 43) + "</div><div>" + esc(ts.createTables || 42) + " CREATE TABLE + " + esc(ts.journalTables || 1) + " DbUp journal = " + esc(ts.totalTables || 43) + " tables</div></div>" +
       '<div class="kpi-card"><div class="kpi-val">' + esc(ts.schemas || 9) + "</div><div>PostgreSQL Schemas</div></div>" +
       '<div class="kpi-card"><div class="kpi-val">' + arr(ts.extensions).length + "</div><div>Extensions (" + esc(arr(ts.extensions).join(", ")) + ")</div></div>" +
       '<div class="kpi-card"><div class="kpi-val">' + esc(ts.hnswIndexes || 3) + "</div><div>Partial HNSW Indexes (docs, code, api_specs)</div></div></div></section>";
@@ -286,7 +286,7 @@
       return "<tr><td><code>" + esc(m.id) + "</code></td><td>" + esc(m.milestone) + "</td><td><code>" + esc(m.file) + "</code></td><td><code>" +
         esc(m.schema) + "</code></td><td>" + esc(m.summary) + (arr(m.tablesAdded).length ? "<br><small>Tables: " + pills(m.tablesAdded) + "</small>" : "") + "</td></tr>";
     }).join("");
-    return summaryHtml + ctxHtml + '<section class="card"><h3>DbUp Migration Timeline (0001–0021, ' + migrations.length + ' shown)</h3>' +
+    return summaryHtml + ctxHtml + '<section class="card"><h3>DbUp Migration Timeline (0001–0025, ' + migrations.length + ' shown)</h3>' +
       '<div class="section-body"><table><thead><tr><th>#</th><th>Milestone</th><th>Script</th><th>Schema</th><th>Summary &amp; Tables</th></tr></thead><tbody>' +
       (migRows || '<tr><td colspan="5">No migrations match current filter.</td></tr>') + "</tbody></table></div></section>";
   }
@@ -309,8 +309,8 @@
       var targetEl = document.getElementById("dec-" + ui.decisionTarget);
       if (targetEl) targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
     }
-    $("footer-sha").textContent = meta.verifiedHeadSha || "0cedd35";
-    $("footer-version").textContent = meta.versionRange || "v0.1.0–v1.1.0 (M0–M12)";
+    $("footer-sha").textContent = meta.verifiedHeadSha || "8e42d08";
+    $("footer-version").textContent = meta.versionRange || "v0.1.0–v1.1.2 (M0–M12 + O1 A1)";
   }
 
   function syncFromHash() {

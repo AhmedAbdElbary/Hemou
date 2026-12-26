@@ -1,3 +1,4 @@
+import { HttpClient } from '@angular/common/http';
 import {
   Component,
   ElementRef,
@@ -8,6 +9,8 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { BoundingBoxDto } from '../../core/knowledge/knowledge.models';
 
@@ -17,6 +20,7 @@ import { BoundingBoxDto } from '../../core/knowledge/knowledge.models';
   styleUrl: './pdf-region-viewer.component.css',
 })
 export class PdfRegionViewerComponent {
+  private readonly http = inject(HttpClient, { optional: true });
   protected readonly i18n = inject(I18nService);
   readonly pdfUrl = input<string | null>(null);
   readonly pageNumber = input<number>(1);
@@ -68,9 +72,19 @@ export class PdfRegionViewerComponent {
 
     try {
       const pdfjsLib = await import('pdfjs-dist');
-      pdfjsLib.GlobalWorkerOptions.workerSrc = '/assets/pdf.worker.min.mjs';
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        typeof document !== 'undefined' && document.baseURI
+          ? new URL('assets/pdf.worker.min.mjs', document.baseURI).toString()
+          : '/assets/pdf.worker.min.mjs';
 
-      const loadingTask = pdfjsLib.getDocument({ url });
+      const loadingTask =
+        environment.demoMode && this.http
+          ? pdfjsLib.getDocument({
+              data: new Uint8Array(
+                await firstValueFrom(this.http.get(url, { responseType: 'arraybuffer' })),
+              ),
+            })
+          : pdfjsLib.getDocument({ url });
       const pdf = await loadingTask.promise;
       const safePage = Math.max(1, Math.min(pageNum, pdf.numPages));
       const page = await pdf.getPage(safePage);

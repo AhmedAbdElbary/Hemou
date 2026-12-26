@@ -1,4 +1,4 @@
-# Security Model (M4)
+# Security Model
 
 1. **OIDC / JWT Authentication & Strict RBAC (`Identity & Access`):**
    - The pre-M4 `EnableAdminEndpoints` / `DevelopmentPrincipals` gate is retired. Every non-health endpoint requires a valid JWT Bearer token (`Authorization: Bearer <token>`).
@@ -8,6 +8,7 @@
 
 2. **Endpoint-to-Policy Matrix:**
    - `GET /api/health`, `GET /api/health/ai`: Anonymous (`503` on unhealthy dependency, zero secrets exposed).
+   - `GET /api/identity/oidc-config`: Anonymous; returns public, non-secret browser OIDC parameters (`authority` from `PublicAuthority` or `Authority`, `clientId` from `BrowserClientId`, and `scope` from `BrowserScope`).
    - `GET /api/me`: Authenticated (any role).
    - `GET /api/knowledge/documents`, `/{id}`, `/{id}/preview`, `/{id}/download`: `RequireReader` + Document ACL pre-filter (`404` on denial).
    - `GET /api/knowledge/documents/{id}/chunks`, `POST /api/knowledge/documents/reprocess`, `PUT /api/knowledge/documents/{id}/acl`: `RequireAdmin` (`403` non-Admin; `/chunks` returns `404` if Admin lacks Document ACL).
@@ -117,4 +118,12 @@ Pinned to **ASVS 4.0.3** chapter numbering (V1 Architecture … V14 Configuratio
 | **API key leakage** | `secret_ref`, logs, OTel spans, API DTOs, ProblemDetails, outbox | `ISecretResolver` accepts `env:NAME` / `file:NAME` refs only; `RedactedSecret.ToString()` returns `"***"`; DB CHECK + API + Angular reject `sk-` / `Bearer ` literals; `SensitiveDataScrubbingProcessor` / `SensitiveLogScrubbingProcessor` scrub `sk-...` and `api-key` headers; `AdminEndpointsTests` and `AdminExternalAiEndpointsTests` assert sentinel key absence across all sinks. |
 | **SSRF & DNS rebinding** | `admin_ai_providers.endpoint`, `test-connection`, runtime calls | `ExternalEndpointValidator` enforces HTTPS outside `Development` (loopback opt-in only), blocks private/loopback/link-local (`169.254.0.0/16`)/CGNAT/ULA IPv4 & IPv6 ranges; `"HemouExternalAi"` `SocketsHttpHandler.ConnectCallback` re-validates resolved IPs at connect time and disables redirects (`AllowAutoRedirect = false`). |
 | **Unauthorized data egress** | `Confidential` / `Restricted` or non-opted-in sources | `admin_sources` defaults to `data_classification = 'Internal'` and `allow_external_ai_egress = false`; `ExternalAiEgressPolicy` blocks external calls for `Confidential`/`Restricted` or non-opted-in sources; optional `RegexAndFieldPiiRedactor` pre-redacts extraction prompts (`pii_redaction_before_external`); every routed call and denial/fallback emits `ExternalAiIngestionAuditedV1`. |
+
+---
+
+## 12. O1 A1 Runtime Role Split & Input Hardening (`v1.1.0`)
+
+- **Split-role fail-fast guards:** When `Hemou:Runtime:Role` is `Api` or `Worker`, startup rejects `LocalFileSystem` blob storage (unless `Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole=true`) and rejects `Hemou:Caching:RetrievalCacheEnabled=true` until cross-process cache invalidation (Work Item A2) is implemented.
+- **Decision enum & regex hardening:** Approval and review decision endpoints reject omitted or undefined enum values with HTTP `400` (PR #8). Admin document-type field schemas validate field keys, enforce regex length bounds, evaluate custom `ValidationRegex` with a match timeout, and migrate legacy built-in validator keys via `0025_admin_document_types_legacy_validator_key.sql` (PR #7).
+- **Runtime browser OIDC configuration:** `GET /api/identity/oidc-config` returns only non-secret public OIDC discovery parameters (`PublicAuthority`/`Authority`, `BrowserClientId`, `BrowserScope`), eliminating baked-in environment URLs from the SPA bundle (PR #6).
 
