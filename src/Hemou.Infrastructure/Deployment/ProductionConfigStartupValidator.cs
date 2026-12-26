@@ -51,6 +51,14 @@ public sealed class ProductionConfigStartupValidator(
             throw new InvalidOperationException(
                 $"Production configuration validation failed: {string.Join("; ", result.Violations)}");
         }
+
+        if (!environment.IsDevelopment() &&
+            configuration.GetValue<bool>("Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode") &&
+            configuration.GetValue<bool?>("Hemou:Auth:RequireHttpsMetadata") == false)
+        {
+            logger?.LogWarning(
+                "Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode is enabled; OIDC metadata is fetched over HTTP. Local Compose only.");
+        }
     }
 
     public static ProductionConfigValidationResult Validate(
@@ -62,11 +70,14 @@ public sealed class ProductionConfigStartupValidator(
 
         var violations = new List<string>();
         var modeText = configuration["Hemou:Deployment:Mode"];
-        var isProductionMode = Enum.TryParse<DeploymentMode>(modeText, ignoreCase: true, out var mode) &&
-                               mode == DeploymentMode.Production;
+        var hasMode = Enum.TryParse<DeploymentMode>(modeText, ignoreCase: true, out var mode);
+        var isProductionMode = hasMode && mode == DeploymentMode.Production;
+        var allowsInsecureLocalMetadata = hasMode && mode == DeploymentMode.Local &&
+            configuration.GetValue<bool>("Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode");
 
+        // Explicit double opt-in for the local Compose overlay, whose in-network Keycloak speaks plain HTTP.
         var requireHttpsMetadata = configuration.GetValue<bool?>("Hemou:Auth:RequireHttpsMetadata") ?? true;
-        if (!requireHttpsMetadata)
+        if (!requireHttpsMetadata && !allowsInsecureLocalMetadata)
         {
             violations.Add("Hemou:Auth:RequireHttpsMetadata must be true outside Development.");
         }

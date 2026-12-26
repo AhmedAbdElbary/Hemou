@@ -155,6 +155,7 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Caching:{EmbeddingCacheMaxEntries,RetrievalCacheEnabled,RetrievalCacheTtlSeconds}` | `CachingOptions` | `10000`, `false`, `60` | Non-negative bounds | Bounded embedding cache & ACL-aware retrieval cache (per-instance invalidation epoch; keep disabled for multi-instance deployments) |
 | `Hemou:Ingestion:MaxJobRetries` | `IngestionOptions` | `3` | `[Range(1, 20)]` | Max retries before `IngestionJob` transitions to `DeadLettered` |
 | `Hemou:Deployment:Mode` | `DeploymentOptions` | `"Local"` | `Local` \| `Production` | Deployment topology; `Production` enables strict `ProductionConfigStartupValidator` checks (HTTPS authority, HSTS, https-only CORS, DB TLS) |
+| `Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode` | *(raw config, validator only)* | `false` | Honoured only with `Mode=Local` | Explicit opt-in set by `docker-compose.local.yml` so the in-network HTTP Keycloak passes the validator with `RequireHttpsMetadata=false`; logs a startup warning. Never set in production |
 | `Hemou:Tls:CertificateSource` | `TlsOptions` | `"Acme"` | `Acme` \| `Mounted` | Caddy TLS certificate source (ADR 0015) |
 | `Hemou:Ai:HostingMode` | `AiProviderOptions` | `"Ollama"` | `Ollama` \| `Vllm` \| `Hosted` | Where model inference is hosted |
 | `Hemou:Database:{RequireTls,ExpectedPgMajorVersion,RequirePgVector}` | `DatabaseSafetyOptions` | `false`, `17`, `true` | Checked by `DatabasePreflightChecker` before DbUp | DB TLS (`SSL Mode=Require/VerifyCA/VerifyFull`), PostgreSQL major version, `pgvector` availability; superuser role rejected in `Production` mode |
@@ -164,7 +165,7 @@ Use `__` as the hierarchy separator when setting keys via environment variables 
 | `Hemou:Privacy:{DsrExportMaxAgeHours,DsrRecordRetentionDays,AuditTombstoneReasonCode}` | `PrivacyOptions` | `24`, `365`, `"gdpr-erasure"` | `ValidateOnStart` | GDPR DSR export download window, DSR record retention, and audit tombstone reason code (`/api/privacy/data-subject-requests`) |
 | `Hemou:Slo:*`, `Hemou:Backup:*`, `Hemou:LoadTest:*` | *(ops/docs; not bound by the API)* | see `appsettings.json` | — | SLO targets, backup schedule/retention/`MaxAgeAlertHours` (26 h alert), and JMeter targets consumed by `scripts/ops`, `docker/observability` rules, and `tests/Hemou.LoadTests` |
 
-Outside the `Development` environment, `ProductionConfigStartupValidator` runs before migrations and fails fast on `RequireHttpsMetadata=false`, anonymous dashboard flags, wildcard CORS, missing DB TLS (when required), and weak/default passwords or secrets.
+Outside the `Development` environment, `ProductionConfigStartupValidator` runs before migrations and fails fast on `RequireHttpsMetadata=false` (unless `Mode=Local` **and** `AllowInsecureOidcMetadataInLocalMode=true`), anonymous dashboard flags, wildcard CORS, missing DB TLS (when required), and weak/default passwords or secrets.
 
 ### SeaweedFS S3-Compatible `Hemou:BlobStore` Example
 

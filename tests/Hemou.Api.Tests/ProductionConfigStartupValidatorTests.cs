@@ -54,6 +54,34 @@ public sealed class ProductionConfigStartupValidatorTests
     }
 
     [Fact]
+    public void Validate_LocalModeWithExplicitOptIn_AllowsRequireHttpsMetadataFalse()
+    {
+        var settings = ValidProductionSettings();
+        settings["Hemou:Deployment:Mode"] = "Local";
+        settings["Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode"] = "true";
+        settings["Hemou:Auth:RequireHttpsMetadata"] = "false";
+
+        var result = ProductionConfigStartupValidator.Validate(BuildConfig(settings), new FakeHostEnvironment(Environments.Production));
+
+        Assert.True(result.IsValid);
+    }
+
+    [Theory]
+    [InlineData("Local", null)]
+    [InlineData("Production", "true")]
+    public void Validate_WithoutLocalModeAndOptIn_RejectsRequireHttpsMetadataFalse(string mode, string? optIn)
+    {
+        var settings = ValidProductionSettings();
+        settings["Hemou:Deployment:Mode"] = mode;
+        settings["Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode"] = optIn;
+        settings["Hemou:Auth:RequireHttpsMetadata"] = "false";
+
+        var result = ProductionConfigStartupValidator.Validate(BuildConfig(settings), new FakeHostEnvironment(Environments.Production));
+
+        Assert.Contains(result.Violations, v => v.Contains("RequireHttpsMetadata", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Validate_ProductionMode_RejectsNonHttpsAuthority()
     {
         var settings = ValidProductionSettings();

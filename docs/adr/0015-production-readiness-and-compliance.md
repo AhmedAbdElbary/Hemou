@@ -21,7 +21,7 @@ M11 takes Hemou to a medium-scale production deployment (`PRD-OPS-1`–`3`, `NFR
 - Secrets come from environment variables or secret files. Rotation is a runbook procedure (`docs/runbooks/secret-rotation.md`), not a vault product.
 
 ### 3. Fail-fast production configuration and database preflight
-- `ProductionConfigStartupValidator` runs before the host serves traffic. Outside `Development` it rejects dev auth gates, `RequireHttpsMetadata=false`, non-HTTPS authorities in Production mode, wildcard/empty/non-HTTPS CORS origins, missing or weak DB `SSL Mode`, known default secrets, and disabled HSTS. Violations list config keys only, never values.
+- `ProductionConfigStartupValidator` runs before the host serves traffic. Outside `Development` it rejects dev auth gates, `RequireHttpsMetadata=false` (sole exception: `Mode=Local` plus the explicit `Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode=true` opt-in set only by the local Compose overlay for its in-network HTTP Keycloak), non-HTTPS authorities in Production mode, wildcard/empty/non-HTTPS CORS origins, missing or weak DB `SSL Mode`, known default secrets, and disabled HSTS. Violations list config keys only, never values.
 - `DatabasePreflightChecker` verifies the PostgreSQL major version, `pgvector` availability, TLS on the live connection, and (in Production mode) a non-superuser role before DbUp runs.
 - DbUp stays forward-only. When `Hemou:Database:PreMigrationBackupRequired` is on and scripts are pending, a **pre-migration backup gate** requires a fresh backup marker written by `scripts/ops/pre-migration-backup.sh`.
 

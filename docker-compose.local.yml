@@ -86,6 +86,7 @@ services:
     environment:
       ConnectionStrings__Hemou: "Host=postgres;Port=5432;Database=${HEMOU_PG_DB:?HEMOU_PG_DB is required};Username=${HEMOU_PG_USER:?HEMOU_PG_USER is required};Password=${HEMOU_PG_PASSWORD:?HEMOU_PG_PASSWORD is required}"
       Hemou__Deployment__Mode: Local
+      Hemou__Deployment__AllowInsecureOidcMetadataInLocalMode: "true"
       Hemou__Database__RequireTls: "false"
       Hemou__Persistence__RunMigrationsOnStartup: "true"
       Hemou__Auth__Authority: ${HEMOU_AUTH_AUTHORITY:-http://keycloak:8080/realms/hemou}
