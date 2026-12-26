@@ -16,6 +16,7 @@ using Mediator;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace Hemou.Api.Tests;
@@ -243,12 +244,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
         using var conflictResp = await client.GetAsync($"/api/privacy/data-subject-requests/{created.Id:D}/export");
         Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
 
-        // Drive outbox deterministically
-        var dispatcher = factory.Services.GetServices<IHostedService>()
-            .OfType<OutboxDispatcherService>()
-            .Single();
-        await dispatcher.DispatchBatchAsync();
-        await dispatcher.DispatchBatchAsync();
+        await DrainOutboxUntilCompletedAsync(factory, client, created.Id);
 
         // Check DSR reached Completed with all 4 steps
         using var getResp = await client.GetAsync($"/api/privacy/data-subject-requests/{created.Id:D}");
@@ -462,11 +458,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
         var created = await postResp.Content.ReadFromJsonAsync<DataSubjectRequestResponse>(JsonOptions);
         Assert.NotNull(created);
 
-        var dispatcher = factory.Services.GetServices<IHostedService>()
-            .OfType<OutboxDispatcherService>()
-            .Single();
-        await dispatcher.DispatchBatchAsync();
-        await dispatcher.DispatchBatchAsync();
+        await DrainOutboxUntilCompletedAsync(factory, client, created.Id);
 
         using var getResp = await client.GetAsync($"/api/privacy/data-subject-requests/{created.Id:D}");
         var completed = await getResp.Content.ReadFromJsonAsync<DataSubjectRequestResponse>(JsonOptions);
@@ -818,6 +810,44 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
             builder.UseSetting("ConnectionStrings:Hemou", postgres.ConnectionString);
             builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
         });
+
+    // The hosted OutboxDispatcherService runs concurrently and may hold SKIP LOCKED leases on rows,
+    // so a manual dispatch can skip them. Keep dispatching until the DSR completes and no
+    // retryable outbox row remains, regardless of which dispatcher processes it.
+    private async Task DrainOutboxUntilCompletedAsync(WebApplicationFactory<Program> factory, HttpClient client, Guid requestId)
+    {
+        var dispatcher = factory.Services.GetServices<IHostedService>()
+            .OfType<OutboxDispatcherService>()
+            .Single();
+        var maxRetryAttempts = factory.Services.GetRequiredService<IOptions<OutboxOptions>>().Value.MaxRetryAttempts;
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(60);
+        string? lastStatus = null;
+        long pending = -1;
+
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            await dispatcher.DispatchBatchAsync();
+
+            using var resp = await client.GetAsync($"/api/privacy/data-subject-requests/{requestId:D}");
+            resp.EnsureSuccessStatusCode();
+            var dsr = await resp.Content.ReadFromJsonAsync<DataSubjectRequestResponse>(JsonOptions);
+            lastStatus = dsr?.Status;
+
+            await using var conn = new NpgsqlConnection(postgres.ConnectionString);
+            pending = await conn.ExecuteScalarAsync<long>(
+                "SELECT count(*) FROM hemou_meta.outbox_messages WHERE processed_at IS NULL AND attempt_count < @Max;",
+                new { Max = maxRetryAttempts });
+
+            if (lastStatus == "Completed" && pending == 0)
+            {
+                return;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.Fail($"DSR {requestId:D} did not complete with a drained outbox within 60s (status={lastStatus}, pendingOutbox={pending}).");
+    }
 
     private sealed record SeededData(
         Guid DraftWorkflowRunId,
