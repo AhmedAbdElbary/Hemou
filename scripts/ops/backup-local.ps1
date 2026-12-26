@@ -27,8 +27,15 @@ function Push-BackupMetric([int]$Status) {
 try {
   Write-Host "[backup-local] Dumping PostgreSQL database '$PgDb' from '$PgContainer'..."
   $dumpPath = Join-Path $DestAbs "hemou.pg.dump"
-  docker exec $PgContainer pg_dump -U $PgUser -d $PgDb -Fc | Set-Content -Path $dumpPath -AsByteStream
+  # Dump inside the container and docker cp it out: binary pg_dump output must never cross a
+  # PowerShell pipeline (not byte-safe, and Set-Content -AsByteStream is PowerShell 7-only).
+  $containerDump = "/tmp/hemou-backup-$Ts.pg.dump"
+  docker exec $PgContainer pg_dump -U $PgUser -d $PgDb -Fc -f $containerDump
   if ($LASTEXITCODE -ne 0) { throw "pg_dump failed" }
+  docker cp "${PgContainer}:$containerDump" $dumpPath
+  $copyExit = $LASTEXITCODE
+  docker exec $PgContainer rm -f $containerDump | Out-Null
+  if ($copyExit -ne 0) { throw "copying pg_dump output from container failed" }
 
   Write-Host "[backup-local] Archiving blob volume '$BlobVolume'..."
   docker run --rm -v "${BlobVolume}:/blobs:ro" -v "${DestAbs}:/out" alpine:3.21 tar -czf /out/blobs.tar.gz -C /blobs .
