@@ -34,3 +34,22 @@
 | **Integrity Checks** | `schemaversions=__`, `documents=__`, `audit_entries=__`, `VerifyAuditChain=valid` |
 | **Chaos Kill Recovery** | `RestartCount +1, healthy in __s` |
 | **Sign-off** | `<approver>` |
+
+## 4. Recorded Drills
+
+### 2026-12-02 — Local mode (M11 benchmark stack)
+
+Production PITR and VM re-provisioning were **not** exercised (no managed PostgreSQL or second host in the local environment), so production RPO/RTO remain unmeasured.
+
+| Field | Value |
+| :--- | :--- |
+| **Drill Date (UTC)** | `2026-12-02` |
+| **Operator** | M11 Milestone Lead (automated scripts) |
+| **Environment** | `Local` (Docker Desktop, 1 vCPU / 4.8 GB VM) |
+| **Backup** | `scripts/ops/backup-local.ps1`: `hemou.pg.dump` 1,488,455 B, `blobs.tar.gz` 2,751 B, `manifest.sha256` |
+| **Measured RPO / RTO** | Not measured (local mode uses on-demand dumps) |
+| **Integrity Checks** | `scripts/ops/restore-verify-local.ps1` PASS: `schemaversions=20`, `documents=63`, `audit_entries=1902` (identical to live), `VerifyAuditChain=valid` (`checkedEntries=1902`, `missingPayloads=0`) |
+| **Chaos Kill Recovery** | `scripts/ops/chaos-container-kill.ps1` (SIGKILL of host PID): `api` RestartCount +1, healthy in 9–11 s; `pg` +1, 14 s; `caddy` +1, 19 s; no data loss (63 / 1902 before and after) |
+| **Sign-off** | Pending M11 Deep Audit |
+
+Full results: [`../capacity-and-sizing.md`](../capacity-and-sizing.md) §3.

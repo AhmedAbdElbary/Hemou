@@ -6,7 +6,8 @@ param(
   [int]$Users = $(if ($env:HEMOU_LOAD_USERS) { [int]$env:HEMOU_LOAD_USERS } else { 50 }),
   [int]$RampSeconds = $(if ($env:HEMOU_LOAD_RAMP_SECONDS) { [int]$env:HEMOU_LOAD_RAMP_SECONDS } else { 30 }),
   [int]$DurationSeconds = $(if ($env:HEMOU_LOAD_DURATION_SECONDS) { [int]$env:HEMOU_LOAD_DURATION_SECONDS } else { 120 }),
-  [string]$BearerToken = $(if ($env:HEMOU_LOAD_BEARER_TOKEN) { $env:HEMOU_LOAD_BEARER_TOKEN } else { "" })
+  [string]$BearerToken = $(if ($env:HEMOU_LOAD_BEARER_TOKEN) { $env:HEMOU_LOAD_BEARER_TOKEN } else { "" }),
+  [string]$DockerNetwork = $(if ($env:HEMOU_LOAD_DOCKER_NETWORK) { $env:HEMOU_LOAD_DOCKER_NETWORK } else { "" })
 )
 $ErrorActionPreference = "Stop"
 
@@ -18,7 +19,10 @@ New-Item -ItemType Directory -Force -Path (Join-Path $OutDir "report") | Out-Nul
 docker build -t hemou/jmeter:5.6.3 $PSScriptRoot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-docker run --rm `
+$NetworkArgs = @()
+if ($DockerNetwork) { $NetworkArgs = @("--network", $DockerNetwork) }
+
+docker run --rm @NetworkArgs `
   -v "${PSScriptRoot}:/tests:ro" `
   -v "${OutDir}:/out" `
   hemou/jmeter:5.6.3 `
@@ -30,6 +34,7 @@ docker run --rm `
   "-JrampSeconds=$RampSeconds" `
   "-JdurationSeconds=$DurationSeconds" `
   "-JbearerToken=$BearerToken" `
+  "-Jjmeter.reportgenerator.temp_dir=/out/tmp" `
   -l /out/results.jtl `
   -e -o /out/report
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

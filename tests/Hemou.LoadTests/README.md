@@ -37,3 +37,11 @@ $env:HEMOU_LOAD_BEARER_TOKEN = "<oidc-jwt>"
 ```
 
 HTML reports are generated in `tests/Hemou.LoadTests/out/<plan>-<timestamp>/report/index.html`.
+
+### Notes from the M11 benchmark run
+
+- JMeter runs inside a container, so `localhost` means the JMeter container itself. To target a local Compose stack, set `HEMOU_LOAD_DOCKER_NETWORK=container:hemou-caddy` (share the proxy's network namespace) with host `localhost`, port `443`, protocol `https`.
+- Java does not send SNI for dotless host names such as `localhost`; the bundled `Caddyfile` sets `default_sni` so the handshake still succeeds.
+- `ingestion.jmx` uploads `sample.txt` (a synthetic specification) by default; override with `-JuploadFile=/tests/<file>`.
+- The per-user rate limiter (`Hemou:Security:RateLimit`) returns `429` once a single token exceeds its budget. Use one token per real user, or raise the limits in a benchmark-only override, before measuring latency.
+- Measured local results and production sizing guidance live in [`docs/capacity-and-sizing.md`](../../docs/capacity-and-sizing.md).

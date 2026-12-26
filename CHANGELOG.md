@@ -3,6 +3,33 @@
 All notable changes to Hemou are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - Milestone M11: Production Readiness and Final Portfolio Sign-Off (v1.0.0)
+
+### Added
+- Production and local Compose parity with identical digest-pinned, non-root, read-only-root-FS images, explicit writable mounts, `cap_drop: ALL`, and memory limits.
+- Caddy (Apache-2.0) reverse proxy terminating TLS 1.2/1.3 with HSTS and HTTP → HTTPS redirect.
+- `ProductionConfigStartupValidator`: fails fast outside Development on dev auth gates, wildcard CORS, insecure OIDC metadata, missing DB TLS, or default secrets. Local Compose may use HTTP OIDC metadata only with `Mode=Local` plus `Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode=true`.
+- `DatabasePreflightChecker` (pgvector, PostgreSQL major version, TLS, non-superuser role) and a DbUp pre-migration backup gate.
+- Permissive observability stack (OTel Collector, Prometheus, Alertmanager, Pushgateway, Aspire Dashboard; no Grafana bundled) with SLO, error-budget burn-rate, outbox/ingestion, TLS-expiry, and stale-backup alert rules, plus promtool/amtool tests.
+- Backup, restore-verify, PITR-verify, off-host blob sync, VM re-provisioning, and chaos container-kill scripts (`scripts/ops/`) with runbooks for deploy, rollback, backup/restore, DR drill, secret rotation, TLS certificates, model swap, and observability.
+- Apache JMeter (Apache-2.0) load plans (`search`, `chat-ttft`, `ingestion`, `mixed-500-users`) and measured local results in `docs/capacity-and-sizing.md`.
+- GDPR data subject requests (`COMP-1`): `DataSubjectRequest` aggregate (migration `0020`), export and delete commands, self-only or audited-Admin access, `UserDataDeletionRequestedV1` consumers across Conversation, Workflow, Knowledge/Retrieval (PII metadata and search projection redaction) and Audit (`AuditPayloadTombstonedV1`, chain stays valid). Original blobs are retained per policy. Lazy-loaded **Privacy** page (`/privacy`).
+- Admin-only, audited ISO 27001 / SOC 2 access review report (`GET /api/admin/access-review`) and compliance pack (`docs/compliance/`).
+- ADR `0015-production-readiness-and-compliance.md`, ADR index, evaluation report, `v1.0.0` sign-off checklist, and README screenshots.
+
+### Fixed
+- Web image nginx base digest was truncated.
+- Caddy rejected TLS clients that send no SNI (Java/JMeter against `localhost`); `default_sni` added.
+- `backup-local.ps1` corrupted the dump on Windows PowerShell 5.1; the dump is now written inside the container and copied out.
+- Chaos scripts used `docker kill`, which suppresses `restart: unless-stopped`; they now SIGKILL the container's host PID.
+- Load test runners now set a writable report temp directory, can join a Docker network, and ship the `sample.txt` fixture `ingestion.jmx` expects.
+- Production-environment API test fixtures (M9 contracts, M10 graph) now require HTTPS OIDC metadata.
+
+### Known limitations
+- CPU TTFT and the ≥ 50 pages/min ingestion target could not be verified on the 1-vCPU benchmark VM; see `docs/capacity-and-sizing.md`.
+- Approval SSE replay buffer and tool rate limiter remain single-instance (single-VM topology).
+- Running evaluations inside the API container requires mounting `eval/` and `samples/`.
+
 ## [Unreleased] - Milestone M10: Service Dependency Graph and GraphRAG (Track B, v0.11.0)
 
 ### Added

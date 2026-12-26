@@ -54,7 +54,31 @@ This starts PostgreSQL, Ollama, Keycloak (imported `hemou` realm), `Hemou.MockIn
 
 ---
 
-## Features (M0–M10)
+## Screenshots
+
+Captured from the running `v1.0.0` stack behind the Caddy TLS proxy (synthetic demo data).
+
+| Document Library | Privacy & Data Subject Requests |
+| :---: | :---: |
+| ![Document library](docs/screenshots/library.png) | ![Privacy and DSR panel](docs/screenshots/privacy.png) |
+| **Audit Log** | **Ingestion Jobs** |
+| ![Audit log](docs/screenshots/audit.png) | ![Ingestion jobs](docs/screenshots/jobs.png) |
+
+More: [chat](docs/screenshots/chat.png), [admin](docs/screenshots/admin.png), [impact explorer](docs/screenshots/impact.png), [API contracts](docs/screenshots/contracts.png), [evaluation](docs/screenshots/evaluation.png).
+
+---
+
+## Features (M0–M11)
+
+`v1.0.0` completes both tracks: **Track A** (engineering documents: ingestion, document intelligence, cited answers, approvals, audit) and **Track B** (software knowledge: code, API contracts, service graph).
+
+- **Production Readiness & Compliance (M11, `v1.0.0`):**
+  - Identical digest-pinned, non-root, read-only-root-FS images for local and production Compose; Caddy reverse proxy with TLS 1.2/1.3 and HSTS ([ADR 0015](docs/adr/0015-production-readiness-and-compliance.md)).
+  - `ProductionConfigStartupValidator` fails fast outside Development on dev auth gates, wildcard CORS, missing DB TLS, or default secrets; `DatabasePreflightChecker` (pgvector, PostgreSQL version, TLS, non-superuser) and a DbUp pre-migration backup gate.
+  - Permissive observability stack (OTel Collector, Prometheus, Alertmanager, Aspire Dashboard; no Grafana bundled) with SLO and error-budget alert rules.
+  - Backup/restore, DR and chaos scripts under `scripts/ops/` with [runbooks](docs/runbooks/); Apache JMeter load plans with measured results in [capacity-and-sizing.md](docs/capacity-and-sizing.md).
+  - GDPR data subject requests: `POST/GET /api/privacy/data-subject-requests` and `GET /api/privacy/data-subject-requests/{id}/export`. Delete removes or pseudonymizes the subject's data, redacts PII-tagged metadata in search, retains original blobs per policy, and tombstones audit payloads while the hash chain stays valid. Lazy-loaded **Privacy** page (`/privacy`).
+  - ISO 27001 / SOC 2 access review report (`GET /api/admin/access-review`, Admin-only, audited) and a [compliance pack](docs/compliance/README.md).
 
 - **Service Dependency Graph & GraphRAG (M10, `v0.11.0`, US-7):**
   - Static extraction of services, HTTP/gRPC endpoints, AMQP/Kafka channels and events, schemas, and datastores from AsyncAPI/OpenAPI/Protobuf contracts, HTTP/gRPC client code, `docker-compose` manifests, and DB connection strings into a per-repository graph slice with `declared`/`inferred`/`unresolved` provenance, confidence, and commit-pinned evidence.
@@ -146,7 +170,8 @@ dotnet run --project tools/Hemou.CorpusGenerator -- --CorpusGenerator:OutputPath
 | M4–M5 | Identity/Keycloak, workflows & human-in-the-loop approvals | `v0.5.0`–`v0.6.0` |
 | **M6** | **Transactional outbox, hash-chained audit, OpenTelemetry, feedback & evaluation (`observability` Compose profile)** | **`v0.7.0`** |
 | **M7** | **Multi-format isolated parsing, Admin UI (`US-6`), OWASP ASVS L2 hardening, resilience & provider portability** | **`v0.8.0`** |
-| M8–M11 | Track B code/GraphRAG, production readiness | `v0.9.0`–`v1.0.0` |
+| M8–M10 | Track B: code knowledge, API contracts and query routing, service graph and GraphRAG | `v0.9.0`–`v0.11.0` |
+| **M11** | **Production readiness: TLS proxy, hardened images, observability, DR, load tests, GDPR DSR, compliance pack** | **`v1.0.0`** |
 
 ---
 
@@ -158,5 +183,9 @@ dotnet run --project tools/Hemou.CorpusGenerator -- --CorpusGenerator:OutputPath
 - [Configuration Reference](docs/configuration.md)
 - [Security Model](docs/security.md)
 - [Assumptions & Decisions](docs/assumptions-and-decisions.md)
-- [Architecture Decision Records (ADRs)](docs/adr/)
+- [Architecture Decision Records (ADRs)](docs/adr/README.md)
+- [Evaluation Report](docs/evaluation-report.md)
+- [Capacity & Sizing (load test results)](docs/capacity-and-sizing.md)
+- [Operations Runbooks](docs/runbooks/) · [Compliance Pack](docs/compliance/README.md)
+- [`v1.0.0` Sign-Off Checklist (PG-1–PG-8)](docs/v1.0.0-signoff.md)
 - [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
