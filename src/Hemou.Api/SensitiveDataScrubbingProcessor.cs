@@ -22,7 +22,11 @@ public sealed partial class SensitiveDataScrubbingProcessor(IPiiRedactor? piiRed
         "secret",
         "password",
         "api_key",
-        "apikey"
+        "apikey",
+        "api-key",
+        "x-api-key",
+        "x-goog-api-key",
+        "ocp-apim-subscription-key"
     ];
 
     private static readonly FieldInfo? EventsField =
@@ -136,9 +140,22 @@ public sealed partial class SensitiveDataScrubbingProcessor(IPiiRedactor? piiRed
         if (value.Contains("Bearer ", StringComparison.OrdinalIgnoreCase) || JwtRegex().IsMatch(value))
             return RedactedValue;
 
-        return piiRedactor is null ? value : piiRedactor.RedactText(value);
+        var result = piiRedactor is null ? value : piiRedactor.RedactText(value);
+        result = HeaderSecretRegex().Replace(result, $"$1: {RedactedValue}");
+        result = QueryKeyRegex().Replace(result, $"$1$2={RedactedValue}");
+        result = SkKeyRegex().Replace(result, RedactedValue);
+        return result;
     }
 
     [GeneratedRegex(@"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", RegexOptions.Compiled)]
     private static partial Regex JwtRegex();
+
+    [GeneratedRegex(@"\b(Authorization|api-key|x-api-key|x-goog-api-key|Ocp-Apim-Subscription-Key)\s*:\s*[^\r\n]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex HeaderSecretRegex();
+
+    [GeneratedRegex(@"([?&])(key|api-key|api_key|code|sig)=[^&\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex QueryKeyRegex();
+
+    [GeneratedRegex(@"\bsk-[A-Za-z0-9_\-]{6,}", RegexOptions.Compiled)]
+    private static partial Regex SkKeyRegex();
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
+using Hemou.Application.Security;
 using Hemou.SharedKernel;
 using Mediator;
 
@@ -11,7 +12,8 @@ public sealed partial class UpsertAdminAiProviderHandler(
     IAdminConfigurationRepository repository,
     IUnitOfWork unitOfWork,
     IIntegrationEventOutbox outbox,
-    IAdminConfigurationSnapshotProvider? snapshotProvider = null)
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null,
+    IExternalEndpointValidator? endpointValidator = null)
     : ICommandHandler<UpsertAdminAiProviderCommand, Result<AdminAiProviderDto>>
 {
     private static readonly HashSet<string> AllowedProviders = new(StringComparer.Ordinal)
@@ -69,6 +71,15 @@ public sealed partial class UpsertAdminAiProviderHandler(
             return Result.Failure<AdminAiProviderDto>(new DomainError(
                 "admin.invalid_secret_ref",
                 "secretRef must be a secret reference ('env:NAME' or 'file:NAME'), never a raw API key."));
+        }
+
+        if (req.IsExternal &&
+            endpointValidator is not null &&
+            !endpointValidator.TryValidate(req.Endpoint, out _, out var endpointError))
+        {
+            return Result.Failure<AdminAiProviderDto>(new DomainError(
+                "admin.invalid_external_endpoint",
+                endpointError ?? "External AI provider endpoint failed SSRF validation."));
         }
 
         var trimmedId = command.Id.Trim();

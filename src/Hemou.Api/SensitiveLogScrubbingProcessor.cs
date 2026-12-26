@@ -94,6 +94,9 @@ public sealed partial class SensitiveLogScrubbingProcessor(IPiiRedactor? piiReda
             result = BearerRegex().Replace(result, $"Bearer {RedactedValue}");
         if (JwtRegex().IsMatch(result))
             result = JwtRegex().Replace(result, RedactedValue);
+        result = HeaderSecretRegex().Replace(result, $"$1: {RedactedValue}");
+        result = QueryKeyRegex().Replace(result, $"$1$2={RedactedValue}");
+        result = SkKeyRegex().Replace(result, RedactedValue);
         return result;
     }
 
@@ -102,4 +105,13 @@ public sealed partial class SensitiveLogScrubbingProcessor(IPiiRedactor? piiReda
 
     [GeneratedRegex(@"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", RegexOptions.Compiled)]
     private static partial Regex JwtRegex();
+
+    [GeneratedRegex(@"\b(Authorization|api-key|x-api-key|x-goog-api-key|Ocp-Apim-Subscription-Key)\s*:\s*[^\r\n]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex HeaderSecretRegex();
+
+    [GeneratedRegex(@"([?&])(key|api-key|api_key|code|sig)=[^&\s]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex QueryKeyRegex();
+
+    [GeneratedRegex(@"\bsk-[A-Za-z0-9_\-]{6,}", RegexOptions.Compiled)]
+    private static partial Regex SkKeyRegex();
 }
