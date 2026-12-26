@@ -3,18 +3,49 @@
 All notable changes to Hemou are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - Milestone M12: External AI Ingestion Services & API-Key Providers (v1.1.0)
+## [Unreleased]
+
+## [1.1.2] - 2026-12-26
+
+### Changed
+- Modernized `README.md` for release clarity with engineering proof summary, screenshots gallery, trade-offs, delivered milestones, and quick-start prerequisite notes (PR [#31](https://github.com/AhmedAbdElbary/Hemou/pull/31)).
+- Synced project documentation with the current codebase:
+  - `CHANGELOG.md`: finalized previously unreleased milestone sections (`v0.9.0`–`v1.1.0`) and recorded `v1.1.1` and `v1.1.2`.
+  - `docs/architecture.md`: documented the O1 A1 Runtime Role Split (`All`, `Api`, `Worker`) and PostgreSQL `LISTEN/NOTIFY` backplane, and removed outdated "future M2–M10" wording.
+  - `docs/configuration.md`: added `Hemou:Runtime:Role` (`RuntimeOptions`) and clarified the split-role fail-fast guard on `Hemou:Caching:RetrievalCacheEnabled`.
+  - `docs/domain-model.md`: updated milestone header to M1–M12 + O1 A1 and noted host-level runtime role split.
+  - `docs/security.md`: updated title and added runtime OIDC config (`GET /api/identity/oidc-config`), strict approval/review decision-enum validation, custom regex length/timeout hardening, and split-role guardrails.
+  - `docs/db/erd.md`: synchronized schema inventory, diagrams, and migration log from `0001`–`0021` to `0001`–`0025` (`status_updated_at`, `hemou_meta.retrieval_cache_state`, concurrent workflow recovery indexes, and legacy `validatorKey` migration).
+  - `docs/milestones/README.md`: marked M1–M11 specs as `Done` and added a post-M11 release pointer (`v1.1.0`–`v1.1.2`).
+
+## [1.1.1] - 2026-12-17
+
+### Changed
+- Updated `web/Dockerfile` runtime base `nginxinc/nginx-unprivileged` from `1.27-alpine` to `1.31-alpine` (digest-pinned, Apache-2.0) and synced `docs/assumptions-and-decisions.md` and `docs/course/` (PR [#26](https://github.com/AhmedAbdElbary/Hemou/pull/26)).
+- Bumped permissive dependencies: `AngleSharp` `1.11.0` → `1.11.1` (PR [#21](https://github.com/AhmedAbdElbary/Hemou/pull/21)), `AWSSDK.S3` `4.1.3` → `4.1.100` (PR [#22](https://github.com/AhmedAbdElbary/Hemou/pull/22)), `Microsoft.Agents.AI.Workflows` `1.28.0` → `1.29.0` (PR [#25](https://github.com/AhmedAbdElbary/Hemou/pull/25)), `coverlet.collector` `6.0.4` → `10.1.1` (PR [#23](https://github.com/AhmedAbdElbary/Hemou/pull/23)), `cytoscape` `3.35.0` → `3.35.1` (PR [#16](https://github.com/AhmedAbdElbary/Hemou/pull/16)), and `jsdom` `28.0.0` → `31.3.0` (PR [#26](https://github.com/AhmedAbdElbary/Hemou/pull/26)).
+- Updated GitHub Actions workflows to Node 24-compatible majors: `actions/checkout` `v4` → `v7` (PR [#13](https://github.com/AhmedAbdElbary/Hemou/pull/13)), `actions/setup-dotnet` `v4` → `v6` (PR [#12](https://github.com/AhmedAbdElbary/Hemou/pull/12)), `actions/setup-node` `v4` → `v7` (PR [#10](https://github.com/AhmedAbdElbary/Hemou/pull/10)).
+
+## [1.1.0] - 2026-12-17 - Milestone M12 & O1 A1 Runtime Role Split
 
 ### Added
-- Migration `0021_external_ai_ingestion_providers.sql`: capability flags (`supports_embeddings`, `supports_extraction`, `supports_ocr`), auth scheme/header, `is_external`, `embedding_dimensions`, rate/token caps, and `secret_ref` format CHECK on `admin_ai_providers`; `allow_external_ai_egress`, `data_classification`, and `pii_redaction_before_external` on `admin_sources`; per-stage provider FKs (`embedding_provider_id`, `extraction_provider_id`, `ocr_provider_id`) on `admin_index_profiles`.
-- `ISecretResolver` (`SecretReferenceResolver`) supporting `env:NAME` and `file:NAME` references with `RedactedSecret` and fail-closed `SecretResolutionException`.
-- `ExternalAiEgressPolicy` (D1–D4), `ExternalEndpointValidator`, and SSRF/DNS-rebinding-safe `"HemouExternalAi"` `HttpClient` (`ConnectCallback` IP re-validation, `AllowAutoRedirect = false`, `MaxResponseBytes`).
-- `IngestionAiProviderRouter` per index profile and ingestion stage (`Embedding`, `Extraction`, `Ocr`) with `OpenAICompatible`, `ExternalHttpOcrService`, Polly v8 per-provider resilience, optional PII pre-redaction, and `ExternalAiIngestionAuditedV1` outbox events.
-- Admin APIs (`RequireAdmin`): `POST /api/admin/ai-providers/{id}/test-connection`, `PUT /api/admin/index-profiles/{name}/providers`, and `PUT /api/admin/sources/{name}/external-egress`.
-- Lazy-loaded Angular Admin UI extensions: capability badges, auth scheme & reference-only `secretRef` validation, Test Connection button, per-stage profile provider selectors with re-index warning, and source classification/egress controls.
-- ADR `0016-external-ai-ingestion-providers-and-egress-policy.md` and updated configuration, security, domain-model, and assumptions documentation.
+- **O1 A1 Runtime Role Split & Postgres Backplane** (PR [#3](https://github.com/AhmedAbdElbary/Hemou/pull/3), PR [#4](https://github.com/AhmedAbdElbary/Hemou/pull/4)):
+  - Added `Hemou:Runtime:Role` (`All`, `Api`, `Worker`) with migration advisory locking, bounded dispatch leases, isolated stranded-run recovery, and split-role fail-fast guards for `LocalFileSystem` blob storage and `RetrievalCacheEnabled`.
+  - Added PostgreSQL `LISTEN/NOTIFY` backplane (`hemou_cache_epoch`, `hemou_approval_events`) and migrations `0022_workflow_approval_status_updated_at_and_cache_state.sql`, `0023_workflow_approval_status_updated_at_backfill.sql`, and `0024_workflow_recovery_indexes.nontransactional.sql`.
+  - Added runtime browser OIDC config endpoint `GET /api/identity/oidc-config` (`PublicAuthority`, `BrowserClientId`, `BrowserScope`) and streaming tool-call delta accumulation (PR [#6](https://github.com/AhmedAbdElbary/Hemou/pull/6)).
+- **Milestone M12: External AI Ingestion Services & API-Key Providers**:
+  - Migration `0021_external_ai_ingestion_providers.sql`: capability flags (`supports_embeddings`, `supports_extraction`, `supports_ocr`), auth scheme/header, `is_external`, `embedding_dimensions`, rate/token caps, and `secret_ref` format CHECK on `admin_ai_providers`; `allow_external_ai_egress`, `data_classification`, and `pii_redaction_before_external` on `admin_sources`; per-stage provider FKs (`embedding_provider_id`, `extraction_provider_id`, `ocr_provider_id`) on `admin_index_profiles`.
+  - `ISecretResolver` (`SecretReferenceResolver`) supporting `env:NAME` and `file:NAME` references with `RedactedSecret` and fail-closed `SecretResolutionException`.
+  - `ExternalAiEgressPolicy` (D1–D4), `ExternalEndpointValidator`, and SSRF/DNS-rebinding-safe `"HemouExternalAi"` `HttpClient` (`ConnectCallback` IP re-validation, `AllowAutoRedirect = false`, `MaxResponseBytes`).
+  - `IngestionAiProviderRouter` per index profile and ingestion stage (`Embedding`, `Extraction`, `Ocr`) with `OpenAICompatible`, `ExternalHttpOcrService`, Polly v8 per-provider resilience, optional PII pre-redaction, and `ExternalAiIngestionAuditedV1` outbox events.
+  - Admin APIs (`RequireAdmin`): `POST /api/admin/ai-providers/{id}/test-connection`, `PUT /api/admin/index-profiles/{name}/providers`, and `PUT /api/admin/sources/{name}/external-egress`.
+  - Lazy-loaded Angular Admin UI extensions: capability badges, auth scheme & reference-only `secretRef` validation, Test Connection button, per-stage profile provider selectors with re-index warning, and source classification/egress controls.
+  - ADR `0016-external-ai-ingestion-providers-and-egress-policy.md` and updated configuration, security, domain-model, and assumptions documentation.
 
-## [Unreleased] - Milestone M11: Production Readiness and Final Portfolio Sign-Off (v1.0.0)
+### Fixed
+- Preserved baseline field normalizers, enforced regex length/timeout limits, validated field keys, and migrated legacy validator keys via `0025_admin_document_types_legacy_validator_key.sql` (PR [#7](https://github.com/AhmedAbdElbary/Hemou/pull/7)).
+- Rejected omitted or undefined approval and review decision enum values with HTTP `400` (PR [#8](https://github.com/AhmedAbdElbary/Hemou/pull/8)).
+
+## [1.0.0] - Milestone M11: Production Readiness and Final Portfolio Sign-Off
 
 ### Added
 - Production and local Compose parity with identical digest-pinned, non-root, read-only-root-FS images, explicit writable mounts, `cap_drop: ALL`, and memory limits.
@@ -49,7 +80,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Approval SSE replay buffer and tool rate limiter remain single-instance (single-VM topology).
 - Running evaluations inside the API container requires mounting `eval/` and `samples/`.
 
-## [Unreleased] - Milestone M10: Service Dependency Graph and GraphRAG (Track B, v0.11.0)
+## [0.11.0] - Milestone M10: Service Dependency Graph and GraphRAG (Track B)
 
 ### Added
 - Service graph in `software_knowledge` (`service_nodes`, `node_assertions`, `graph_edges`, `graph_slices`; migrations `0018`/`0019`) with exact canonical node keys, configured service aliases, repository-owned assertions, `declared`/`inferred`/`unresolved` provenance, confidence, and commit-pinned evidence.
@@ -59,7 +90,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - GraphRAG: `ImpactIntent` routing, single-seed `IGraphRagExpander` with hybrid fallback for ambiguous seeds, rank-only RRF fusion of graph evidence, "potentially affected services" chat framing, and `graphSeedNodeId` on citations.
 - Lazy-loaded Angular **Impact Explorer** (`/impact`, Cytoscape.js) with provenance badges, truncation banner, and evidence drawer.
 - `OrderPlaced` sample event flow (order, billing, notification), 6 US-7 golden-dataset questions (`eval/golden-dataset.json` 1.2.0), and ADR `0014-postgres-service-graph-and-graphrag.md`.
-## [Unreleased] - Milestone M9: API Contracts and Query Router (Track B, v0.10.0)
+## [0.10.0] - Milestone M9: API Contracts and Query Router (Track B)
 
 ### Added
 - `ApiContract` aggregate (OpenAPI 3.0/3.1, AsyncAPI 2.x/3.x, Protobuf) with pinned permissive parsers, content-based contract detection, and an immutable-snapshot `$ref`/import sandbox (no network, absolute/UNC paths, or symlink escapes; bounded size/depth/time).
@@ -70,7 +101,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Chat scope selector (`Auto (Router)` / `Docs` / `Code` / `API Specs`) replacing the M8 mode toggle, profile badges on citations, and API citations linking to contract details.
 - Sample contracts (`order-api.yaml`, `inventory-api.yaml`, `order-events.yaml`, `billing.proto`), 18 Track B golden-dataset questions (`eval/golden-dataset.json` 1.1.0), and ADR `0013-api-contract-indexing-and-query-routing.md`.
 
-## [Unreleased] - Milestone M8: Code Knowledge (Track B, v0.9.0)
+## [0.9.0] - Milestone M8: Code Knowledge (Track B)
 
 ### Added
 - `SoftwareKnowledge` bounded context (`software_knowledge.*` schema) with `Repository` and `CodeUnit` aggregates, hardened bounded `git` CLI connector, incremental SHA sync, and ACL-only propagation with zero re-embedding calls.

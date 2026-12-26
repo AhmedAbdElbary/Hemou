@@ -1,6 +1,6 @@
 # Hemou: Domain Model and Clean Architecture Specification
 
-> Authoritative DDD + Clean Architecture specification for Hemou (`docs/PRD.md`). All backend milestones (M1–M11) follow this bounded-context map, aggregate design, layer structure, and architectural rules.
+> Authoritative DDD + Clean Architecture specification for Hemou (`docs/PRD.md`). All backend milestones (M1–M12, plus host-level O1 A1 runtime role split) follow this bounded-context map, aggregate design, layer structure, and architectural rules.
 
 ---
 

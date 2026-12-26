@@ -4,7 +4,7 @@
 > Built with **.NET 10**, **Angular 21**, **PostgreSQL 17 + pgvector**, and **Ollama** using strict **DDD + Clean Architecture** and **100% permissive OSS licenses** (Apache-2.0 / MIT / BSD — zero AGPL/GPL/SSPL runtime dependencies).
 
 [![CI](https://github.com/AhmedAbdElbary/Hemou/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedAbdElbary/Hemou/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v1.1.1-2EA44F.svg)](https://github.com/AhmedAbdElbary/Hemou/releases/tag/v1.1.1)
+[![Release](https://img.shields.io/badge/Release-v1.1.2-2EA44F.svg)](https://github.com/AhmedAbdElbary/Hemou/releases/tag/v1.1.2)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE.txt)
 ![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)
 ![Angular 21](https://img.shields.io/badge/Angular-21-DD0031)
@@ -16,7 +16,7 @@
 
 ## Engineering Proof at a Glance
 
-| Dimension | Verified Evidence (`v1.1.1`) |
+| Dimension | Verified Evidence (`v1.1.2`) |
 | :--- | :--- |
 | **Architecture & DDD** | **17** solution projects ([`Hemou.slnx`](Hemou.slnx): 7 `src/`, 9 `tests/`, 1 `tools/`) with automated [`NetArchTest.Rules`](tests/Hemou.Architecture.Tests/) boundary enforcement; strict CQRS (EF Core write, Dapper read, source-generated `Mediator`); **25** DbUp migrations (`0001`–`0025`) across **9** PostgreSQL schemas; **16** [ADRs](docs/adr/README.md). |
 | **Security & Compliance** | Keycloak OIDC/PKCE with runtime `/api/identity/oidc-config`, **5** RBAC roles, SQL deny-by-default ACLs, OBO user-delegated tool calling, OWASP ASVS L2 hardening, tamper-evident hash-chained audit log, GDPR DSR (`/privacy`), ISO 27001 / SOC 2 [compliance pack](docs/compliance/README.md), and strictly permissive OSS licensing. |
@@ -214,7 +214,7 @@ dotnet run --project tools/Hemou.CorpusGenerator -- --CorpusGenerator:OutputPath
 | M10 | Track B: PostgreSQL recursive-CTE service dependency graph, GraphRAG & Cytoscape.js Impact Explorer | `v0.11.0` |
 | M11 | Production readiness: Caddy TLS, hardened images, permissive observability, DR/load tests, GDPR DSR & compliance pack | `v1.0.0` |
 | M12 | External AI ingestion providers, `env:`/`file:` secret refs, SSRF defense & always-on pre-egress PII redaction | `v1.1.0` |
-| O1 A1 | Runtime Role Split (`All`, `Api`, `Worker`), Postgres `LISTEN/NOTIFY` backplane, runtime `/api/identity/oidc-config` & `v1.1.1` base/dependency updates | `v1.1.0`–`v1.1.1` |
+| O1 A1 | Runtime Role Split (`All`, `Api`, `Worker`), Postgres `LISTEN/NOTIFY` backplane, runtime `/api/identity/oidc-config`, `v1.1.1` base/dependency updates & `v1.1.2` docs/ERD sync | `v1.1.0`–`v1.1.2` |
 
 ---
 

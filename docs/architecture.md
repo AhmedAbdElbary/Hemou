@@ -1,6 +1,6 @@
 # Hemou Architecture
 
-Hemou is a **DDD + Clean Architecture modular monolith** organized into layer projects (`SharedKernel`, `Domain`, `Application`, `Infrastructure`, `Api`) and bounded-context namespaces (`Knowledge`, `Retrieval`, `Conversation`, and future M2–M10 contexts).
+Hemou is a **DDD + Clean Architecture modular monolith** organized into layer projects (`SharedKernel`, `Domain`, `Application`, `Infrastructure`, `Api`) and bounded-context namespaces (`Knowledge`, `Retrieval`, `Conversation`, `Workflow`, `Identity`, `Audit`, `Evaluation`, and `SoftwareKnowledge`).
 
 ## Layer Dependencies
 
@@ -104,3 +104,20 @@ flowchart LR
 ```
 
 Every hop checks the edge ACL, the live repository ACL, and an authorized assertion on the target node, so hidden intermediates stop the walk. See [ADR 0014](adr/0014-postgres-service-graph-and-graphrag.md).
+
+## O1 A1 Runtime Role Split & PostgreSQL Backplane
+
+The same `Hemou.Api` executable supports three runtime roles via `Hemou:Runtime:Role`:
+- **`All`** (default): runs HTTP API endpoints and background workers in a single process.
+- **`Api`**: serves HTTP/SSE endpoints only and relays real-time approval updates from PostgreSQL.
+- **`Worker`**: runs background ingestion, outbox dispatch, workflow recovery, expiry sweep, and retention workers without exposing user-facing HTTP endpoints.
+
+```mermaid
+flowchart LR
+    ApiProc[Hemou.Api<br/>Role=Api] <-->|LISTEN/NOTIFY<br/>hemou_approval_events<br/>hemou_cache_epoch| PG[(PostgreSQL 17<br/>hemou_meta.retrieval_cache_state<br/>workflow.approval_requests)]
+    WorkerProc[Hemou.Api<br/>Role=Worker] <-->|NOTIFY + Leases +<br/>Advisory Locks| PG
+    WorkerProc --> Blobs[(Shared Blob Store<br/>S3 / SeaweedFS or opted-in shared volume)]
+    ApiProc --> Blobs
+```
+
+Migrations are serialized with a PostgreSQL advisory lock (with non-transactional concurrent index creation in `0024_workflow_recovery_indexes.nontransactional.sql`). In split-role mode (`Api` / `Worker`), `LocalFileSystem` blob storage requires explicit opt-in (`Hemou:BlobStore:AllowSharedLocalVolumeInSplitRole=true`), and `Hemou:Caching:RetrievalCacheEnabled` fails fast until cross-process cache invalidation (Work Item A2) is enabled.
