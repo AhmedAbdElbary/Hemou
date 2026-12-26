@@ -99,7 +99,7 @@ Pinned to **ASVS 4.0.3** chapter numbering (V1 Architecture … V14 Configuratio
 
 | Component | License | Usage |
 | :--- | :--- | :--- |
-| **Caddy** (`caddy:2.9-alpine`) | `Apache-2.0` | TLS 1.2/1.3 reverse proxy (ACME & mounted certificates) |
+| **Caddy** (`caddy:2.9-alpine`, derived as `hemou/caddy` without file capabilities) | `Apache-2.0` | TLS 1.2/1.3 reverse proxy (ACME & mounted certificates) |
 | **Prometheus** (`prom/prometheus:v3.2.1`) | `Apache-2.0` | Metrics scraping & SLO alert rule evaluation |
 | **Alertmanager** (`prom/alertmanager:v0.28.1`) | `Apache-2.0` | Alert routing & inhibition |
 | **Prometheus Pushgateway** (`prom/pushgateway:v1.11.0`) | `Apache-2.0` | Batch backup & TLS cert-expiry metrics ingestion |
