@@ -18,12 +18,12 @@
     "tar": "^8.1.4"
   },
   "dependencies": {
-    "@angular/common": "^21.2.0",
-    "@angular/compiler": "^21.2.0",
-    "@angular/core": "^21.2.0",
-    "@angular/forms": "^21.2.0",
-    "@angular/platform-browser": "^21.2.0",
-    "@angular/router": "^21.2.0",
+    "@angular/common": "^22.3.4",
+    "@angular/compiler": "^22.3.4",
+    "@angular/core": "^22.3.4",
+    "@angular/forms": "^22.3.4",
+    "@angular/platform-browser": "^22.3.4",
+    "@angular/router": "^22.3.4",
     "angular-auth-oidc-client": "^22.0.3",
     "cytoscape": "^3.35.1",
     "dompurify": "^3.5.1",
@@ -33,9 +33,9 @@
     "tslib": "^2.3.0"
   },
   "devDependencies": {
-    "@angular/build": "^21.2.31",
-    "@angular/cli": "^21.2.31",
-    "@angular/compiler-cli": "^21.2.0",
+    "@angular/build": "^22.3.2",
+    "@angular/cli": "^22.3.2",
+    "@angular/compiler-cli": "^22.3.4",
     "@playwright/test": "^1.65.1",
     "jsdom": "^31.3.0",
     "prettier": "^3.8.1",
