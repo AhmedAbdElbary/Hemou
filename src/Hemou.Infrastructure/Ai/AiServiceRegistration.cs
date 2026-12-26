@@ -79,6 +79,8 @@ public static class AiServiceRegistration
             sp.GetRequiredService<IServiceScopeFactory>(),
             sp.GetService<ILogger<IngestionAiProviderRouter>>()));
 
+        services.TryAddSingleton<IAiProviderConnectionProbe, AiProviderConnectionProbe>();
+
         return services;
     }
 
