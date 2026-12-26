@@ -1,3 +1,5 @@
+export type DataClassification = 'Public' | 'Internal' | 'Confidential' | 'Restricted';
+
 export interface AdminSourceDto {
   name: string;
   kind: string;
@@ -6,6 +8,9 @@ export interface AdminSourceDto {
   allowedPrincipals: string[];
   enabled: boolean;
   updatedAtUtc: string;
+  allowExternalAiEgress?: boolean;
+  dataClassification?: DataClassification;
+  piiRedactionBeforeExternal?: boolean;
 }
 
 export interface UpsertAdminSourceRequest {
@@ -14,6 +19,15 @@ export interface UpsertAdminSourceRequest {
   indexProfile: string;
   allowedPrincipals: string[];
   enabled: boolean;
+  allowExternalAiEgress?: boolean;
+  dataClassification?: DataClassification;
+  piiRedactionBeforeExternal?: boolean;
+}
+
+export interface AdminSourceExternalEgressRequest {
+  allowExternalAiEgress: boolean;
+  dataClassification: DataClassification;
+  piiRedactionBeforeExternal: boolean;
 }
 
 export interface AdminJobDto {
@@ -114,6 +128,9 @@ export interface AdminIndexProfileDto {
   targetTokens: number;
   maxTokens: number;
   overlapTokens: number;
+  embeddingProviderId?: string | null;
+  extractionProviderId?: string | null;
+  ocrProviderId?: string | null;
 }
 
 export interface UpsertAdminIndexProfileRequest {
@@ -123,9 +140,26 @@ export interface UpsertAdminIndexProfileRequest {
   targetTokens: number;
   maxTokens: number;
   overlapTokens: number;
+  embeddingProviderId?: string | null;
+  extractionProviderId?: string | null;
+  ocrProviderId?: string | null;
 }
 
-export type AiProviderKind = 'Ollama' | 'AzureOpenAI' | 'OpenAI' | 'CopilotSdk';
+export interface AdminIndexProfileProvidersRequest {
+  embeddingProviderId?: string | null;
+  extractionProviderId?: string | null;
+  ocrProviderId?: string | null;
+}
+
+export type AiProviderKind =
+  | 'Ollama'
+  | 'AzureOpenAI'
+  | 'OpenAI'
+  | 'CopilotSdk'
+  | 'OpenAICompatible'
+  | 'ExternalOcrHttp';
+
+export type AiAuthScheme = 'none' | 'bearer' | 'api-key' | 'custom-header';
 
 export interface AdminAiProviderDto {
   id: string;
@@ -137,6 +171,15 @@ export interface AdminAiProviderDto {
   secretRef?: string | null;
   hasSecret: boolean;
   isActive: boolean;
+  supportsEmbeddings?: boolean;
+  supportsExtraction?: boolean;
+  supportsOcr?: boolean;
+  authScheme?: AiAuthScheme;
+  authHeaderName?: string | null;
+  isExternal?: boolean;
+  embeddingDimensions?: number | null;
+  maxRequestsPerMinute?: number | null;
+  maxTokensPerDay?: number | null;
 }
 
 export interface UpsertAdminAiProviderRequest {
@@ -147,6 +190,23 @@ export interface UpsertAdminAiProviderRequest {
   deploymentName?: string | null;
   secretRef?: string | null;
   isActive: boolean;
+  supportsEmbeddings?: boolean;
+  supportsExtraction?: boolean;
+  supportsOcr?: boolean;
+  authScheme?: AiAuthScheme;
+  authHeaderName?: string | null;
+  isExternal?: boolean;
+  embeddingDimensions?: number | null;
+  maxRequestsPerMinute?: number | null;
+  maxTokensPerDay?: number | null;
+}
+
+export interface AdminAiProviderTestConnectionResult {
+  status: 'ok' | 'failed';
+  latencyMs: number;
+  model: string;
+  dimensions?: number | null;
+  errorCode?: string | null;
 }
 
 export interface AdminSettingsDto {
