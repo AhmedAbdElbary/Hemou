@@ -6,6 +6,7 @@ using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Audit;
 
@@ -72,16 +73,16 @@ public sealed class AuditDsrDeletionOutboxConsumer(
                 USING audit.audit_entries e
                 WHERE p.audit_entry_id = e.id
                   AND (
-                      e.actor_principal = @SubjectId
+                      e.actor_principal = ANY(@SubjectPrincipals)
                       OR e.resource_id = @UserResourceId
-                      OR p.redacted_payload_json ->> 'SubjectId' = @SubjectId
-                      OR p.redacted_payload_json ->> 'subjectId' = @SubjectId
+                      OR p.redacted_payload_json ->> 'SubjectId' = ANY(@SubjectPrincipals)
+                      OR p.redacted_payload_json ->> 'subjectId' = ANY(@SubjectPrincipals)
                   );
                 """;
 
             var removedCount = await conn.ExecuteAsync(new CommandDefinition(
                 deletePayloadsSql,
-                new { evt.SubjectId, UserResourceId = $"user:{evt.SubjectId}" },
+                new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(evt.SubjectId), UserResourceId = $"user:{evt.SubjectId}" },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 

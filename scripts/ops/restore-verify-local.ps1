@@ -17,6 +17,39 @@ foreach ($line in $manifest) {
   }
 }
 
+Write-Host "[restore-verify] Extracting blobs.tar.gz and verifying contents..."
+$BlobTmp = Join-Path (Resolve-Path $BackupRoot).Path ".restore-verify-blobs-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+New-Item -ItemType Directory -Force -Path $BlobTmp | Out-Null
+try {
+  $blobArchive = Join-Path $LatestDir.FullName "blobs.tar.gz"
+  # Prefer Windows bsdtar: GNU tar (e.g. from Git) treats "D:\..." as a remote host path.
+  $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+  if (-not (Test-Path $tar)) { $tar = "tar" }
+  & $tar -xzf $blobArchive -C $BlobTmp
+  if ($LASTEXITCODE -ne 0) { throw "Extracting blobs.tar.gz failed" }
+  $blobCount = @(Get-ChildItem -Path $BlobTmp -Recurse -File -Force).Count
+  $blobManifestPath = Join-Path $LatestDir.FullName "blobs.manifest"
+  if (Test-Path $blobManifestPath) {
+    $blobLines = @(Get-Content $blobManifestPath | Where-Object { $_ })
+    $expectedBlobCount = $blobLines.Count
+    foreach ($line in $blobLines) {
+      if ($line -notmatch "^([0-9a-fA-F]{64})\s+(.+)$") { throw "Malformed blobs.manifest line: $line" }
+      $expected = $Matches[1].ToLowerInvariant()
+      $blobFile = Join-Path $BlobTmp $Matches[2]
+      if (-not (Test-Path -LiteralPath $blobFile -PathType Leaf)) { throw "Blob missing after extraction: $($Matches[2])" }
+      $actual = (Get-FileHash -LiteralPath $blobFile -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($actual -ne $expected) { throw "Blob checksum mismatch for $($Matches[2])" }
+    }
+  } else {
+    Write-Warning "[restore-verify] No blobs.manifest (older backup); checking file count against archive listing only."
+    $expectedBlobCount = @(& $tar -tzf $blobArchive | Where-Object { $_ -and -not $_.EndsWith("/") }).Count
+  }
+  if ($blobCount -ne $expectedBlobCount) { throw "Extracted $blobCount blob files, expected $expectedBlobCount" }
+  Write-Host "[restore-verify] blobs=$blobCount extracted and verified."
+} finally {
+  Remove-Item -LiteralPath $BlobTmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 $VerifyContainer = "hemou-pg-restore-verify-$([guid]::NewGuid().ToString('N').Substring(0,8))"
 try {
   Write-Host "[restore-verify] Starting throwaway pgvector container '$VerifyContainer'..."

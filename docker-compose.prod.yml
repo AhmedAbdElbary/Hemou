@@ -36,6 +36,7 @@ services:
       ConnectionStrings__Hemou: ${HEMOU_PROD_DB_CONNECTION_STRING:?HEMOU_PROD_DB_CONNECTION_STRING is required}
       Hemou__Deployment__Mode: Production
       Hemou__Database__RequireTls: "true"
+      Hemou__Database__PreMigrationBackupRequired: "true"
       Hemou__Database__PreMigrationBackupMarkerPath: ${HEMOU_BACKUP_MARKER_PATH:-/var/run/hemou/pre-migration-backup.json}
       Hemou__Database__PreMigrationBackupMaxAgeMinutes: ${HEMOU_PRE_MIGRATION_BACKUP_MAX_AGE_MINUTES:-60}
       Hemou__Persistence__RunMigrationsOnStartup: ${HEMOU_RUN_MIGRATIONS_ON_STARTUP:-false}
@@ -67,8 +68,8 @@ services:
       HEMOU_TLS_MODE: ${HEMOU_TLS_MODE:-acme}
       HEMOU_ACME_EMAIL: ${HEMOU_ACME_EMAIL:-ops@example.com}
     ports:
-      - "80:80"
-      - "443:443"
+      - "80:8080"
+      - "443:8443"
     volumes:
       - ${HEMOU_MOUNTED_CERTS_DIR:-./docker/caddy/certs}:/certs:ro
 

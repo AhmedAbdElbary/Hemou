@@ -1,6 +1,7 @@
 using Dapper;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Infrastructure.Persistence;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Audit;
 
@@ -23,12 +24,12 @@ public sealed class PostgresAuditDsrReadStore(IDbConnectionFactory connectionFac
                 correlation_id AS CorrelationId,
                 resource_id AS ResourceId
             FROM audit.audit_entries
-            WHERE actor_principal = @SubjectId
+            WHERE actor_principal = ANY(@SubjectPrincipals)
             ORDER BY sequence_number ASC;
             """;
 
         var rows = await conn.QueryAsync<(long SequenceNumber, Guid Id, DateTimeOffset OccurredAtUtc, string ActorPrincipal, string ActionType, string CorrelationId, string ResourceId)>(
-            new CommandDefinition(sql, new { SubjectId = subjectId }, cancellationToken: cancellationToken));
+            new CommandDefinition(sql, new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(subjectId) }, cancellationToken: cancellationToken));
 
         return rows
             .Select(r => new DsrAuditEntryExportDto(

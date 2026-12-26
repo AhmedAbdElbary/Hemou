@@ -30,11 +30,11 @@ flowchart TB
 
 ```bash
 cp .env.example .env
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 docker exec hemou-ollama sh -c "ollama pull llama3.2:3b && ollama pull qwen3-embedding:0.6b"
 ```
 
-Open `http://localhost:4200` in your browser.
+Open `http://localhost:4200` in your browser (or `https://localhost:8443` through the Caddy TLS proxy). The base `docker-compose.yml` is not runnable on its own: always combine it with `docker-compose.local.yml` (local/offline) or `docker-compose.prod.yml` (production, see [deployment runbook](docs/runbooks/)).
 
 ### One-Command Demo Mode (M4, Keycloak + Mock Internal API + Synthetic Corpus)
 
@@ -111,10 +111,10 @@ More: [chat](docs/screenshots/chat.png), [admin](docs/screenshots/admin.png), [i
 
 ```bash
 # Enable Apache-2.0 SeaweedFS S3-compatible blob store
-docker compose --profile s3 up -d
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile s3 up -d
 
 # Enable isolated concurrency-1 OCR worker (off by default for 4.8 GB RAM budget)
-docker compose --profile ocr up -d
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile ocr up -d
 ```
 
 - **OIDC/JWT Auth, RBAC & Authorized Read Tools (M4):** Keycloak OIDC/PKCE (`angular-auth-oidc-client`), 5 realm roles (`Reader`, `Engineer`, `DocumentController`, `Approver`, `Admin`), persistent ACL overrides (`0008_document_acl_overrides.sql`), authenticated multipart upload (`POST /api/ingestion/uploads`) with magic-byte sniffing, `Hemou.MockInternalApi` enforcing JWT audience & scopes, read-only `Workflow` tools (`get_asset_details`, `list_work_orders`, `get_change_request`) using user-delegated token pass-through / RFC 8693 exchange, `tool_call` SSE events, and `Hemou.Security.Tests` (`QA-2`).

@@ -12,8 +12,11 @@
    ```bash
    HEMOU_PITR_VERIFY_CONNECTION_STRING="..." HEMOU_ASSERT_RPO=true ./scripts/ops/prod-pitr-verify.sh
    ```
-3. Re-provision the application VM from off-host `.env` + certs archive:
+3. Re-provision the application VM from the off-host bootstrap archive (`.env`, TLS certs, and the deployment bundle: `docker-compose.yml`, `docker-compose.prod.yml`, and the `docker/` config directory). Capture it on the production VM after every config/cert change and copy it off-host (it contains secrets; store it encrypted). A mounted certs directory outside `docker/` (`HEMOU_MOUNTED_CERTS_DIR`) must be archived separately.
    ```bash
+   # On the production VM (capture):
+   HEMOU_APP_DIR=/opt/hemou HEMOU_BOOTSTRAP_ARCHIVE=/mnt/dr/hemou-bootstrap.tar.gz ./scripts/ops/bootstrap-archive.sh
+   # On the fresh VM (restore + start):
    HEMOU_BOOTSTRAP_ARCHIVE=/mnt/dr/hemou-bootstrap.tar.gz ./scripts/ops/reprovision-vm.sh
    ```
 4. Run chaos container-kill verification:

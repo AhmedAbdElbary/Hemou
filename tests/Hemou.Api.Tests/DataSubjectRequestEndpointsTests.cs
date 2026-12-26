@@ -7,8 +7,10 @@ using Hemou.Api.Endpoints;
 using Hemou.Api.Tests.Fakes;
 using Hemou.Application.Audit;
 using Hemou.Application.Identity.Privacy;
+using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Audit;
 using Hemou.Infrastructure.Audit;
+using Hemou.Infrastructure.Identity;
 using Hemou.Infrastructure.Outbox;
 using Mediator;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -384,14 +386,245 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
         }
     }
 
+    [Fact]
+    public async Task SelfExport_WithCanonicalUserPrincipals_IncludesWorkflowsDocumentsAndAudit()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = ConfigureFactory(baseFactory);
+        using var client = factory.CreateClient();
+
+        const string subject = "dsr-canonical-export-user";
+        await SeedSubjectDataAsync(subject, "Canonical Export Conv", "Canonical Export Doc", "drawn_by", canonicalPrincipals: true);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken(subject, ["Reader"]));
+
+        using var postResp = await client.PostAsJsonAsync("/api/privacy/data-subject-requests", new
+        {
+            type = "Export",
+            subjectId = (string?)null,
+            reason = "GDPR Art. 15"
+        });
+        Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
+        var created = await postResp.Content.ReadFromJsonAsync<DataSubjectRequestResponse>(JsonOptions);
+        Assert.NotNull(created);
+
+        using var downloadResp = await client.GetAsync($"/api/privacy/data-subject-requests/{created.Id:D}/export");
+        Assert.Equal(HttpStatusCode.OK, downloadResp.StatusCode);
+        var exportPayload = JsonSerializer.Deserialize<DataSubjectExportPayloadDto>(
+            await downloadResp.Content.ReadAsStringAsync(),
+            JsonOptions);
+
+        Assert.NotNull(exportPayload);
+        Assert.Single(exportPayload.Conversations);
+        Assert.Equal(2, exportPayload.Workflows.WorkflowRuns.Count);
+        Assert.Single(exportPayload.Workflows.ApprovalRequests);
+        Assert.NotEmpty(exportPayload.Documents);
+        Assert.NotEmpty(exportPayload.AuditEntries);
+    }
+
+    [Fact]
+    public async Task SelfDelete_WithCanonicalUserPrincipals_RemovesAclGrants_PseudonymizesWorkflows_TombstonesAudit_AndInvalidatesRetrievalCache()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Hemou", postgres.ConnectionString);
+            builder.UseSetting("Hemou:Persistence:RunMigrationsOnStartup", "true");
+            builder.UseSetting("Hemou:Caching:RetrievalCacheEnabled", "true");
+        });
+        using var client = factory.CreateClient();
+
+        const string subject = "dsr-canonical-delete-user";
+        const string canonical = $"user:{subject}";
+        var seeded = await SeedSubjectDataAsync(subject, "Canonical Delete Conv", "Canonical Delete Doc", "drawn_by", canonicalPrincipals: true);
+        var sharedDocId = await SeedSharedDocumentAsync(canonical, seeded.BlobHash);
+
+        // Warm the retrieval cache with a result that would expose pre-redaction content.
+        var cache = factory.Services.GetRequiredService<IRetrievalCache>();
+        var cachedPrincipals = new[] { canonical };
+        var cachedResult = new HybridSearchResult([], false, false, false);
+        Assert.True(cache.TrySet("who drew it", cachedPrincipals, "f", "docs", "m", "v1", cache.CurrentEpoch, cachedResult));
+        Assert.True(cache.TryGet("who drew it", cachedPrincipals, "f", "docs", "m", "v1", out _));
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            TestJwtTokenIssuer.IssueToken(subject, ["Reader"]));
+
+        using var postResp = await client.PostAsJsonAsync("/api/privacy/data-subject-requests", new
+        {
+            type = "Delete",
+            subjectId = (string?)null,
+            reason = "GDPR Art. 17 erasure"
+        });
+        Assert.Equal(HttpStatusCode.Accepted, postResp.StatusCode);
+        var created = await postResp.Content.ReadFromJsonAsync<DataSubjectRequestResponse>(JsonOptions);
+        Assert.NotNull(created);
+
+        var dispatcher = factory.Services.GetServices<IHostedService>()
+            .OfType<OutboxDispatcherService>()
+            .Single();
+        await dispatcher.DispatchBatchAsync();
+        await dispatcher.DispatchBatchAsync();
+
+        using var getResp = await client.GetAsync($"/api/privacy/data-subject-requests/{created.Id:D}");
+        var completed = await getResp.Content.ReadFromJsonAsync<DataSubjectRequestResponse>(JsonOptions);
+        Assert.NotNull(completed);
+        Assert.Equal("Completed", completed.Status);
+
+        Assert.False(cache.TryGet("who drew it", cachedPrincipals, "f", "docs", "m", "v1", out _));
+
+        string[] subjectPrincipals = [subject, canonical];
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+
+            Assert.Equal(0, await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM conversation.conversations WHERE owner_principal = ANY(@P);",
+                new { P = subjectPrincipals }));
+            Assert.Equal(0, await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM workflow.workflow_runs WHERE id = @Id;",
+                new { Id = seeded.DraftWorkflowRunId }));
+            Assert.StartsWith("dsr-erased:", await conn.ExecuteScalarAsync<string>(
+                "SELECT requester_principal FROM workflow.workflow_runs WHERE id = @Id;",
+                new { Id = seeded.EvidentialWorkflowRunId }), StringComparison.Ordinal);
+            Assert.StartsWith("dsr-erased:", await conn.ExecuteScalarAsync<string>(
+                "SELECT approver_principal FROM workflow.approval_requests WHERE id = @Id;",
+                new { Id = seeded.EvidentialApprovalId }), StringComparison.Ordinal);
+
+            // Sole-grant document: no subject principal survives; a deny-all pseudonym keeps the non-empty ACL constraint.
+            foreach (var sql in new[]
+            {
+                "SELECT allowed_principals FROM knowledge.documents WHERE id = @Id;",
+                "SELECT allowed_principals FROM retrieval.document_metadata WHERE document_id = @Id;",
+                "SELECT allowed_principals FROM retrieval.chunks WHERE document_id = @Id;"
+            })
+            {
+                var sole = await conn.ExecuteScalarAsync<string[]>(sql, new { Id = seeded.DocumentId });
+                Assert.NotNull(sole);
+                var principal = Assert.Single(sole);
+                Assert.StartsWith("dsr-erased:", principal, StringComparison.Ordinal);
+
+                var shared = await conn.ExecuteScalarAsync<string[]>(sql, new { Id = sharedDocId });
+                Assert.NotNull(shared);
+                Assert.Equal(["group:engineering"], shared);
+            }
+
+            // The erasure request's own audit trail (resource dsr:<id>) is retained as an Art. 5(2) accountability record.
+            Assert.Equal(0, await conn.ExecuteScalarAsync<int>(
+                """
+                SELECT COUNT(*)
+                FROM audit.audit_payloads p
+                JOIN audit.audit_entries e ON e.id = p.audit_entry_id
+                WHERE e.actor_principal = ANY(@P)
+                  AND e.resource_id <> @ResourceId;
+                """,
+                new { P = subjectPrincipals, ResourceId = $"dsr:{created.Id:D}" }));
+            Assert.Equal(1, await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM audit.audit_entries WHERE action_type = 'UserDataDeletionRequested' AND resource_id = @ResourceId;",
+                new { ResourceId = $"dsr:{created.Id:D}" }));
+            Assert.Equal(1, await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM audit.audit_entries WHERE action_type = 'AuditPayloadTombstoned' AND resource_id = @ResourceId;",
+                new { ResourceId = $"dsr:{created.Id:D}" }));
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var verify = await scope.ServiceProvider.GetRequiredService<IMediator>().Send(new VerifyAuditChainQuery());
+        Assert.Equal(AuditChainStatus.ValidPayloadExpired, verify.Status);
+    }
+
+    [Fact]
+    public async Task DsrRetentionWorker_PurgesOnlyFinishedRequestsOlderThanRetention()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = ConfigureFactory(baseFactory);
+        using var client = factory.CreateClient();
+
+        Guid oldCompleted = Guid.NewGuid(), oldFailed = Guid.NewGuid(), oldInProgress = Guid.NewGuid(), recentCompleted = Guid.NewGuid();
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO identity.data_subject_requests (id, subject_id, request_type, status, requested_by, requested_at_utc, completed_at_utc)
+                VALUES
+                    (@OldCompleted, 'dsr-retention-user', 'Export', 'Completed', 'dsr-retention-user', now() - interval '400 days', now() - interval '400 days'),
+                    (@OldFailed, 'dsr-retention-user', 'Delete', 'Failed', 'dsr-retention-user', now() - interval '400 days', NULL),
+                    (@OldInProgress, 'dsr-retention-user', 'Delete', 'InProgress', 'dsr-retention-user', now() - interval '400 days', NULL),
+                    (@RecentCompleted, 'dsr-retention-user', 'Export', 'Completed', 'dsr-retention-user', now() - interval '10 days', now() - interval '10 days');
+                """,
+                new { OldCompleted = oldCompleted, OldFailed = oldFailed, OldInProgress = oldInProgress, RecentCompleted = recentCompleted });
+        }
+
+        var worker = factory.Services.GetRequiredService<DsrRetentionWorker>();
+        await worker.PurgeExpiredRequestsAsync();
+
+        await using (var conn = new NpgsqlConnection(postgres.ConnectionString))
+        {
+            await conn.OpenAsync();
+            var remaining = (await conn.QueryAsync<Guid>(
+                "SELECT id FROM identity.data_subject_requests WHERE id = ANY(@Ids);",
+                new { Ids = new[] { oldCompleted, oldFailed, oldInProgress, recentCompleted } })).ToHashSet();
+
+            Assert.DoesNotContain(oldCompleted, remaining);
+            Assert.DoesNotContain(oldFailed, remaining);
+            Assert.Contains(oldInProgress, remaining);
+            Assert.Contains(recentCompleted, remaining);
+        }
+    }
+
+    private async Task<Guid> SeedSharedDocumentAsync(string subjectPrincipal, string blobHash)
+    {
+        var docId = Guid.NewGuid();
+        string[] principals = [subjectPrincipal, "group:engineering"];
+
+        await using var conn = new NpgsqlConnection(postgres.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO knowledge.documents (
+                id, source, external_id, title, file_name, extension,
+                declared_mime_type, detected_mime_type, size_bytes, blob_hash, content_hash,
+                level, status, document_type, metadata, allowed_principals
+            ) VALUES (
+                @Id, 'upload', @ExtId, 'Shared Doc', 'shared.pdf', '.pdf',
+                'application/pdf', 'application/pdf', 128, @BlobHash, @ContentHash,
+                'L3', 'Indexed', 'Drawing', '{}'::jsonb, @Principals
+            );
+
+            INSERT INTO retrieval.document_metadata (
+                document_id, source, title, document_type, is_current_revision, allowed_principals, metadata
+            ) VALUES (@Id, 'upload', 'Shared Doc', 'Drawing', true, @Principals, '{}'::jsonb);
+
+            INSERT INTO retrieval.chunks (
+                id, document_id, ordinal, content, locator, embedding_model, allowed_principals, index_profile, token_count
+            ) VALUES (@ChunkId, @Id, 0, 'Shared engineering drawing.', '{}'::jsonb, 'nomic-embed-text', @Principals, 'docs', 4);
+            """,
+            new
+            {
+                Id = docId,
+                ExtId = docId.ToString("N"),
+                BlobHash = blobHash,
+                ContentHash = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+                Principals = principals,
+                ChunkId = Guid.NewGuid()
+            });
+
+        return docId;
+    }
+
     private async Task<SeededData> SeedSubjectDataAsync(
         string subjectId,
         string conversationTitle,
         string documentTitle,
         string piiFieldName,
-        string? piiValueOverride = null)
+        string? piiValueOverride = null,
+        bool canonicalPrincipals = false)
     {
         var piiValue = piiValueOverride ?? subjectId;
+        var stored = canonicalPrincipals ? $"user:{subjectId}" : subjectId;
+        var aclPrincipals = canonicalPrincipals ? new[] { stored } : new[] { subjectId, "role:Admin" };
         var convId = Guid.NewGuid();
         var msgId = Guid.NewGuid();
         var fbId = Guid.NewGuid();
@@ -410,7 +643,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
 
         await conn.ExecuteAsync(
             "INSERT INTO conversation.conversations (id, owner_principal, title) VALUES (@Id, @Owner, @Title);",
-            new { Id = convId, Owner = subjectId, Title = conversationTitle },
+            new { Id = convId, Owner = stored, Title = conversationTitle },
             tx);
 
         await conn.ExecuteAsync(
@@ -420,17 +653,17 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
 
         await conn.ExecuteAsync(
             "INSERT INTO conversation.message_feedback (id, message_id, user_principal, rating, comment) VALUES (@Id, @MsgId, @User, 'ThumbsUp', 'Helpful');",
-            new { Id = fbId, MsgId = msgId, User = subjectId },
+            new { Id = fbId, MsgId = msgId, User = stored },
             tx);
 
         await conn.ExecuteAsync(
             "INSERT INTO workflow.workflow_runs (id, conversation_id, requester_principal, status) VALUES (@Id, @ConvId, @Req, 'Running');",
-            new { Id = draftRunId, ConvId = convId, Req = subjectId },
+            new { Id = draftRunId, ConvId = convId, Req = stored },
             tx);
 
         await conn.ExecuteAsync(
             "INSERT INTO workflow.workflow_runs (id, conversation_id, requester_principal, status) VALUES (@Id, @ConvId, @Req, 'Completed');",
-            new { Id = evidentialRunId, ConvId = convId, Req = subjectId },
+            new { Id = evidentialRunId, ConvId = convId, Req = stored },
             tx);
 
         await conn.ExecuteAsync(
@@ -447,7 +680,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
             {
                 Id = evidentialApprovalId,
                 RunId = evidentialRunId,
-                Approver = subjectId,
+                Approver = stored,
                 Key = $"idem-{evidentialApprovalId:N}",
                 Hash = new string('a', 64)
             },
@@ -478,7 +711,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
                 Title = documentTitle,
                 BlobHash = blobHash,
                 Meta = metaJson,
-                Principals = new[] { subjectId, "role:Admin" }
+                Principals = aclPrincipals
             },
             tx);
 
@@ -503,7 +736,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
                 @DocId, 'upload', @Title, 'Drawing', true, @Principals, CAST(@Meta AS jsonb)
             );
             """,
-            new { DocId = docId, Title = documentTitle, Principals = new[] { subjectId, "role:Admin" }, Meta = metaJson },
+            new { DocId = docId, Title = documentTitle, Principals = aclPrincipals, Meta = metaJson },
             tx);
 
         await conn.ExecuteAsync(
@@ -519,7 +752,7 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
                 Id = chunkId,
                 DocId = docId,
                 Content = $"Drawing prepared by {piiValue} for inspection.",
-                Principals = new[] { subjectId, "role:Admin" }
+                Principals = aclPrincipals
             },
             tx);
 
@@ -528,13 +761,13 @@ public sealed class DataSubjectRequestEndpointsTests(ApiPostgresFixture postgres
         var head = await conn.QuerySingleAsync<(long SequenceNumber, string EntryHash)>(
             "SELECT sequence_number AS SequenceNumber, entry_hash AS EntryHash FROM audit.audit_entries ORDER BY sequence_number DESC LIMIT 1;",
             transaction: tx);
-        var payloadJson = JsonSerializer.Serialize(new { ActorPrincipal = subjectId, Action = "TestAction" });
+        var payloadJson = JsonSerializer.Serialize(new { ActorPrincipal = stored, Action = "TestAction" });
         var digest = AuditCanonicalSerializer.ComputePayloadDigest(payloadJson);
         var entry = AuditEntry.AppendNext(
             head.SequenceNumber + 1,
             new AuditEntryId(auditEntryId),
             DateTimeOffset.UtcNow,
-            subjectId,
+            stored,
             "SubjectTestAction",
             Guid.NewGuid().ToString("D"),
             $"user:{subjectId}",

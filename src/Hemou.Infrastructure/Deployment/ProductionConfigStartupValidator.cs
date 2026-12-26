@@ -101,6 +101,16 @@ public sealed class ProductionConfigStartupValidator(
         ValidateCors(configuration, isProductionMode, violations);
         ValidateDatabaseAndSecrets(configuration, isProductionMode, violations);
 
+        // The demo-only Local Compose mode migrates its throwaway database on start; every other mode must back up first.
+        var isLocalMode = hasMode && mode == DeploymentMode.Local;
+        if (!isLocalMode &&
+            configuration.GetValue<bool>("Hemou:Persistence:RunMigrationsOnStartup") &&
+            !configuration.GetValue<bool>("Hemou:Database:PreMigrationBackupRequired"))
+        {
+            violations.Add(
+                "Hemou:Persistence:RunMigrationsOnStartup requires Hemou:Database:PreMigrationBackupRequired=true outside Development and Local mode.");
+        }
+
         return new ProductionConfigValidationResult(violations);
     }
 

@@ -38,6 +38,8 @@ public static class IdentityServiceRegistration
         services.AddScoped<IDataSubjectRequestRepository, PostgresDataSubjectRequestRepository>();
         services.AddScoped<IDataSubjectRequestReadStore, PostgresDataSubjectRequestReadStore>();
         services.AddScoped<IDataSubjectDeletionStepTracker, PostgresDataSubjectDeletionStepTracker>();
+        services.AddSingleton<DsrRetentionWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<DsrRetentionWorker>());
 
         var authOptions = configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
 

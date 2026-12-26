@@ -6,6 +6,7 @@ using Hemou.Application.Identity.Contracts;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Npgsql;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Workflow;
 
@@ -59,7 +60,7 @@ public sealed class WorkflowDsrDeletionOutboxConsumer(
             // Delete non-evidential workflow runs requested by the subject (cascades to workflow_steps and non-evidential approvals).
             const string deleteNonEvidentialRunsSql = """
                 DELETE FROM workflow.workflow_runs r
-                WHERE r.requester_principal = @SubjectId
+                WHERE r.requester_principal = ANY(@SubjectPrincipals)
                   AND r.status IN ('Running', 'WaitingForApproval', 'Cancelled', 'Failed')
                   AND NOT EXISTS (
                       SELECT 1
@@ -71,7 +72,7 @@ public sealed class WorkflowDsrDeletionOutboxConsumer(
 
             await conn.ExecuteAsync(new CommandDefinition(
                 deleteNonEvidentialRunsSql,
-                new { evt.SubjectId },
+                new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(evt.SubjectId) },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
@@ -80,28 +81,28 @@ public sealed class WorkflowDsrDeletionOutboxConsumer(
                 UPDATE workflow.workflow_runs
                 SET requester_principal = @Pseudonym,
                     updated_at = now()
-                WHERE requester_principal = @SubjectId;
+                WHERE requester_principal = ANY(@SubjectPrincipals);
                 """;
 
             await conn.ExecuteAsync(new CommandDefinition(
                 pseudonymizeRunsSql,
-                new { evt.SubjectId, Pseudonym = pseudonym },
+                new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(evt.SubjectId), Pseudonym = pseudonym },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
             const string pseudonymizeApprovalsSql = """
                 UPDATE workflow.approval_requests
-                SET requester_principal = CASE WHEN requester_principal = @SubjectId THEN @Pseudonym ELSE requester_principal END,
-                    approver_principal = CASE WHEN approver_principal = @SubjectId THEN @Pseudonym ELSE approver_principal END,
-                    executor_principal = CASE WHEN executor_principal = @SubjectId THEN @Pseudonym ELSE executor_principal END
-                WHERE requester_principal = @SubjectId
-                   OR approver_principal = @SubjectId
-                   OR executor_principal = @SubjectId;
+                SET requester_principal = CASE WHEN requester_principal = ANY(@SubjectPrincipals) THEN @Pseudonym ELSE requester_principal END,
+                    approver_principal = CASE WHEN approver_principal = ANY(@SubjectPrincipals) THEN @Pseudonym ELSE approver_principal END,
+                    executor_principal = CASE WHEN executor_principal = ANY(@SubjectPrincipals) THEN @Pseudonym ELSE executor_principal END
+                WHERE requester_principal = ANY(@SubjectPrincipals)
+                   OR approver_principal = ANY(@SubjectPrincipals)
+                   OR executor_principal = ANY(@SubjectPrincipals);
                 """;
 
             await conn.ExecuteAsync(new CommandDefinition(
                 pseudonymizeApprovalsSql,
-                new { evt.SubjectId, Pseudonym = pseudonym },
+                new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(evt.SubjectId), Pseudonym = pseudonym },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 

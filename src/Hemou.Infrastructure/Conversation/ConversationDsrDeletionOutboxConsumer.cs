@@ -4,6 +4,7 @@ using Hemou.Application.Identity.Contracts;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Npgsql;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Conversation;
 
@@ -54,23 +55,23 @@ public sealed class ConversationDsrDeletionOutboxConsumer(
 
             const string deleteFeedbackSql = """
                 DELETE FROM conversation.message_feedback
-                WHERE user_principal = @SubjectId;
+                WHERE user_principal = ANY(@SubjectPrincipals);
                 """;
 
             await conn.ExecuteAsync(new CommandDefinition(
                 deleteFeedbackSql,
-                new { evt.SubjectId },
+                new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(evt.SubjectId) },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
             const string deleteConversationsSql = """
                 DELETE FROM conversation.conversations
-                WHERE owner_principal = @SubjectId;
+                WHERE owner_principal = ANY(@SubjectPrincipals);
                 """;
 
             await conn.ExecuteAsync(new CommandDefinition(
                 deleteConversationsSql,
-                new { evt.SubjectId },
+                new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(evt.SubjectId) },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 

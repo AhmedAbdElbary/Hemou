@@ -1,6 +1,7 @@
 using Dapper;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Infrastructure.Persistence;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Workflow;
 
@@ -22,12 +23,12 @@ public sealed class PostgresWorkflowDsrReadStore(IDbConnectionFactory connection
                 created_at AS CreatedAtUtc,
                 updated_at AS UpdatedAtUtc
             FROM workflow.workflow_runs
-            WHERE requester_principal = @SubjectId
+            WHERE requester_principal = ANY(@SubjectPrincipals)
             ORDER BY created_at ASC;
             """;
 
         var runRows = await conn.QueryAsync<(Guid Id, Guid ConversationId, string RequesterPrincipal, string Status, DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc)>(
-            new CommandDefinition(runsSql, new { SubjectId = subjectId }, cancellationToken: cancellationToken));
+            new CommandDefinition(runsSql, new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(subjectId) }, cancellationToken: cancellationToken));
 
         var runs = runRows
             .Select(r => new DsrWorkflowRunExportDto(
@@ -53,14 +54,14 @@ public sealed class PostgresWorkflowDsrReadStore(IDbConnectionFactory connection
                 decided_at AS DecidedAtUtc,
                 executed_at AS ExecutedAtUtc
             FROM workflow.approval_requests
-            WHERE requester_principal = @SubjectId
-               OR approver_principal = @SubjectId
-               OR executor_principal = @SubjectId
+            WHERE requester_principal = ANY(@SubjectPrincipals)
+               OR approver_principal = ANY(@SubjectPrincipals)
+               OR executor_principal = ANY(@SubjectPrincipals)
             ORDER BY created_at ASC;
             """;
 
         var approvalRows = await conn.QueryAsync<(Guid Id, Guid WorkflowRunId, string ToolName, string TargetResource, string Status, string RequesterPrincipal, string? ApproverPrincipal, string? ExecutorPrincipal, DateTimeOffset CreatedAtUtc, DateTimeOffset? DecidedAtUtc, DateTimeOffset? ExecutedAtUtc)>(
-            new CommandDefinition(approvalsSql, new { SubjectId = subjectId }, cancellationToken: cancellationToken));
+            new CommandDefinition(approvalsSql, new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(subjectId) }, cancellationToken: cancellationToken));
 
         var approvals = approvalRows
             .Select(a => new DsrApprovalRequestExportDto(

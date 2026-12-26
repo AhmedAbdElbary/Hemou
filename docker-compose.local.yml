@@ -124,8 +124,8 @@ services:
     environment:
       HEMOU_TLS_MODE: local
     ports:
-      - "127.0.0.1:${HEMOU_LOCAL_HTTP_PORT:-8080}:80"
-      - "127.0.0.1:${HEMOU_LOCAL_HTTPS_PORT:-8443}:443"
+      - "127.0.0.1:${HEMOU_LOCAL_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${HEMOU_LOCAL_HTTPS_PORT:-8443}:8443"
 
   seaweedfs:
     ports:

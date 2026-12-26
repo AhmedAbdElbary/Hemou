@@ -82,6 +82,21 @@ public sealed class ProductionConfigStartupValidatorTests
     }
 
     [Fact]
+    public void Validate_ProductionMode_RejectsMigrationsOnStartupWithoutBackupGate()
+    {
+        var settings = ValidProductionSettings();
+        settings["Hemou:Persistence:RunMigrationsOnStartup"] = "true";
+        settings["Hemou:Database:PreMigrationBackupRequired"] = "false";
+
+        var rejected = ProductionConfigStartupValidator.Validate(BuildConfig(settings), new FakeHostEnvironment(Environments.Production));
+        settings["Hemou:Database:PreMigrationBackupRequired"] = "true";
+        var accepted = ProductionConfigStartupValidator.Validate(BuildConfig(settings), new FakeHostEnvironment(Environments.Production));
+
+        Assert.Contains(rejected.Violations, v => v.Contains("PreMigrationBackupRequired", StringComparison.Ordinal));
+        Assert.True(accepted.IsValid, string.Join("; ", accepted.Violations));
+    }
+
+    [Fact]
     public void Validate_ProductionMode_RejectsNonHttpsAuthority()
     {
         var settings = ValidProductionSettings();

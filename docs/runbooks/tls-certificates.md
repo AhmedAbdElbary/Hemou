@@ -9,7 +9,7 @@ Set in `.env`:
 - `HEMOU_TLS_CERTIFICATE_SOURCE=Acme`
 - `HEMOU_ACME_EMAIL=ops@example.com`
 
-Ensure ports `80` and `443` are reachable for ACME HTTP-01/TLS-ALPN-01 challenges.
+Ensure host ports `80` and `443` are reachable for ACME HTTP-01/TLS-ALPN-01 challenges. Caddy runs non-root and listens on `8080`/`8443` inside the container; `docker-compose.prod.yml` maps host `80`/`443` to them, so ACME still sees the standard ports.
 
 ## 2. Mounted Certificate Mode
 1. Place `tls.crt` (fullchain PEM) and `tls.key` (private key, `chmod 600`) in `HEMOU_MOUNTED_CERTS_DIR` (default `./docker/caddy/certs`).

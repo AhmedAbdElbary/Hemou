@@ -24,6 +24,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Chaos scripts used `docker kill`, which suppresses `restart: unless-stopped`; they now SIGKILL the container's host PID.
 - Load test runners now set a writable report temp directory, can join a Docker network, and ship the `sample.txt` fixture `ingestion.jmx` expects.
 - Production-environment API test fixtures (M9 contracts, M10 graph) now require HTTPS OIDC metadata.
+- Deep audit DSR-1: DSR delete and export matched only raw `<sub>`, while ACLs, workflows and audit entries store `user:<sub>`. All DSR consumers and the export now match both forms (`DataSubjectPrincipals`), so direct ACL grants are removed (or replaced with a deny-all pseudonym), workflows are pseudonymized and included in exports, and audit payloads are tombstoned.
+- Deep audit DSR-2: the retrieval cache is invalidated after the Knowledge/Retrieval DSR redaction commits, so warmed queries cannot return pre-redaction content.
+- Deep audit DSR-3: added `DsrRetentionWorker`, which purges finished DSR records older than `Hemou:Privacy:DsrRecordRetentionDays` (365).
+- Deep audit OPS-1: production Compose enables `PreMigrationBackupRequired`; the startup validator rejects migrations-on-startup without the backup gate outside Development/Local.
+- Deep audit OPS-2: the API image includes `git`, and a writable `hemou_code_knowledge_data` volume backs Track B workspaces under the read-only root filesystem.
+- Deep audit OPS-3/4: backup scripts convert Npgsql connection strings to libpq `PG*` variables (also used by `prod-pitr-verify.sh`). Local backups resolve the project-prefixed blob volume and fail fast if it is missing. Restore-verify extracts and re-hashes blobs against a manifest. The PITR query uses `occurred_at`. The reprovision flow restores a Compose/config bootstrap bundle.
+- Deep audit OPS-5: Caddy runs non-root on container ports 8080/8443 (host 80/443) without `NET_BIND_SERVICE`. README and demo scripts use the working `docker-compose.yml` + `docker-compose.local.yml` overlay. The contract-parser timeout test cancels deterministically.
+- Load-test search scenario relabelled as document-catalog search, with M7 hybrid-retrieval latencies cited alongside it.
 
 ### Known limitations
 - CPU TTFT and the ≥ 50 pages/min ingestion target could not be verified on the 1-vCPU benchmark VM; see `docs/capacity-and-sizing.md`.

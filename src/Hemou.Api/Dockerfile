@@ -17,7 +17,12 @@ RUN dotnet publish src/Hemou.Api/Hemou.Api.csproj -c Release -o /app/publish --n
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:8f53668f73aeeaa7a97b2306c11c982889bbb9e2f30f2054e791ebc42658aa1c AS runtime
 WORKDIR /app
 
-RUN mkdir -p /app/data/blobs && chown -R $APP_UID:$APP_UID /app
+# git is required by Track B repository sync (GitRepositoryConnector).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/data/blobs /app/data/code-knowledge/repos /app/data/code-knowledge/snapshots \
+    && chown -R $APP_UID:$APP_UID /app
 USER $APP_UID
 
 COPY --from=build /app/publish ./

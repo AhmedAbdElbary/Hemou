@@ -4,12 +4,32 @@ using System.Text.RegularExpressions;
 using Dapper;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Persistence;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Retrieval;
 
 public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrievalDsrRedactor
 {
     private const string RedactedMarker = "[REDACTED]";
+    private const string RemainingPrincipalsSql = """
+        COALESCE(
+            NULLIF(
+                ARRAY(
+                    SELECT u.p
+                    FROM unnest(allowed_principals) WITH ORDINALITY AS u(p, o)
+                    WHERE NOT (u.p = ANY(@SubjectPrincipals))
+                    ORDER BY u.o),
+                '{}'::text[]),
+            ARRAY[@Pseudonym::text])
+        """;
+
+    private const string UpdateMetadataAclSql =
+        "UPDATE retrieval.document_metadata SET allowed_principals = " + RemainingPrincipalsSql +
+        ", updated_at = now() WHERE allowed_principals && @SubjectPrincipals;";
+
+    private const string UpdateChunkAclSql =
+        "UPDATE retrieval.chunks SET allowed_principals = " + RemainingPrincipalsSql +
+        " WHERE allowed_principals && @SubjectPrincipals;";
 
     public async Task RedactPersonalDataAsync(
         IReadOnlyCollection<Guid> affectedDocumentIds,
@@ -60,31 +80,15 @@ public sealed class PostgresRetrievalDsrRedactor(IDbSession dbSession) : IRetrie
                         cancellationToken: cancellationToken));
                 }
             }
+        }
 
-            const string updateMetaAclSql = """
-                UPDATE retrieval.document_metadata
-                SET allowed_principals = array_replace(allowed_principals, @SubjectId, @Pseudonym),
-                    updated_at = now()
-                WHERE document_id = ANY(@DocumentIds)
-                  AND @SubjectId = ANY(allowed_principals);
-                """;
-
+        // Remove direct ACL grants for both raw and canonical subject principals; keep a deny-all pseudonym when nothing remains.
+        var subjectPrincipals = DataSubjectPrincipals.ForSubject(subjectId);
+        foreach (var updateAclSql in new[] { UpdateMetadataAclSql, UpdateChunkAclSql })
+        {
             await conn.ExecuteAsync(new CommandDefinition(
-                updateMetaAclSql,
-                new { DocumentIds = docIds, SubjectId = subjectId, Pseudonym = pseudonym },
-                transaction: tx,
-                cancellationToken: cancellationToken));
-
-            const string updateChunkAclSql = """
-                UPDATE retrieval.chunks
-                SET allowed_principals = array_replace(allowed_principals, @SubjectId, @Pseudonym)
-                WHERE document_id = ANY(@DocumentIds)
-                  AND @SubjectId = ANY(allowed_principals);
-                """;
-
-            await conn.ExecuteAsync(new CommandDefinition(
-                updateChunkAclSql,
-                new { DocumentIds = docIds, SubjectId = subjectId, Pseudonym = pseudonym },
+                updateAclSql,
+                new { SubjectPrincipals = subjectPrincipals, Pseudonym = pseudonym },
                 transaction: tx,
                 cancellationToken: cancellationToken));
         }

@@ -1,6 +1,7 @@
 using Dapper;
 using Hemou.Application.Knowledge.Contracts;
 using Hemou.Infrastructure.Persistence;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Knowledge.Queries;
 
@@ -25,17 +26,17 @@ public sealed class PostgresKnowledgeDsrReadStore(IDbConnectionFactory connectio
                 d.created_at AS CreatedAtUtc
             FROM knowledge.documents d
             LEFT JOIN knowledge.extracted_fields ef ON ef.document_id = d.id
-            WHERE d.acl_overridden_by = @SubjectId
-               OR @SubjectId = ANY(d.allowed_principals)
+            WHERE d.acl_overridden_by = ANY(@SubjectPrincipals)
+               OR d.allowed_principals && @SubjectPrincipals
                OR (ef.is_personal_data = true AND (
                        ef.value ILIKE @LikePattern ESCAPE '\'
                     OR ef.normalized_value ILIKE @LikePattern ESCAPE '\'
-                    OR ef.corrected_by = @SubjectId))
+                    OR ef.corrected_by = ANY(@SubjectPrincipals)))
             ORDER BY d.created_at ASC;
             """;
 
         var docs = (await conn.QueryAsync<(Guid Id, string Source, string Title, string FileName, string DocumentType, DateTimeOffset CreatedAtUtc)>(
-            new CommandDefinition(docsSql, new { SubjectId = subjectId, LikePattern = likePattern }, cancellationToken: cancellationToken))).ToList();
+            new CommandDefinition(docsSql, new { SubjectPrincipals = DataSubjectPrincipals.ForSubject(subjectId), LikePattern = likePattern }, cancellationToken: cancellationToken))).ToList();
 
         if (docs.Count == 0)
             return [];
@@ -56,13 +57,13 @@ public sealed class PostgresKnowledgeDsrReadStore(IDbConnectionFactory connectio
               AND (
                   value ILIKE @LikePattern ESCAPE '\'
                   OR normalized_value ILIKE @LikePattern ESCAPE '\'
-                  OR corrected_by = @SubjectId
+                  OR corrected_by = ANY(@SubjectPrincipals)
               )
             ORDER BY field_name ASC;
             """;
 
         var fields = await conn.QueryAsync<(Guid DocumentId, string FieldName, string Value, string? NormalizedValue, bool IsPersonalData, string? CorrectedBy)>(
-            new CommandDefinition(fieldsSql, new { DocumentIds = docIds, SubjectId = subjectId, LikePattern = likePattern }, cancellationToken: cancellationToken));
+            new CommandDefinition(fieldsSql, new { DocumentIds = docIds, SubjectPrincipals = DataSubjectPrincipals.ForSubject(subjectId), LikePattern = likePattern }, cancellationToken: cancellationToken));
 
         var fieldsByDoc = fields
             .GroupBy(f => f.DocumentId)

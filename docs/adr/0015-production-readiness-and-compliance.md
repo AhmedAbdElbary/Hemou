@@ -17,17 +17,20 @@ M11 takes Hemou to a medium-scale production deployment (`PRD-OPS-1`–`3`, `NFR
 
 ### 2. TLS and container hardening
 - **Caddy** (Apache-2.0) is the only public entry point: TLS 1.2/1.3 only, HSTS, HTTP→HTTPS redirect, ACME or mounted certificates (`Hemou:Tls:CertificateSource`).
-- Every image is pinned by `sha256` digest. App containers run as a numeric non-root user with a read-only root filesystem, explicit `tmpfs`/volume mounts, `cap_drop: [ALL]`, and `no-new-privileges`.
+- Every third-party image is pinned by `sha256` digest. Hemou's own images are built locally as `hemou/*:1.0.0` for the demo; the CI release job publishes them to a registry and deployments reference the registry `@sha256:...` digests instead of the local tag. App containers run as a numeric non-root user with a read-only root filesystem, explicit `tmpfs`/volume mounts, `cap_drop: [ALL]`, and `no-new-privileges`.
+- Caddy also runs non-root (UID 1000, read-only root FS, cap_drop: [ALL] with **no** NET_BIND_SERVICE). It listens on unprivileged 8080/8443 (http_port/https_port in the Caddyfile); the prod overlay maps host 80/443 to them. A one-shot caddy-volume-init container (CHOWN + DAC_READ_SEARCH only) hands the root-created named volumes /data and /config to that UID before Caddy starts.
+- The API image adds the distro `git` package for Track B repository sync, and Track B workspaces/snapshots live on the writable `hemou_code_knowledge_data` volume, so the root filesystem stays read-only.
 - Secrets come from environment variables or secret files. Rotation is a runbook procedure (`docs/runbooks/secret-rotation.md`), not a vault product.
 
 ### 3. Fail-fast production configuration and database preflight
 - `ProductionConfigStartupValidator` runs before the host serves traffic. Outside `Development` it rejects dev auth gates, `RequireHttpsMetadata=false` (sole exception: `Mode=Local` plus the explicit `Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode=true` opt-in set only by the local Compose overlay for its in-network HTTP Keycloak), non-HTTPS authorities in Production mode, wildcard/empty/non-HTTPS CORS origins, missing or weak DB `SSL Mode`, known default secrets, and disabled HSTS. Violations list config keys only, never values.
 - `DatabasePreflightChecker` verifies the PostgreSQL major version, `pgvector` availability, TLS on the live connection, and (in Production mode) a non-superuser role before DbUp runs.
-- DbUp stays forward-only. When `Hemou:Database:PreMigrationBackupRequired` is on and scripts are pending, a **pre-migration backup gate** requires a fresh backup marker written by `scripts/ops/pre-migration-backup.sh`.
+- DbUp stays forward-only. When `Hemou:Database:PreMigrationBackupRequired` is on and scripts are pending, a **pre-migration backup gate** requires a fresh backup marker written by `scripts/ops/pre-migration-backup.sh`. The prod overlay turns the gate on, and the validator rejects `Hemou:Persistence:RunMigrationsOnStartup=true` without `PreMigrationBackupRequired=true` in every mode except the demo-only `Local` mode.
 
 ### 4. Permissive-only observability
 - OpenTelemetry Collector → Prometheus + Alertmanager (Apache-2.0), with Pushgateway (Apache-2.0) for backup and certificate metrics, and Aspire Dashboard (MIT) or Perses (Apache-2.0) for dashboards.
 - Alert rules cover multi-window 99.9% error-budget burn rate, HTTP 5xx, search p95, outbox/ingestion queue depth, ingestion failures, TLS certificate expiry, and backup age/failure. Rules are unit-tested with `promtool`.
+- The permissive-only rule covers Hemou's application dependencies (NuGet, npm) and the service images it bundles (Caddy, Prometheus, Alertmanager, Pushgateway, OTel Collector, Aspire Dashboard, PostgreSQL/pgvector, Keycloak, SeaweedFS, Ollama, JMeter). Base OS layers and runtime packages inside those images carry their normal upstream licenses (for example Debian/Ubuntu/Alpine packages such as `git` under GPLv2, and the Eclipse Temurin JDK under GPLv2 with the Classpath Exception); they are used unmodified as separate programs and are not linked into Hemou code.
 - **Grafana (AGPL-3.0) is never bundled.** Operators may point their own Grafana at Prometheus. k6 (AGPL-3.0) is mentioned only as an optional external tool; Apache JMeter (Apache-2.0) is the bundled load-test tool. NBomber is not used.
 
 ### 5. DSR delete reconciled with the hash-chained audit log

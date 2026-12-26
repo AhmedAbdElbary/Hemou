@@ -12,7 +12,7 @@ Load tool: Apache JMeter 5.6.3 (Apache-2.0), plans in [`tests/Hemou.LoadTests`](
 | Docker VM | **1 vCPU, 4.8 GB RAM** (shared by every container below and the JMeter container) |
 | Stack | `docker-compose.yml` + `docker-compose.local.yml` + a benchmark-only override (isolated project, `m11b-*` containers): Caddy (TLS), `hemou-api`, `web`, PostgreSQL 17 + pgvector, Keycloak, mock internal API |
 | Models | Ollama on the same VM, CPU only: `llama3.2:3b` (chat), `qwen3-embedding:0.6b` (1024-dim embeddings) |
-| Network path | JMeter runs in Caddy's network namespace and calls `https://localhost:443`, so every request goes through TLS termination, HSTS headers and the reverse proxy |
+| Network path | JMeter runs in Caddy's network namespace and called `https://localhost:443` (Caddy's in-container port at the time of the run; Caddy now runs non-root on `8443`, see ADR 0015), so every request goes through TLS termination, HSTS headers and the reverse proxy |
 | Corpus | `samples/knowledge` (LocalFolder source) plus uploads: 63 documents in `knowledge.documents` at the end of the runs |
 | Auth | Real Keycloak tokens (`engineer`, `admin`) from the demo realm |
 | Date | 2026-12-02 |
@@ -29,7 +29,7 @@ These were set only in the benchmark override file, never in the committed Compo
 
 ## 2. Load test results (measured, local hardware)
 
-### 2.1 Search, default rate limits
+### 2.1 Document-catalog search, default rate limits
 
 `search.jmx`, 50 threads, 30 s ramp, 120 s, one shared `engineer` token.
 
@@ -39,7 +39,7 @@ These were set only in the benchmark override file, never in the committed Compo
 
 600 successes is exactly 120 requests/min × 5 one-minute windows: the per-user limiter works as designed. This run is evidence for the limiter, not for latency.
 
-### 2.2 Search, limits lifted
+### 2.2 Document-catalog search, limits lifted
 
 `search.jmx`, 50 threads, 120 s.
 
@@ -47,7 +47,9 @@ These were set only in the benchmark override file, never in the committed Compo
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 10,097 | 0 (0 %) | 84.62 req/s | 5 ms | 21 ms | **33 ms** | 403 ms | 2,211 ms |
 
-SLO **search p95 < 500 ms: met** on this corpus size.
+`search.jmx` exercises `GET /api/knowledge/documents?search=...`, the **document-catalog search** (metadata/title filter over `knowledge.documents`), not the hybrid vector + full-text retrieval used by chat. This run therefore shows the HTTP/TLS/proxy/auth path stays fast under load; it is **not** hybrid-retrieval evidence.
+
+Hybrid-retrieval latency comes from the isolated M7 benchmark on a 100k-chunk corpus ([m007-benchmark-report.md](plans/m007-benchmark-report.md)): DB-only `SearchCandidatesAsync` p95 **108 ms** at concurrency 1 and **520 ms** at concurrency 4 (a 20 ms miss); the full `HybridSearchQueryHandler` pipeline p95 was 100 ms (c1) and 246 ms (c4), excluding real query embedding.
 
 ### 2.3 Chat and time to first token
 
@@ -74,7 +76,7 @@ SLO **search p95 < 500 ms: met** on this corpus size.
 
 | Sampler | Requests | p50 | p95 | p99 | Notes |
 | :--- | ---: | ---: | ---: | ---: | :--- |
-| Search | 6,184 | 17 ms | 156 ms | 551 ms | 34.56 req/s |
+| Document-catalog search | 6,184 | 17 ms | 156 ms | 551 ms | 34.56 req/s |
 | Chat | 1,750 | 63 ms | 453 ms | 18,742 ms | Mostly abstentions |
 | `/api/health` | 877 | 5,035 ms | 5,200 ms | n/a | Equals the 5 s AI health-check timeout against a contended Ollama |
 | **Total** | **8,811** | | | | **0 errors (0 % 5xx), all `200`, 47.8 req/s** |
@@ -87,7 +89,7 @@ SLO **HTTP 5xx < 0.1 %: met** at 100 threads. The 500-user run was not executed 
 
 | SLO (AC-M11-4) | Local result |
 | :--- | :--- |
-| Search p95 < 500 ms (excluding LLM) | **Met**: 33 ms (50 threads), 156 ms (100-thread mixed) |
+| Search p95 < 500 ms (excluding LLM) | Document-catalog search **met**: 33 ms (50 threads), 156 ms (100-thread mixed). Hybrid retrieval (M7, 100k chunks, isolated): 108 ms c1 / 520 ms c4 DB-only (c4 missed by 20 ms), 100 ms c1 / 246 ms c4 full handler |
 | HTTP 5xx < 0.1 % | **Met**: 0 % across all runs |
 | CPU TTFT p95 < 8 s | **Not verifiable locally**; M7 isolated measurement 3.52 s |
 | Ingestion ≥ 50 pages/min (CPU) | **Not met locally**: 5.66 documents/min on 1 shared vCPU |

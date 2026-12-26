@@ -9,6 +9,7 @@ using Hemou.Application.Retrieval.Contracts;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Npgsql;
+using Hemou.SharedKernel;
 
 namespace Hemou.Infrastructure.Knowledge.Queries;
 
@@ -17,7 +18,8 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
     IDbSession dbSession,
     IRetrievalDsrRedactor retrievalDsrRedactor,
     IDocumentTypeRegistry documentTypeRegistry,
-    IDataSubjectDeletionStepTracker? stepTracker = null) : IOutboxConsumer
+    IDataSubjectDeletionStepTracker? stepTracker = null,
+    IRetrievalCache? retrievalCache = null) : IOutboxConsumer
 {
     private const string StepName = "knowledge_retrieval";
     private const string RedactedMarker = "[REDACTED]";
@@ -49,6 +51,7 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
         var aliases = evt.SubjectAliases ?? [];
         var matchTerms = BuildMatchTerms(evt.SubjectId, aliases);
         var likePatterns = matchTerms.Select(t => $"%{EscapeLike(t)}%").ToArray();
+        var subjectPrincipals = DataSubjectPrincipals.ForSubject(evt.SubjectId);
 
         await using var conn = await connectionFactory.OpenConnectionAsync(cancellationToken);
         await using var tx = await conn.BeginTransactionAsync(cancellationToken);
@@ -81,19 +84,19 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
                                EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE value ILIKE p ESCAPE '\')
                             OR EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE normalized_value ILIKE p ESCAPE '\')
                           ))
-                       OR corrected_by = @SubjectId
+                       OR corrected_by = ANY(@SubjectPrincipals)
                     UNION
                     SELECT id AS doc_id
                     FROM knowledge.documents
-                    WHERE acl_overridden_by = @SubjectId
-                       OR @SubjectId = ANY(allowed_principals)
+                    WHERE acl_overridden_by = ANY(@SubjectPrincipals)
+                       OR allowed_principals && @SubjectPrincipals
                        OR EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE metadata::text ILIKE p ESCAPE '\')
                 ) AS affected;
                 """;
 
             var affectedDocIds = (await conn.QueryAsync<Guid>(new CommandDefinition(
                 affectedDocsSql,
-                new { evt.SubjectId, LikePatterns = likePatterns },
+                new { SubjectPrincipals = subjectPrincipals, LikePatterns = likePatterns },
                 transaction: tx,
                 cancellationToken: cancellationToken))).ToArray();
 
@@ -108,7 +111,7 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
                         ELSE normalized_value
                     END,
                     corrected_by = CASE
-                        WHEN corrected_by = @SubjectId THEN @Pseudonym
+                        WHEN corrected_by = ANY(@SubjectPrincipals) THEN @Pseudonym
                         ELSE corrected_by
                     END,
                     updated_at = now()
@@ -116,36 +119,36 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
                            EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE value ILIKE p ESCAPE '\')
                         OR EXISTS (SELECT 1 FROM unnest(@LikePatterns) AS p WHERE normalized_value ILIKE p ESCAPE '\')
                       ))
-                   OR corrected_by = @SubjectId;
+                   OR corrected_by = ANY(@SubjectPrincipals);
                 """;
 
             await conn.ExecuteAsync(new CommandDefinition(
                 redactExtractedFieldsSql,
-                new { evt.SubjectId, LikePatterns = likePatterns, RedactedMarker, Pseudonym = pseudonym },
+                new { SubjectPrincipals = subjectPrincipals, LikePatterns = likePatterns, RedactedMarker, Pseudonym = pseudonym },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
             const string redactReviewItemsSql = """
                 UPDATE knowledge.review_items
                 SET reviewer = @Pseudonym
-                WHERE reviewer = @SubjectId;
+                WHERE reviewer = ANY(@SubjectPrincipals);
                 """;
 
             await conn.ExecuteAsync(new CommandDefinition(
                 redactReviewItemsSql,
-                new { evt.SubjectId, Pseudonym = pseudonym },
+                new { SubjectPrincipals = subjectPrincipals, Pseudonym = pseudonym },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
             const string redactJobsSql = """
                 UPDATE knowledge.ingestion_jobs
                 SET created_by = @Pseudonym
-                WHERE created_by = @SubjectId;
+                WHERE created_by = ANY(@SubjectPrincipals);
                 """;
 
             await conn.ExecuteAsync(new CommandDefinition(
                 redactJobsSql,
-                new { evt.SubjectId, Pseudonym = pseudonym },
+                new { SubjectPrincipals = subjectPrincipals, Pseudonym = pseudonym },
                 transaction: tx,
                 cancellationToken: cancellationToken));
 
@@ -183,16 +186,27 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
 
                 const string redactDocPrincipalsSql = """
                     UPDATE knowledge.documents
-                    SET acl_overridden_by = CASE WHEN acl_overridden_by = @SubjectId THEN @Pseudonym ELSE acl_overridden_by END,
-                        allowed_principals = CASE WHEN @SubjectId = ANY(allowed_principals) THEN array_replace(allowed_principals, @SubjectId, @Pseudonym) ELSE allowed_principals END,
+                    SET acl_overridden_by = CASE WHEN acl_overridden_by = ANY(@SubjectPrincipals) THEN @Pseudonym ELSE acl_overridden_by END,
+                        allowed_principals = CASE
+                            WHEN allowed_principals && @SubjectPrincipals THEN COALESCE(
+                                NULLIF(
+                                    ARRAY(
+                                        SELECT u.p
+                                        FROM unnest(allowed_principals) WITH ORDINALITY AS u(p, o)
+                                        WHERE NOT (u.p = ANY(@SubjectPrincipals))
+                                        ORDER BY u.o),
+                                    '{}'::text[]),
+                                ARRAY[@Pseudonym::text])
+                            ELSE allowed_principals
+                        END,
                         updated_at = now()
                     WHERE id = ANY(@DocumentIds)
-                      AND (acl_overridden_by = @SubjectId OR @SubjectId = ANY(allowed_principals));
+                      AND (acl_overridden_by = ANY(@SubjectPrincipals) OR allowed_principals && @SubjectPrincipals);
                     """;
 
                 await conn.ExecuteAsync(new CommandDefinition(
                     redactDocPrincipalsSql,
-                    new { DocumentIds = affectedDocIds, evt.SubjectId, Pseudonym = pseudonym },
+                    new { DocumentIds = affectedDocIds, SubjectPrincipals = subjectPrincipals, Pseudonym = pseudonym },
                     transaction: tx,
                     cancellationToken: cancellationToken));
             }
@@ -209,6 +223,9 @@ public sealed class KnowledgeDsrDeletionOutboxConsumer(
             if (stepTracker is not null)
                 await stepTracker.MarkStepCompletedAsync(evt.RequestId, StepName, cancellationToken);
             await tx.CommitAsync(cancellationToken);
+
+            // Cached retrieval answers may still contain pre-redaction content.
+            retrievalCache?.InvalidateAll();
         }
         finally
         {

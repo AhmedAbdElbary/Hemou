@@ -14,10 +14,32 @@ echo "[restore-verify] Verifying checksums in ${LATEST_DIR}..."
 (cd "${LATEST_DIR}" && sha256sum -c manifest.sha256)
 
 VERIFY_CONTAINER="hemou-pg-restore-verify-$$"
+BLOB_TMP="${BACKUP_ROOT}/.restore-verify-blobs-$$"
 cleanup() {
   docker rm -f "${VERIFY_CONTAINER}" >/dev/null 2>&1 || true
+  rm -rf "${BLOB_TMP}"
 }
 trap cleanup EXIT
+
+echo "[restore-verify] Extracting blobs.tar.gz and verifying contents..."
+mkdir -p "${BLOB_TMP}"
+tar -xzf "${LATEST_DIR}/blobs.tar.gz" -C "${BLOB_TMP}"
+BLOB_COUNT="$(find "${BLOB_TMP}" -type f | wc -l | tr -d ' ')"
+if [[ -f "${LATEST_DIR}/blobs.manifest" ]]; then
+  EXPECTED_BLOB_COUNT="$(grep -c . "${LATEST_DIR}/blobs.manifest" || true)"
+  if [[ "${EXPECTED_BLOB_COUNT}" -gt 0 ]]; then
+    BLOB_MANIFEST="$(cd "${LATEST_DIR}" && pwd)/blobs.manifest"
+    (cd "${BLOB_TMP}" && sha256sum --quiet -c "${BLOB_MANIFEST}")
+  fi
+else
+  echo "[restore-verify] WARNING: no blobs.manifest (older backup); checking file count against archive listing only." >&2
+  EXPECTED_BLOB_COUNT="$(tar -tzf "${LATEST_DIR}/blobs.tar.gz" | grep -vc '/$' || true)"
+fi
+if [[ "${BLOB_COUNT}" -ne "${EXPECTED_BLOB_COUNT}" ]]; then
+  echo "[restore-verify] ERROR: extracted ${BLOB_COUNT} blob files, expected ${EXPECTED_BLOB_COUNT}" >&2
+  exit 1
+fi
+echo "[restore-verify] blobs=${BLOB_COUNT} extracted and verified."
 
 echo "[restore-verify] Starting throwaway pgvector container '${VERIFY_CONTAINER}'..."
 docker run -d --name "${VERIFY_CONTAINER}" \
