@@ -10,7 +10,9 @@ public sealed class UpsertAdminIndexProfileHandler(
     IAdminConfigurationRepository repository,
     IAdminParserCatalog parserCatalog,
     IUnitOfWork unitOfWork,
-    IIntegrationEventOutbox outbox)
+    IIntegrationEventOutbox outbox,
+    IAdminConfigurationReadStore? readStore = null,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null)
     : ICommandHandler<UpsertAdminIndexProfileCommand, Result<AdminIndexProfileDto>>
 {
     public async ValueTask<Result<AdminIndexProfileDto>> Handle(
@@ -39,6 +41,21 @@ public sealed class UpsertAdminIndexProfileHandler(
                 $"Embedding model '{req.EmbeddingModel}' requires {expectedDims.Value} dimensions, got {req.EmbeddingDimensions}."));
         }
 
+        if (!string.IsNullOrWhiteSpace(req.EmbeddingProviderId) && readStore is not null)
+        {
+            var providers = await readStore.ListAiProvidersAsync(cancellationToken);
+            var boundProvider = providers.FirstOrDefault(p =>
+                string.Equals(p.Id, req.EmbeddingProviderId, StringComparison.Ordinal));
+            if (boundProvider is not null &&
+                boundProvider.EmbeddingDimensions.HasValue &&
+                boundProvider.EmbeddingDimensions.Value != req.EmbeddingDimensions)
+            {
+                return Result.Failure<AdminIndexProfileDto>(new DomainError(
+                    "admin.embedding_dimension_mismatch",
+                    $"Embedding provider '{boundProvider.Id}' declares {boundProvider.EmbeddingDimensions.Value} dimensions, but profile requires {req.EmbeddingDimensions}."));
+            }
+        }
+
         var trimmedName = command.Name.Trim();
         await unitOfWork.BeginAsync(cancellationToken);
         try
@@ -55,6 +72,9 @@ public sealed class UpsertAdminIndexProfileHandler(
                 0));
 
             await unitOfWork.CommitAsync(cancellationToken);
+            if (snapshotProvider is not null)
+                await snapshotProvider.RefreshAsync(cancellationToken);
+
             return Result.Success(dto);
         }
         catch

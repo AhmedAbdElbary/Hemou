@@ -42,9 +42,11 @@ public sealed class AdminConfigurationSnapshotProvider(
             var docTypes = await readStore.ListDocumentTypesAsync(ct);
             var templates = await readStore.ListTemplatesAsync(ct);
             var settings = await readStore.GetSettingsAsync(ct);
+            var aiProviders = await readStore.ListAiProvidersAsync(ct);
+            var indexProfiles = await readStore.ListIndexProfilesAsync(ct);
 
             var nextVersion = _snapshot.Version + 1;
-            _snapshot = new AdminConfigurationSnapshot(nextVersion, sources, formats, docTypes, templates, settings);
+            _snapshot = new AdminConfigurationSnapshot(nextVersion, sources, formats, docTypes, templates, settings, aiProviders, indexProfiles);
             Interlocked.Exchange(ref _lastRefreshTicks, _time.GetUtcNow().UtcTicks);
         }
         finally
@@ -68,9 +70,11 @@ public sealed class AdminConfigurationSnapshotProvider(
             var docTypes = readStore.ListDocumentTypesAsync().GetAwaiter().GetResult();
             var templates = readStore.ListTemplatesAsync().GetAwaiter().GetResult();
             var settings = readStore.GetSettingsAsync().GetAwaiter().GetResult();
+            var aiProviders = readStore.ListAiProvidersAsync().GetAwaiter().GetResult();
+            var indexProfiles = readStore.ListIndexProfilesAsync().GetAwaiter().GetResult();
 
             var nextVersion = _snapshot.Version + 1;
-            _snapshot = new AdminConfigurationSnapshot(nextVersion, sources, formats, docTypes, templates, settings);
+            _snapshot = new AdminConfigurationSnapshot(nextVersion, sources, formats, docTypes, templates, settings, aiProviders, indexProfiles);
             Interlocked.Exchange(ref _lastRefreshTicks, _time.GetUtcNow().UtcTicks);
         }
         catch

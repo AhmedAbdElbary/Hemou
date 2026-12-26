@@ -9,4 +9,7 @@ internal sealed class AdminSourceReadRow
     public string[] AllowedPrincipals { get; set; } = [];
     public bool Enabled { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+    public bool AllowExternalAiEgress { get; set; }
+    public string DataClassification { get; set; } = "Internal";
+    public bool PiiRedactionBeforeExternal { get; set; } = true;
 }

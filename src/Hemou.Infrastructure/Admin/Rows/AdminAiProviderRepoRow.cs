@@ -9,4 +9,13 @@ internal sealed class AdminAiProviderRepoRow
     public string? DeploymentName { get; set; }
     public string? SecretRef { get; set; }
     public bool IsActive { get; set; }
+    public bool SupportsEmbeddings { get; set; }
+    public bool SupportsExtraction { get; set; }
+    public bool SupportsOcr { get; set; }
+    public string AuthScheme { get; set; } = "bearer";
+    public string? AuthHeaderName { get; set; }
+    public bool IsExternal { get; set; }
+    public int? EmbeddingDimensions { get; set; }
+    public int? MaxRequestsPerMinute { get; set; }
+    public long? MaxTokensPerDay { get; set; }
 }

@@ -3,6 +3,8 @@ using Dapper;
 using Hemou.Application.Admin;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Knowledge.Intelligence;
+using Hemou.Application.Security;
+using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Caching;
 using Hemou.Infrastructure.Knowledge.Formats;
@@ -27,7 +29,8 @@ public sealed class AdminConfigurationReadStore(
     IOptions<OcrOptions> ocrOptions,
     IOptions<ParsingOptions> parsingOptions,
     IOptions<IngestionOptions> ingestionOptions,
-    IOptions<CachingOptions> cachingOptions) : IAdminConfigurationReadStore
+    IOptions<CachingOptions> cachingOptions,
+    ISecretResolver? secretResolver = null) : IAdminConfigurationReadStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -41,11 +44,26 @@ public sealed class AdminConfigurationReadStore(
 
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         var rows = await conn.QueryAsync<AdminSourceReadRow>(new CommandDefinition(
-            "SELECT name, kind, root_path AS RootPath, index_profile AS IndexProfile, allowed_principals AS AllowedPrincipals, enabled, updated_at AS UpdatedAt FROM hemou_meta.admin_sources;",
+            """
+            SELECT name, kind, root_path AS RootPath, index_profile AS IndexProfile,
+                   allowed_principals AS AllowedPrincipals, enabled, updated_at AS UpdatedAt,
+                   allow_external_ai_egress AS AllowExternalAiEgress,
+                   data_classification AS DataClassification,
+                   pii_redaction_before_external AS PiiRedactionBeforeExternal
+            FROM hemou_meta.admin_sources;
+            """,
             cancellationToken: ct));
 
         foreach (var r in rows)
-            merged[r.Name] = new AdminSourceDto(r.Name, r.Kind, r.RootPath, r.IndexProfile, r.AllowedPrincipals, r.Enabled, r.UpdatedAt);
+        {
+            var classification = Enum.TryParse<DataClassification>(r.DataClassification, ignoreCase: true, out var parsed)
+                ? parsed
+                : DataClassification.Internal;
+
+            merged[r.Name] = new AdminSourceDto(
+                r.Name, r.Kind, r.RootPath, r.IndexProfile, r.AllowedPrincipals, r.Enabled, r.UpdatedAt,
+                r.AllowExternalAiEgress, classification, r.PiiRedactionBeforeExternal);
+        }
 
         return merged.Values.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
@@ -171,7 +189,10 @@ public sealed class AdminConfigurationReadStore(
             """
             SELECT name, embedding_model AS EmbeddingModel, embedding_dimensions AS EmbeddingDimensions,
                    full_text_config AS FullTextConfig, target_tokens AS TargetTokens,
-                   max_tokens AS MaxTokens, overlap_tokens AS OverlapTokens
+                   max_tokens AS MaxTokens, overlap_tokens AS OverlapTokens,
+                   embedding_provider_id AS EmbeddingProviderId,
+                   extraction_provider_id AS ExtractionProviderId,
+                   ocr_provider_id AS OcrProviderId
             FROM hemou_meta.admin_index_profiles;
             """,
             cancellationToken: ct));
@@ -187,19 +208,45 @@ public sealed class AdminConfigurationReadStore(
         var ai = aiOptions.Value;
         var merged = new Dictionary<string, AdminAiProviderDto>(StringComparer.OrdinalIgnoreCase)
         {
-            ["default-chat"] = new("default-chat", "Chat", ai.ChatProvider, ai.Endpoint, ai.ChatModel, ai.DeploymentName, null, !string.IsNullOrWhiteSpace(ai.ApiKey), true),
-            ["default-embedding"] = new("default-embedding", "Embedding", ai.Provider, ai.Endpoint, ai.EmbeddingModel, ai.DeploymentName, null, !string.IsNullOrWhiteSpace(ai.ApiKey), true)
+            ["default-chat"] = new(
+                "default-chat", "Chat", ai.ChatProvider, ai.Endpoint, ai.ChatModel, ai.DeploymentName, null,
+                !string.IsNullOrWhiteSpace(ai.ApiKey), true,
+                SupportsExtraction: true,
+                IsExternal: ai.ChatProvider is "OpenAI" or "AzureOpenAI"),
+            ["default-embedding"] = new(
+                "default-embedding", "Embedding", ai.Provider, ai.Endpoint, ai.EmbeddingModel, ai.DeploymentName, null,
+                !string.IsNullOrWhiteSpace(ai.ApiKey), true,
+                SupportsEmbeddings: true,
+                IsExternal: ai.Provider is "OpenAI" or "AzureOpenAI",
+                EmbeddingDimensions: ai.EmbeddingDimensions > 0 ? ai.EmbeddingDimensions : null)
         };
 
         await using var conn = await dataSource.OpenConnectionAsync(ct);
         var rows = await conn.QueryAsync<AdminAiProviderReadRow>(new CommandDefinition(
-            "SELECT id, role, provider, endpoint, model, deployment_name AS DeploymentName, secret_ref AS SecretRef, is_active AS IsActive FROM hemou_meta.admin_ai_providers;",
+            """
+            SELECT id, role, provider, endpoint, model, deployment_name AS DeploymentName,
+                   secret_ref AS SecretRef, is_active AS IsActive,
+                   supports_embeddings AS SupportsEmbeddings,
+                   supports_extraction AS SupportsExtraction,
+                   supports_ocr AS SupportsOcr,
+                   auth_scheme AS AuthScheme,
+                   auth_header_name AS AuthHeaderName,
+                   is_external AS IsExternal,
+                   embedding_dimensions AS EmbeddingDimensions,
+                   max_requests_per_minute AS MaxRequestsPerMinute,
+                   max_tokens_per_day AS MaxTokensPerDay
+            FROM hemou_meta.admin_ai_providers;
+            """,
             cancellationToken: ct));
 
         foreach (var r in rows)
         {
             merged[r.Id] = new AdminAiProviderDto(
-                r.Id, r.Role, r.Provider, r.Endpoint, r.Model, r.DeploymentName, r.SecretRef, HasSecretConfigured(r.SecretRef), r.IsActive);
+                r.Id, r.Role, r.Provider, r.Endpoint, r.Model, r.DeploymentName, r.SecretRef,
+                HasSecretConfigured(r.SecretRef), r.IsActive,
+                r.SupportsEmbeddings, r.SupportsExtraction, r.SupportsOcr,
+                r.AuthScheme, r.AuthHeaderName, r.IsExternal,
+                r.EmbeddingDimensions, r.MaxRequestsPerMinute, r.MaxTokensPerDay);
         }
 
         return merged.Values.OrderBy(p => p.Id, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -238,6 +285,9 @@ public sealed class AdminConfigurationReadStore(
     {
         if (string.IsNullOrWhiteSpace(secretRef))
             return false;
+
+        if (secretResolver is not null)
+            return secretResolver.IsConfigured(secretRef);
 
         return !string.IsNullOrWhiteSpace(configuration[secretRef]) ||
                !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(secretRef));

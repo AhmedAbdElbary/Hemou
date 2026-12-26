@@ -110,7 +110,7 @@ public sealed class AdminEndpointsTests(ApiPostgresFixture postgres) : IDisposab
 
             // Valid secretRef returns hasSecret=true and NEVER exposes sentinel value
             using var putResp = await client.PutAsJsonAsync("/api/admin/ai-providers/aoai-1",
-                new AdminAiProviderUpsertRequest("Chat", "AzureOpenAI", "https://example.openai.azure.com", "gpt-4o-mini", "gpt-4o-mini", envVarName, true));
+                new AdminAiProviderUpsertRequest("Chat", "AzureOpenAI", "https://example.openai.azure.com", "gpt-4o-mini", "gpt-4o-mini", $"env:{envVarName}", true));
             Assert.Equal(HttpStatusCode.OK, putResp.StatusCode);
 
             var putRaw = await putResp.Content.ReadAsStringAsync();
@@ -119,7 +119,7 @@ public sealed class AdminEndpointsTests(ApiPostgresFixture postgres) : IDisposab
             var putDto = await putResp.Content.ReadFromJsonAsync<AdminAiProviderDto>();
             Assert.NotNull(putDto);
             Assert.True(putDto.HasSecret);
-            Assert.Equal(envVarName, putDto.SecretRef);
+            Assert.Equal($"env:{envVarName}", putDto.SecretRef);
 
             using var getResp = await client.GetAsync("/api/admin/ai-providers");
             Assert.Equal(HttpStatusCode.OK, getResp.StatusCode);

@@ -6,4 +6,6 @@ public sealed record AdminConfigurationSnapshot(
     IReadOnlyList<AdminFormatDto> Formats,
     IReadOnlyList<AdminDocumentTypeDto> DocumentTypes,
     IReadOnlyList<AdminTemplateDto> Templates,
-    AdminSettingsDto? Settings);
+    AdminSettingsDto? Settings,
+    IReadOnlyList<AdminAiProviderDto>? AiProviders = null,
+    IReadOnlyList<AdminIndexProfileDto>? IndexProfiles = null);
