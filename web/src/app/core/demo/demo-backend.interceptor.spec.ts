@@ -453,4 +453,305 @@ describe('demoBackendInterceptor & DemoStateService', () => {
     );
     expect(JSON.parse(p101Audit!.payloadJson!).redactedPiiFields).toBe(0);
   });
+
+  it('fixes DSR Export/Delete for completedSteps, metadata-only PII, workflows, reviewItems, and approval payloads', async () => {
+    // Add schema-marked personal data ONLY in doc.metadata (drawn_by is isPersonalData in Drawing schema)
+    const stateDoc = state.getDocument('doc-dwg-101')!;
+    stateDoc.metadata['drawn_by'] = 'alex.rivera@hemou.demo';
+    const drawnByExtracted = stateDoc.extractedFields.find((f) => f.fieldName === 'drawn_by')!;
+    drawnByExtracted.value = 'M. Hassan';
+    drawnByExtracted.normalizedValue = 'M. HASSAN';
+
+    // Stage a pending review correction on a personal-data field matching demo user
+    const certDoc = state.getDocument('doc-cert-001')!;
+    certDoc.metadata['inspector_name'] = 'alex.rivera@hemou.demo';
+    await firstValueFrom(
+      http.post<ReviewItemDto>('/api/review/items/rev-item-cert-001/decision', {
+        decision: 1,
+        fieldName: 'inspector_name',
+        correctedValue: 'alex.rivera@hemou.demo',
+        decisionNote: 'Assigned inspector',
+      }),
+    );
+
+    // Stage an approval where demo user is requester and appears in JSON payload & decisionNote
+    const woEvents: ChatStreamEvent[] = [];
+    for await (const evt of state.streamChat('', 'Update work order WO-888 to Scheduled for alex.rivera@hemou.demo')) {
+      woEvents.push(evt);
+    }
+    const woApprovalId = woEvents.find((e) => e.type === 'approval_required')!.approvalRequired!.approvalId;
+    const woApprovalInternal = state.getApproval(woApprovalId)!;
+    woApprovalInternal.decisionNote = 'Reviewed by alex.rivera@hemou.demo';
+    woApprovalInternal.editedArgsJson = JSON.stringify({ assignee: 'alex.rivera@hemou.demo', workOrderId: 'WO-888' });
+
+    const exportDsr = await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Export',
+        subjectId: null,
+        reason: 'Verify export completeness',
+      }),
+    );
+    expect(exportDsr.completedSteps).toContain('audit_references');
+    expect(exportDsr.completedSteps).not.toContain('feedback');
+
+    const exportBlob = await firstValueFrom(
+      http.get(`/api/privacy/data-subject-requests/${exportDsr.id}/export`, { responseType: 'blob' }),
+    );
+    const exportJson = JSON.parse(await exportBlob.text()) as {
+      extractedPiiFields: Array<{ documentId: string; fieldName: string; value: string }>;
+      workflows: WorkflowRunDto[];
+      reviewItems: ReviewItemDto[];
+    };
+    expect(
+      exportJson.extractedPiiFields.some(
+        (f) => f.documentId === 'doc-dwg-101' && f.fieldName === 'drawn_by' && f.value === 'alex.rivera@hemou.demo',
+      ),
+    ).toBe(true);
+    expect(exportJson.workflows.some((w) => w.id === woApprovalInternal.workflowRunId)).toBe(true);
+    expect(exportJson.reviewItems.some((r) => r.id === 'rev-item-cert-001')).toBe(true);
+
+    const deleteDsr = await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Delete',
+        subjectId: null,
+        reason: 'Verify full redaction',
+      }),
+    );
+    expect(deleteDsr.completedSteps).not.toEqual(exportDsr.completedSteps);
+    expect(deleteDsr.completedSteps).toContain('review_items');
+
+    const reviewItemsAfter = await firstValueFrom(http.get<PagedResult<ReviewItemDto>>('/api/review/items?page=1&pageSize=20'));
+    const certReviewAfter = reviewItemsAfter.items.find((r) => r.id === 'rev-item-cert-001')!;
+    expect(certReviewAfter.reviewer).toBe('[redacted]');
+    expect(certReviewAfter.correctedValue).toBe('[redacted]');
+    const dwgReviewAfter = reviewItemsAfter.items.find((r) => r.id === 'rev-item-dwg-101')!;
+    expect(dwgReviewAfter.reviewer).toBe('[redacted]');
+
+    const approvalAfterDelete = await firstValueFrom(http.get<ApprovalDetailDto>(`/api/approvals/${woApprovalId}`));
+    expect(approvalAfterDelete.decisionNote).toBe('[redacted]');
+    expect(approvalAfterDelete.afterStateJson).not.toContain('alex.rivera@hemou.demo');
+    expect(approvalAfterDelete.finalValidatedArgsJson).not.toContain('alex.rivera@hemou.demo');
+    expect(approvalAfterDelete.editedArgsJson).not.toContain('alex.rivera@hemou.demo');
+    // Unrelated approval (requester user:jordan.lee, approver null) is untouched
+    const unrelatedApproval = await firstValueFrom(http.get<ApprovalDetailDto>('/api/approvals/approval-cr-502'));
+    expect(unrelatedApproval.requesterPrincipal).toBe('user:jordan.lee');
+  });
+
+  it('enforces approval guards, ReconfirmationRequired audit/workflow updates, and reauthorize handling', async () => {
+    const pending = await firstValueFrom(http.get<ApprovalDetailDto>('/api/approvals/approval-cr-502'));
+    // Terminal state guard (approval-wo-410 is Executed)
+    const executed = await firstValueFrom(http.get<ApprovalDetailDto>('/api/approvals/approval-wo-410'));
+    await expect(
+      firstValueFrom(
+        http.post(`/api/approvals/${executed.id}/decision`, {
+          action: 3,
+          expectedRowVersion: executed.rowVersion,
+          expectedPayloadHash: executed.payloadHash,
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 409, error: { code: 'workflow.invalid_state' } });
+
+    // Stale rowVersion / payloadHash conflict returns 409 + refreshed approval
+    await expect(
+      firstValueFrom(
+        http.post('/api/approvals/approval-cr-502/decision', {
+          action: 0,
+          expectedRowVersion: pending.rowVersion + 99,
+          expectedPayloadHash: pending.payloadHash,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      error: { code: 'workflow.stale_confirmation', approval: { id: 'approval-cr-502' } },
+    });
+    await expect(
+      firstValueFrom(
+        http.post('/api/approvals/approval-cr-502/decision', {
+          action: 0,
+          expectedRowVersion: pending.rowVersion,
+          expectedPayloadHash: 'sha256:stale-hash',
+        }),
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      error: { code: 'workflow.stale_confirmation' },
+    });
+
+    // EditAndApprove without editedArgsJson returns 400 and does NOT execute
+    await expect(
+      firstValueFrom(
+        http.post('/api/approvals/approval-cr-502/decision', {
+          action: 1,
+          expectedRowVersion: pending.rowVersion,
+          expectedPayloadHash: pending.payloadHash,
+          editedArgsJson: '   ',
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 400, error: { code: 'workflow.invalid_edited_args' } });
+    expect((await firstValueFrom(http.get<ApprovalDetailDto>('/api/approvals/approval-cr-502'))).status).toBe('Pending');
+
+    // Separation of duties guard blocks self-approval when enforced
+    const sodTarget = state.getApproval('approval-cr-502')!;
+    const originalRequester = sodTarget.requesterPrincipal;
+    sodTarget.requesterPrincipal = 'user:alex.rivera@hemou.demo';
+    sodTarget.separationOfDutiesEnforced = true;
+    await expect(
+      firstValueFrom(
+        http.post('/api/approvals/approval-cr-502/decision', {
+          action: 0,
+          expectedRowVersion: sodTarget.rowVersion,
+          expectedPayloadHash: sodTarget.payloadHash,
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 403, error: { code: 'workflow.separation_of_duties_violation' } });
+    sodTarget.requesterPrincipal = originalRequester;
+
+    // ReconfirmationRequired appends audit entry & updates matching workflow status/updatedAtUtc
+    const wfBefore = await firstValueFrom(http.get<WorkflowRunDto>(`/api/workflows/${pending.workflowRunId}`));
+    const reconf = await firstValueFrom(
+      http.post<DecideApprovalOutcomeDto>('/api/approvals/approval-cr-502/decision', {
+        action: 1,
+        expectedRowVersion: pending.rowVersion,
+        expectedPayloadHash: pending.payloadHash,
+        editedArgsJson: JSON.stringify({ assetTag: 'P-101', title: 'Updated CR Title' }),
+      }),
+    );
+    expect(reconf.approval.status).toBe('ReconfirmationRequired');
+    expect(reconf.approval.payloadHash).not.toBe(pending.payloadHash);
+    const wfAfterReconf = await firstValueFrom(http.get<WorkflowRunDto>(`/api/workflows/${pending.workflowRunId}`));
+    expect(wfAfterReconf.status).toBe('WaitingForApproval');
+    expect(wfAfterReconf.updatedAtUtc >= wfBefore.updatedAtUtc).toBe(true);
+    expect(wfAfterReconf.steps.length).toBe(wfBefore.steps.length + 1);
+    const auditAfterReconf = await firstValueFrom(http.get<AuditEntryDto[]>('/api/audit'));
+    expect(
+      auditAfterReconf.some(
+        (e) => e.actionType === 'ToolApprovalReconfirmationRequired' && e.resourceId === 'approval:approval-cr-502',
+      ),
+    ).toBe(true);
+
+    // POST /api/approvals/:id/reauthorize validation, state checks, idempotencyKey preservation, and audit
+    await expect(
+      firstValueFrom(http.post('/api/approvals/approval-cr-502/reauthorize', {})),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      firstValueFrom(
+        http.post('/api/approvals/approval-cr-502/reauthorize', {
+          expectedRowVersion: reconf.approval.rowVersion,
+          expectedPayloadHash: reconf.approval.payloadHash,
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 409, error: { code: 'workflow.invalid_state' } });
+
+    const reauthTarget = state.getApproval('approval-cr-502')!;
+    const originalIdempotencyKey = reauthTarget.idempotencyKey;
+    reauthTarget.status = 'AwaitingReauthorization';
+    await expect(
+      firstValueFrom(
+        http.post('/api/approvals/approval-cr-502/reauthorize', {
+          expectedRowVersion: reauthTarget.rowVersion + 1,
+          expectedPayloadHash: reauthTarget.payloadHash,
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 409, error: { code: 'workflow.stale_confirmation' } });
+
+    const reauthorized = await firstValueFrom(
+      http.post<DecideApprovalOutcomeDto>('/api/approvals/approval-cr-502/reauthorize', {
+        expectedRowVersion: reauthTarget.rowVersion,
+        expectedPayloadHash: reauthTarget.payloadHash,
+      }),
+    );
+    expect(reauthorized.approval.status).toBe('Executed');
+    expect(reauthorized.approval.idempotencyKey).toBe(originalIdempotencyKey);
+    const reauthAudit = await firstValueFrom(http.get<AuditEntryDto[]>('/api/audit'));
+    expect(
+      reauthAudit.some(
+        (e) =>
+          e.actionType === 'ToolApprovalReauthorized' &&
+          e.resourceId === 'approval:approval-cr-502' &&
+          e.payloadJson?.includes(originalIdempotencyKey),
+      ),
+    ).toBe(true);
+  });
+
+  it('tightens chat write-intent detection so read-only open queries do not stage approvals', async () => {
+    const collect = async (prompt: string) => {
+      const evts: ChatStreamEvent[] = [];
+      for await (const evt of state.streamChat('', prompt)) {
+        evts.push(evt);
+      }
+      return evts;
+    };
+
+    const readOnlyResults = await Promise.all(
+      [
+        'Is WO-410 open?',
+        'List open change requests',
+        'Open change requests for P-101',
+        'Tell me about open change requests',
+      ].map(collect),
+    );
+    for (const evts of readOnlyResults) {
+      expect(evts.some((e) => e.type === 'approval_required')).toBe(false);
+    }
+
+    const openCrEvts = await collect('Open a change request for P-101');
+    expect(openCrEvts.some((e) => e.type === 'approval_required')).toBe(true);
+  });
+
+  it('enforces review decision integrity and escapes audit CSV exports', async () => {
+
+    // Review decision rejects already resolved items (409) and ignores correctedValue on Accept (decision === 0)
+    await expect(
+      firstValueFrom(
+        http.post('/api/review/items/rev-item-dwg-101/decision', {
+          decision: 0,
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 409, error: { code: 'ReviewItem.AlreadyResolved' } });
+
+    const docBeforeAccept = state.getDocument('doc-dwg-101')!;
+    docBeforeAccept.metadata['scale'] = '1:50';
+    const internalReview = (state as unknown as { reviewItems: ReviewItemDto[] }).reviewItems.find(
+      (r) => r.id === 'rev-item-dwg-101',
+    )!;
+    internalReview.status = 'Pending';
+    const accepted = await firstValueFrom(
+      http.post<ReviewItemDto>('/api/review/items/rev-item-dwg-101/decision', {
+        decision: 0,
+        fieldName: 'scale',
+        correctedValue: '99:1',
+        decisionNote: 'Accept original value',
+      }),
+    );
+    expect(accepted.status).toBe('Accepted');
+    expect(accepted.correctedValue).toBeNull();
+    expect(state.getDocument('doc-dwg-101')!.metadata['scale']).toBe('1:50');
+
+    await expect(
+      firstValueFrom(http.post('/api/review/items/rev-item-dwg-101/decision', { decision: 99 })),
+    ).rejects.toMatchObject({ status: 400, error: { code: 'ReviewItem.InvalidDecision' } });
+
+    // CSV export escapes commas, quotes, newlines and neutralizes formula injection prefixes
+    const auditInternals = (state as unknown as { auditEntries: AuditEntryDto[] }).auditEntries;
+    auditInternals.push({
+      sequenceNumber: 9999,
+      id: 'audit-csv-test',
+      occurredAtUtc: '2026-12-20T00:00:00Z',
+      actorPrincipal: '=HYPERLINK("http://evil")',
+      actionType: 'Comma,Action',
+      correlationId: 'trace-csv',
+      resourceId: '+line1\n"line2"',
+      payloadDigest: 'sha256:csv',
+      prevHash: 'sha256:prev',
+      entryHash: '@SUM(A1:A2)',
+      chainVersion: 1,
+      payloadJson: '{}',
+    });
+    const csvBlob = await firstValueFrom(http.get('/api/audit/export?format=csv', { responseType: 'blob' }));
+    const csvText = await csvBlob.text();
+    expect(csvText).toContain(`"'=HYPERLINK(""http://evil"")"`);
+    expect(csvText).toContain('"Comma,Action"');
+    expect(csvText).toContain(`"'+line1\n""line2"""`);
+    expect(csvText).toContain(`'@SUM(A1:A2)`);
+  });
 });

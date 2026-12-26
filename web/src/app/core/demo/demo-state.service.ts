@@ -95,6 +95,7 @@ export class DemoStateService {
   private readonly uploadedBytes = new Map<string, Uint8Array<ArrayBuffer>>();
   private readonly jobRetries = new Map<string, number>();
   private readonly dsrExports = new Map<string, string>();
+  private readonly reviewCorrectionFields = new Map<string, string>();
 
   private readonly approvalListeners = new Set<(evt: ApprovalStatusChangedEvent) => void>();
   private nextId = 1000;
@@ -489,9 +490,31 @@ export class DemoStateService {
   submitReviewDecision(
     id: string,
     body: { decision?: number; correctedValue?: string | null; decisionNote?: string | null; fieldName?: string | null },
-  ): ReviewItemDto | null {
+  ):
+    | { ok: true; value: ReviewItemDto }
+    | { ok: false; status: 400 | 404 | 409; code: string; message: string } {
+    if (body.decision !== 0 && body.decision !== 1 && body.decision !== 2) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'ReviewItem.InvalidDecision',
+        message: 'A valid review decision is required.',
+      };
+    }
+
     const item = this.reviewItems.find((r) => r.id === id);
-    if (!item) return null;
+    if (!item) {
+      return { ok: false, status: 404, code: 'ReviewItem.NotFound', message: 'Review item was not found.' };
+    }
+    if (item.status !== 'Pending') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'ReviewItem.AlreadyResolved',
+        message: `Review item '${item.id}' is already resolved.`,
+      };
+    }
+
     const now = new Date().toISOString();
     const decisionName = body.decision === 1 ? 'Correct' : body.decision === 2 ? 'Reject' : 'Accept';
     const statusName = body.decision === 1 ? 'Corrected' : body.decision === 2 ? 'Rejected' : 'Accepted';
@@ -500,32 +523,35 @@ export class DemoStateService {
     item.decision = decisionName;
     item.reviewer = reviewer;
     item.decisionNote = body.decisionNote ?? null;
-    item.correctedValue = body.correctedValue ?? null;
+    item.correctedValue = decisionName === 'Correct' ? (body.correctedValue ?? null) : null;
     item.resolvedAtUtc = now;
 
     const doc = this.documents.find((d) => d.id === item.documentId);
     if (doc && decisionName !== 'Reject') {
       doc.status = 'Indexed';
-      const fieldKey = body.fieldName ?? item.fieldName;
-      if (fieldKey && body.correctedValue) {
-        const trimmed = body.correctedValue.trim();
-        doc.metadata[fieldKey] = trimmed;
-        const extracted = doc.extractedFields.find(
-          (f) => f.fieldName.toLowerCase() === fieldKey.toLowerCase(),
-        );
-        if (extracted) {
-          extracted.value = trimmed;
-          extracted.normalizedValue = trimmed;
-          extracted.confidence = 1.0;
-          extracted.isHumanCorrected = true;
-          extracted.correctedBy = reviewer;
-          extracted.correctedAtUtc = now;
-          extracted.version += 1;
+      if (decisionName === 'Correct') {
+        const fieldKey = body.fieldName?.trim() || item.fieldName;
+        if (fieldKey && body.correctedValue) {
+          const trimmed = body.correctedValue.trim();
+          this.reviewCorrectionFields.set(item.id, fieldKey);
+          doc.metadata[fieldKey] = trimmed;
+          const extracted = doc.extractedFields.find(
+            (f) => f.fieldName.toLowerCase() === fieldKey.toLowerCase(),
+          );
+          if (extracted) {
+            extracted.value = trimmed;
+            extracted.normalizedValue = trimmed;
+            extracted.confidence = 1.0;
+            extracted.isHumanCorrected = true;
+            extracted.correctedBy = reviewer;
+            extracted.correctedAtUtc = now;
+            extracted.version += 1;
+          }
         }
       }
     }
     this.appendAudit('MetadataCorrectionApplied', `review:${id}`, { decision: decisionName });
-    return item;
+    return { ok: true, value: item };
   }
 
   listJobs(params: URLSearchParams): PagedResult<IngestionJobSummary> {
@@ -630,34 +656,171 @@ export class DemoStateService {
 
   decideApproval(
     id: string,
-    body: { action?: number; editedArgsJson?: string | null; decisionNote?: string | null },
-  ): DecideApprovalOutcomeDto | null {
-    const approval = this.approvals.find((a) => a.id === id);
-    if (!approval) return null;
+    body: {
+      action?: number;
+      expectedRowVersion?: number;
+      expectedPayloadHash?: string | null;
+      editedArgsJson?: string | null;
+      decisionNote?: string | null;
+    },
+  ):
+    | { ok: true; value: DecideApprovalOutcomeDto }
+    | { ok: false; status: 400 | 403 | 404 | 409; code: string; message: string; approval?: ApprovalDetailDto } {
+    if (body.action !== 0 && body.action !== 1 && body.action !== 2 && body.action !== 3) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'workflow.invalid_action',
+        message: 'A valid approval decision action is required.',
+      };
+    }
 
-    const now = new Date().toISOString();
+    const approval = this.approvals.find((a) => a.id === id);
+    if (!approval) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'workflow.approval_not_found',
+        message: 'Approval request was not found.',
+      };
+    }
+
+    const callerPrincipal = `user:${DEMO_USER.subject}`;
+    if (
+      approval.separationOfDutiesEnforced &&
+      approval.requesterPrincipal.toLowerCase() === callerPrincipal.toLowerCase()
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'workflow.separation_of_duties_violation',
+        message: 'Requester cannot approve or reject their own approval request.',
+      };
+    }
+
+    if (
+      (body.expectedRowVersion !== undefined && body.expectedRowVersion !== approval.rowVersion) ||
+      (body.expectedPayloadHash !== undefined &&
+        body.expectedPayloadHash !== null &&
+        body.expectedPayloadHash !== approval.payloadHash)
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.stale_confirmation',
+        message: 'Approval request was modified since it was reviewed. Refresh and confirm the updated diff.',
+        approval,
+      };
+    }
+
+    const terminalStatuses = new Set(['Executed', 'Rejected', 'Expired', 'Failed']);
+    if (terminalStatuses.has(approval.status)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.invalid_state',
+        message: `Approval request is already in terminal state '${approval.status}'.`,
+      };
+    }
+
+    const nowMs = Date.now();
+    if (Date.parse(approval.expiresAtUtc) <= nowMs) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.approval_expired',
+        message: 'Approval request has expired.',
+      };
+    }
+
+    if (body.action === 1 && !body.editedArgsJson?.trim()) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'workflow.invalid_edited_args',
+        message: 'EditedArgsJson is required for EditAndApprove.',
+      };
+    }
+
+    if (body.action === 0 && approval.status !== 'Pending') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.invalid_state',
+        message: `Cannot approve approval request in state '${approval.status}'.`,
+      };
+    }
+
+    if (
+      body.action === 1 &&
+      approval.status !== 'Pending' &&
+      approval.status !== 'ReconfirmationRequired'
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.invalid_state',
+        message: `Cannot edit approval request in state '${approval.status}'.`,
+      };
+    }
+
+    if (body.action === 2 && approval.status !== 'ReconfirmationRequired') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.invalid_state',
+        message: `Cannot confirm approval request in state '${approval.status}'.`,
+      };
+    }
+
+    const now = new Date(nowMs).toISOString();
     approval.rowVersion += 1;
-    approval.approverPrincipal = `user:${DEMO_USER.subject}`;
+    approval.approverPrincipal = callerPrincipal;
     approval.decisionNote = body.decisionNote ?? approval.decisionNote;
     approval.decidedAtUtc = now;
 
     if (body.action === 3) {
       approval.status = 'Rejected';
-    } else if (body.action === 1 && body.editedArgsJson) {
-      approval.editedArgsJson = body.editedArgsJson;
-      approval.finalValidatedArgsJson = body.editedArgsJson;
-      approval.afterStateJson = body.editedArgsJson;
+    } else if (body.action === 1) {
+      const editedArgsJson = body.editedArgsJson!;
+      approval.editedArgsJson = editedArgsJson;
+      approval.finalValidatedArgsJson = editedArgsJson;
+      approval.afterStateJson = editedArgsJson;
+      approval.payloadHash = `sha256:${approval.id}-v${approval.rowVersion}`;
       approval.status = 'ReconfirmationRequired';
+
+      const wf = this.workflows[approval.workflowRunId];
+      if (wf) {
+        wf.status = 'WaitingForApproval';
+        wf.updatedAtUtc = now;
+        wf.steps.push({
+          id: `step-${++this.nextId}`,
+          ordinal: wf.steps.length + 1,
+          stepName: 'Reconfirmation Required',
+          status: 'WaitingForApproval',
+          summaryJson: JSON.stringify({ approvalId: approval.id, status: approval.status }),
+          createdAtUtc: now,
+        });
+      }
+
+      this.appendAudit('ToolApprovalReconfirmationRequired', `approval:${approval.id}`, {
+        tool: approval.toolName,
+        target: approval.targetResource,
+        status: approval.status,
+      });
       this.emitApprovalEvent(approval, now);
       return {
-        approval,
-        executionResponseJson: null,
-        reconfirmationRequired: true,
-        reauthorizationRequired: false,
+        ok: true,
+        value: {
+          approval,
+          executionResponseJson: null,
+          reconfirmationRequired: true,
+          reauthorizationRequired: false,
+        },
       };
     } else {
       approval.status = 'Executed';
-      approval.executorPrincipal = `user:${DEMO_USER.subject}`;
+      approval.executorPrincipal = callerPrincipal;
       approval.executionIntentRecordedAtUtc = now;
       approval.executedAtUtc = now;
     }
@@ -684,13 +847,139 @@ export class DemoStateService {
     this.emitApprovalEvent(approval, now);
 
     return {
-      approval,
-      executionResponseJson:
-        approval.status === 'Executed'
-          ? JSON.stringify({ id: `CR-${++this.nextId}`, target: approval.targetResource, status: 'Created (Demo)' })
-          : null,
-      reconfirmationRequired: false,
-      reauthorizationRequired: false,
+      ok: true,
+      value: {
+        approval,
+        executionResponseJson:
+          approval.status === 'Executed'
+            ? JSON.stringify({ id: `CR-${++this.nextId}`, target: approval.targetResource, status: 'Created (Demo)' })
+            : null,
+        reconfirmationRequired: false,
+        reauthorizationRequired: false,
+      },
+    };
+  }
+
+  reauthorizeApproval(
+    id: string,
+    body: { expectedRowVersion: number; expectedPayloadHash: string },
+  ):
+    | { ok: true; value: DecideApprovalOutcomeDto }
+    | { ok: false; status: 400 | 403 | 404 | 409; code: string; message: string; approval?: ApprovalDetailDto } {
+    const approval = this.approvals.find((a) => a.id === id);
+    if (!approval) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'workflow.approval_not_found',
+        message: 'Approval request was not found.',
+      };
+    }
+
+    const callerPrincipal = `user:${DEMO_USER.subject}`;
+    if (
+      approval.separationOfDutiesEnforced &&
+      approval.requesterPrincipal.toLowerCase() === callerPrincipal.toLowerCase()
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'workflow.separation_of_duties_violation',
+        message: 'Requester cannot approve or reject their own approval request.',
+      };
+    }
+
+    if (
+      body.expectedRowVersion !== approval.rowVersion ||
+      body.expectedPayloadHash !== approval.payloadHash
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.stale_confirmation',
+        message: 'Approval request was modified since it was reviewed. Refresh and confirm the updated diff.',
+        approval,
+      };
+    }
+
+    if (approval.status !== 'AwaitingReauthorization') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.invalid_state',
+        message: `Approval request is not awaiting reauthorization (current state: '${approval.status}').`,
+      };
+    }
+
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    if (Date.parse(approval.expiresAtUtc) <= nowMs) {
+      approval.status = 'Expired';
+      approval.rowVersion += 1;
+      this.appendAudit('ToolApprovalExpired', `approval:${approval.id}`, {
+        tool: approval.toolName,
+        target: approval.targetResource,
+        status: approval.status,
+      });
+      this.emitApprovalEvent(approval, now);
+      return {
+        ok: false,
+        status: 409,
+        code: 'workflow.approval_expired',
+        message: 'Approval request expired before reauthorization.',
+      };
+    }
+
+    // Preserve approval.idempotencyKey across reauthorization and dispatch.
+    const preservedIdempotencyKey = approval.idempotencyKey;
+    approval.rowVersion += 1;
+    approval.approverPrincipal = callerPrincipal;
+    approval.executorPrincipal = callerPrincipal;
+    approval.decidedAtUtc = now;
+    approval.executionIntentRecordedAtUtc = now;
+    approval.executedAtUtc = now;
+    approval.status = 'Executed';
+    approval.idempotencyKey = preservedIdempotencyKey;
+
+    const wf = this.workflows[approval.workflowRunId];
+    if (wf) {
+      wf.status = 'Completed';
+      wf.updatedAtUtc = now;
+      wf.steps.push({
+        id: `step-${++this.nextId}`,
+        ordinal: wf.steps.length + 1,
+        stepName: 'Write Tool Executed After Reauthorization (Demo)',
+        status: 'Completed',
+        summaryJson: JSON.stringify({
+          approvalId: approval.id,
+          status: approval.status,
+          idempotencyKey: preservedIdempotencyKey,
+        }),
+        createdAtUtc: now,
+      });
+    }
+
+    this.appendAudit('ToolApprovalReauthorized', `approval:${approval.id}`, {
+      tool: approval.toolName,
+      target: approval.targetResource,
+      status: approval.status,
+      idempotencyKey: preservedIdempotencyKey,
+    });
+    this.emitApprovalEvent(approval, now);
+
+    return {
+      ok: true,
+      value: {
+        approval,
+        executionResponseJson: JSON.stringify({
+          id: `CR-${++this.nextId}`,
+          target: approval.targetResource,
+          idempotencyKey: preservedIdempotencyKey,
+          status: 'Created (Demo)',
+        }),
+        reconfirmationRequired: false,
+        reauthorizationRequired: false,
+      },
     };
   }
 
@@ -919,8 +1208,15 @@ export class DemoStateService {
     const entries = this.listAuditEntries(params);
     if (format === 'csv') {
       const header = 'sequenceNumber,occurredAtUtc,actorPrincipal,actionType,resourceId,entryHash';
-      const rows = entries.map(
-        (e) => `${e.sequenceNumber},${e.occurredAtUtc},${e.actorPrincipal},${e.actionType},${e.resourceId},${e.entryHash}`,
+      const rows = entries.map((e) =>
+        [
+          this.escapeCsv(String(e.sequenceNumber)),
+          this.escapeCsv(e.occurredAtUtc),
+          this.escapeCsv(e.actorPrincipal),
+          this.escapeCsv(e.actionType),
+          this.escapeCsv(e.resourceId),
+          this.escapeCsv(e.entryHash),
+        ].join(','),
       );
       return new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
     }
@@ -988,10 +1284,30 @@ export class DemoStateService {
   createDsr(payload: CreateDataSubjectRequestPayload): DataSubjectRequestResponse {
     const now = new Date().toISOString();
     const targetSubject = payload.subjectId?.trim() || DEMO_USER.subject;
-    const completedSteps = ['conversations', 'feedback', 'approvals', 'workflows', 'extracted_pii_fields', 'document_metadata'];
+    const completedSteps =
+      payload.type === 'Delete'
+        ? [
+            'conversations',
+            'feedback',
+            'approvals',
+            'workflows',
+            'review_items',
+            'extracted_pii_fields',
+            'document_metadata',
+          ]
+        : [
+            'conversations',
+            'approvals',
+            'workflows',
+            'review_items',
+            'extracted_pii_fields',
+            'document_metadata',
+            'audit_references',
+          ];
     let deletedConversations = 0;
     let redactedApprovals = 0;
     let redactedWorkflows = 0;
+    let redactedReviewItems = 0;
     let redactedPiiFields = 0;
 
     if (payload.type === 'Delete') {
@@ -1012,17 +1328,43 @@ export class DemoStateService {
 
       for (const approval of this.approvals) {
         let changed = false;
+        let matchedSubject = false;
         if (approval.requesterPrincipal.toLowerCase() === targetPrincipal) {
           approval.requesterPrincipal = '[redacted]';
           changed = true;
+          matchedSubject = true;
         }
         if (approval.approverPrincipal?.toLowerCase() === targetPrincipal) {
           approval.approverPrincipal = '[redacted]';
           changed = true;
+          matchedSubject = true;
         }
         if (approval.executorPrincipal?.toLowerCase() === targetPrincipal) {
           approval.executorPrincipal = '[redacted]';
           changed = true;
+          matchedSubject = true;
+        }
+        if (matchedSubject) {
+          if (approval.decisionNote !== null && approval.decisionNote !== undefined && approval.decisionNote !== '[redacted]') {
+            approval.decisionNote = '[redacted]';
+            changed = true;
+          }
+          const jsonKeys = [
+            'beforeStateJson',
+            'afterStateJson',
+            'finalValidatedArgsJson',
+            'editedArgsJson',
+          ] as const;
+          for (const key of jsonKeys) {
+            const raw = approval[key];
+            if (typeof raw === 'string' && raw.length > 0) {
+              const redacted = this.redactJsonMatchingSubject(raw, normalizedTarget);
+              if (redacted.changed) {
+                approval[key] = redacted.value;
+                changed = true;
+              }
+            }
+          }
         }
         if (changed) {
           redactedApprovals += 1;
@@ -1036,22 +1378,36 @@ export class DemoStateService {
         }
       }
 
+      const personalDataKeysByDoc = new Map<string, Set<string>>();
       for (const doc of this.documents) {
-        const personalDataKeys = new Set<string>();
-        const docTypeSchema = this.admin.documentTypes.find(
-          (dt) => dt.name.toLowerCase() === doc.documentType.toLowerCase(),
-        );
-        for (const schemaField of docTypeSchema?.fields ?? []) {
-          if (schemaField.isPersonalData) {
-            personalDataKeys.add(schemaField.name.toLowerCase());
-          }
-        }
-        for (const extractedField of doc.extractedFields) {
-          if (extractedField.isPersonalData) {
-            personalDataKeys.add(extractedField.fieldName.toLowerCase());
-          }
-        }
+        personalDataKeysByDoc.set(doc.id, this.getPersonalDataKeys(doc));
+      }
 
+      for (const item of this.reviewItems) {
+        let itemChanged = false;
+        if (item.reviewer?.toLowerCase() === targetPrincipal) {
+          item.reviewer = '[redacted]';
+          itemChanged = true;
+        }
+        const docPersonalDataKeys = personalDataKeysByDoc.get(item.documentId);
+        const targetFieldKey = (this.reviewCorrectionFields.get(item.id) ?? item.fieldName)?.toLowerCase();
+        if (
+          item.correctedValue &&
+          targetFieldKey &&
+          docPersonalDataKeys?.has(targetFieldKey) &&
+          item.correctedValue.toLowerCase().includes(normalizedTarget)
+        ) {
+          item.correctedValue = '[redacted]';
+          itemChanged = true;
+          redactedPiiFields += 1;
+        }
+        if (itemChanged) {
+          redactedReviewItems += 1;
+        }
+      }
+
+      for (const doc of this.documents) {
+        const personalDataKeys = personalDataKeysByDoc.get(doc.id) ?? new Set<string>();
         const redactedFieldKeys = new Set<string>();
         for (const field of doc.extractedFields) {
           if (
@@ -1103,6 +1459,7 @@ export class DemoStateService {
       deletedConversations,
       redactedApprovals,
       redactedWorkflows,
+      redactedReviewItems,
       redactedPiiFields,
     });
     if (payload.type === 'Export') {
@@ -1134,19 +1491,54 @@ export class DemoStateService {
         a.approverPrincipal?.toLowerCase() === principal ||
         a.executorPrincipal?.toLowerCase() === principal,
     );
+    const workflows = Object.values(this.workflows).filter(
+      (w) => w.requesterPrincipal.toLowerCase() === principal,
+    );
+    const personalDataKeysByDoc = new Map<string, Set<string>>();
+    for (const doc of this.documents) {
+      personalDataKeysByDoc.set(doc.id, this.getPersonalDataKeys(doc));
+    }
+    const reviewItems = this.reviewItems.filter((item) => {
+      if (item.reviewer?.toLowerCase() === principal) {
+        return true;
+      }
+      const docPersonalDataKeys = personalDataKeysByDoc.get(item.documentId);
+      const targetFieldKey = (this.reviewCorrectionFields.get(item.id) ?? item.fieldName)?.toLowerCase();
+      return Boolean(
+        item.correctedValue &&
+          targetFieldKey &&
+          docPersonalDataKeys?.has(targetFieldKey) &&
+          item.correctedValue.toLowerCase().includes(normalizedSubject),
+      );
+    });
     const auditEntries = this.auditEntries.filter(
       (e) => e.actorPrincipal.toLowerCase() === principal,
     );
-    const extractedPiiFields = this.documents.flatMap((d) =>
-      d.extractedFields
-        .filter(
-          (f) =>
-            f.isPersonalData &&
-            (f.value.toLowerCase().includes(normalizedSubject) ||
-              f.correctedBy?.toLowerCase() === principal),
-        )
-        .map((f) => ({ documentId: d.id, fieldName: f.fieldName, value: f.value })),
-    );
+    const extractedPiiFields: Array<{ documentId: string; fieldName: string; value: string }> = [];
+    for (const d of this.documents) {
+      const seenKeys = new Set<string>();
+      for (const f of d.extractedFields) {
+        if (
+          f.isPersonalData &&
+          (f.value.toLowerCase().includes(normalizedSubject) ||
+            f.correctedBy?.toLowerCase() === principal)
+        ) {
+          extractedPiiFields.push({ documentId: d.id, fieldName: f.fieldName, value: f.value });
+          seenKeys.add(f.fieldName.toLowerCase());
+        }
+      }
+      const personalDataKeys = personalDataKeysByDoc.get(d.id) ?? new Set<string>();
+      for (const [key, val] of Object.entries(d.metadata)) {
+        const normalizedKey = key.toLowerCase();
+        if (
+          personalDataKeys.has(normalizedKey) &&
+          !seenKeys.has(normalizedKey) &&
+          val.toLowerCase().includes(normalizedSubject)
+        ) {
+          extractedPiiFields.push({ documentId: d.id, fieldName: key, value: val });
+        }
+      }
+    }
 
     return JSON.stringify(
       {
@@ -1156,6 +1548,8 @@ export class DemoStateService {
         exportedInDemo: true,
         conversations,
         approvals,
+        workflows,
+        reviewItems,
         auditEntries,
         extractedPiiFields,
       },
@@ -1321,8 +1715,13 @@ export class DemoStateService {
   // --- Helpers ---
 
   private buildDemoChatReply(conversationId: string, message: string, filter?: ChatFilterOptions) {
+    const startsWithReadOnlyLead =
+      /^\s*(?:list|show|get|find|search|fetch|display|check|view|summarize|explain|describe|compare|count|tell|what|which|who|where|when|why|how|is|are|was|were|has|have|do|does|did|any)\b/i.test(
+        message,
+      );
     const hasWriteVerb =
-      /\b(create|draft|open|submit|file|raise|update|modify|edit|close|assign|schedule|set|mark)\b|\bchange\b(?!\s+requests?\b)/i.test(
+      !startsWithReadOnlyLead &&
+      /\b(?:create|draft|submit|file|raise|update|modify|edit|close|assign|schedule|set|mark)\b|\bopen\s+(?:(?:a|an|the|new|this)\b|(?:work\s*order|change\s*request|wo-\d+|cr-\d+|cr)\b(?!s))|\bchange\b(?!\s+requests?\b)/i.test(
         message,
       );
     const hasWorkOrderTarget = /\bwork\s*order\b|\bwo-\d+\b/i.test(message);
@@ -1664,6 +2063,82 @@ export class DemoStateService {
       chainVersion: 1,
       payloadJson: JSON.stringify(payload),
     });
+  }
+
+  private getPersonalDataKeys(doc: DocumentDetail): Set<string> {
+    const personalDataKeys = new Set<string>();
+    const docTypeSchema = this.admin.documentTypes.find(
+      (dt) => dt.name.toLowerCase() === doc.documentType.toLowerCase(),
+    );
+    for (const schemaField of docTypeSchema?.fields ?? []) {
+      if (schemaField.isPersonalData) {
+        personalDataKeys.add(schemaField.name.toLowerCase());
+      }
+    }
+    for (const extractedField of doc.extractedFields) {
+      if (extractedField.isPersonalData) {
+        personalDataKeys.add(extractedField.fieldName.toLowerCase());
+      }
+    }
+    return personalDataKeys;
+  }
+
+  private redactJsonMatchingSubject(
+    raw: string,
+    normalizedTarget: string,
+  ): { value: string; changed: boolean } {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      let changed = false;
+      const walk = (node: unknown): unknown => {
+        if (typeof node === 'string') {
+          if (node.toLowerCase().includes(normalizedTarget)) {
+            changed = true;
+            return '[redacted]';
+          }
+          return node;
+        }
+        if (Array.isArray(node)) {
+          return node.map((item) => walk(item));
+        }
+        if (node !== null && typeof node === 'object') {
+          const next: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+            next[k] = walk(v);
+          }
+          return next;
+        }
+        return node;
+      };
+      const redacted = walk(parsed);
+      if (!changed) {
+        return { value: raw, changed: false };
+      }
+      return { value: JSON.stringify(redacted, null, raw.includes('\n') ? 2 : undefined), changed: true };
+    } catch {
+      if (raw.toLowerCase().includes(normalizedTarget)) {
+        return { value: '[redacted]', changed: true };
+      }
+      return { value: raw, changed: false };
+    }
+  }
+
+  private escapeCsv(value: string): string {
+    const neutralized =
+      value.length > 0 && ['=', '+', '-', '@', '\t', '\r'].includes(value[0])
+        ? `'${value}`
+        : value;
+
+    if (
+      neutralized.includes(',') ||
+      neutralized.includes('"') ||
+      neutralized.includes('\n') ||
+      neutralized.includes('\r')
+    ) {
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    }
+
+    return neutralized;
   }
 
   private delay(ms: number, signal?: AbortSignal): Promise<void> {

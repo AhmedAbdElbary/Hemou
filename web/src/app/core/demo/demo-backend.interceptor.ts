@@ -13,16 +13,26 @@ function ok<T>(body: T, status = 200) {
   return of(new HttpResponse({ status, body: cloned }));
 }
 
-function notFound(url: string) {
+function problem(
+  status: number,
+  title: string,
+  detail: string,
+  url: string,
+  extra?: Record<string, unknown>,
+) {
   return throwError(
     () =>
       new HttpErrorResponse({
-        status: 404,
-        statusText: 'Not Found',
+        status,
+        statusText: title,
         url,
-        error: { title: 'Not Found', detail: `Demo resource not found for ${url}` },
+        error: { title, detail, ...extra },
       }),
   );
+}
+
+function notFound(url: string) {
+  return problem(404, 'Not Found', `Demo resource not found for ${url}`, url);
 }
 
 export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
@@ -105,11 +115,13 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
   }
   const reviewDecisionMatch = /^\/api\/review\/items\/([^/]+)\/decision$/.exec(path);
   if (reviewDecisionMatch && method === 'POST') {
-    const updated = state.submitReviewDecision(
+    const result = state.submitReviewDecision(
       decodeURIComponent(reviewDecisionMatch[1]),
       (req.body as Record<string, unknown>) ?? {},
     );
-    return updated ? ok(updated) : notFound(path);
+    if (result.ok) return ok(result.value);
+    const title = result.status === 404 ? 'Not Found' : result.status === 409 ? 'Conflict' : 'Bad Request';
+    return problem(result.status, title, result.message, path, { code: result.code });
   }
 
   // Ingestion Jobs & Uploads
@@ -193,9 +205,49 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
       const detail = state.getApproval(id);
       return detail ? ok(detail) : notFound(path);
     }
-    if ((sub === 'decision' || sub === 'reauthorize') && method === 'POST') {
-      const outcome = state.decideApproval(id, (req.body as Record<string, unknown>) ?? {});
-      return outcome ? ok(outcome) : notFound(path);
+    if (sub === 'decision' && method === 'POST') {
+      const result = state.decideApproval(id, (req.body as Record<string, unknown>) ?? {});
+      if (result.ok) return ok(result.value);
+      const title =
+        result.status === 404
+          ? 'Not Found'
+          : result.status === 403
+            ? 'Forbidden'
+            : result.status === 409
+              ? 'Conflict'
+              : 'Bad Request';
+      return problem(result.status, title, result.message, path, {
+        code: result.code,
+        ...(result.approval ? { approval: structuredClone(result.approval) } : {}),
+      });
+    }
+    if (sub === 'reauthorize' && method === 'POST') {
+      const body = req.body as { expectedRowVersion?: unknown; expectedPayloadHash?: unknown } | null;
+      if (
+        !body ||
+        typeof body.expectedRowVersion !== 'number' ||
+        typeof body.expectedPayloadHash !== 'string' ||
+        body.expectedPayloadHash.trim().length === 0
+      ) {
+        return problem(400, 'Bad Request', 'ExpectedRowVersion and ExpectedPayloadHash are required.', path);
+      }
+      const result = state.reauthorizeApproval(id, {
+        expectedRowVersion: body.expectedRowVersion,
+        expectedPayloadHash: body.expectedPayloadHash,
+      });
+      if (result.ok) return ok(result.value);
+      const title =
+        result.status === 404
+          ? 'Not Found'
+          : result.status === 403
+            ? 'Forbidden'
+            : result.status === 409
+              ? 'Conflict'
+              : 'Bad Request';
+      return problem(result.status, title, result.message, path, {
+        code: result.code,
+        ...(result.approval ? { approval: structuredClone(result.approval) } : {}),
+      });
     }
   }
   const workflowMatch = /^\/api\/workflows\/([^/]+)$/.exec(path);
