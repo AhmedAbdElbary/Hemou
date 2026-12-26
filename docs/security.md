@@ -7,7 +7,8 @@
    - `Admin` does **not** bypass document-level ACLs on content reads (`404 Not Found` until explicitly granted via audited `PUT /api/knowledge/documents/{id}/acl`, persisted in `0008_document_acl_overrides.sql`).
 
 2. **Endpoint-to-Policy Matrix:**
-   - `GET /api/health`, `GET /api/health/ai`, `GET /api/identity/oidc-config`: Anonymous (`503` on unhealthy dependency, zero secrets exposed; `oidc-config` exposes only public browser authority, client ID, and scopes).
+   - `GET /api/health`, `GET /api/health/ai`: Anonymous (`503` on unhealthy dependency, zero secrets exposed).
+   - `GET /api/identity/oidc-config`: Anonymous; returns public, non-secret browser OIDC parameters (`authority` from `PublicAuthority` or `Authority`, `clientId` from `BrowserClientId`, and `scope` from `BrowserScope`).
    - `GET /api/me`: Authenticated (any role).
    - `GET /api/knowledge/documents`, `/{id}`, `/{id}/preview`, `/{id}/download`: `RequireReader` + Document ACL pre-filter (`404` on denial).
    - `GET /api/knowledge/documents/{id}/chunks`, `POST /api/knowledge/documents/reprocess`, `PUT /api/knowledge/documents/{id}/acl`: `RequireAdmin` (`403` non-Admin; `/chunks` returns `404` if Admin lacks Document ACL).
