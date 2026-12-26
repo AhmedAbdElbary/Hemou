@@ -22,5 +22,6 @@
   ```bash
   HEMOU_OFFHOST_S3_TARGET="offhost-s3:hemou-blobs-dr" ./scripts/ops/blob-offhost-sync.sh
   ```
+    The source defaults to the mountpoint of the project-prefixed `<project>_hemou_blob_data` volume (same resolution as `backup-local.sh`; override the volume with `HEMOU_BLOB_VOLUME` or the directory with `HEMOU_BLOB_SOURCE_PATH`). The script fails fast if the volume or directory does not exist.
 - **Pre-migration gate:** Run `scripts/ops/pre-migration-backup.sh` (or `.ps1`) with `HEMOU_DEPLOYMENT_MODE=Production` before any schema upgrade so `Hemou:Database:PreMigrationBackupMarkerPath` is fresh. `HEMOU_PROD_DB_CONNECTION_STRING` may be a `postgresql://` URI or an Npgsql string (`Host=...;Port=...;Database=...;Username=...;Password=...;SSL Mode=VerifyFull`); it is converted to `PG*` environment variables for `pg_dump`. Quote values containing `;` (`Password="a;b"`). Check the parsed values (password redacted) with `--parse-only` / `-ParseOnly`; smoke tests live in `scripts/ops/tests/`.
 - **Config/cert bundle:** Capture `.env`, TLS certs, Compose files, and the `docker/` config directory off-host with `scripts/ops/bootstrap-archive.sh`; `scripts/ops/reprovision-vm.sh` restores it (see [`dr-drill.md`](dr-drill.md)).
