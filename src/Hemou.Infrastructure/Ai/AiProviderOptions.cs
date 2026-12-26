@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
+using Hemou.Infrastructure.Deployment;
 
 namespace Hemou.Infrastructure.Ai;
 
@@ -8,6 +9,7 @@ public sealed class AiProviderOptions
 
     [Required] public string Provider { get; init; } = string.Empty;
     public string ChatProvider { get; init; } = "Ollama";
+    public AiHostingMode HostingMode { get; init; } = AiHostingMode.Ollama;
     [Required, Url] public string Endpoint { get; init; } = string.Empty;
     public string? ApiKey { get; init; }
     public string? DeploymentName { get; init; }

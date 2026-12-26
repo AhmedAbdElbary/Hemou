@@ -1,6 +1,8 @@
+using System.Diagnostics.Metrics;
 using Dapper;
 using Hemou.Application;
 using Hemou.Application.Common;
+using Hemou.Application.Common.Behaviors;
 using Hemou.Application.Knowledge;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
@@ -14,6 +16,7 @@ using Hemou.Infrastructure.Knowledge.Intelligence;
 using Hemou.Infrastructure.Knowledge.Parsing;
 using Hemou.Infrastructure.Knowledge.Revisions;
 using Hemou.Infrastructure.Knowledge.Storage;
+using Hemou.Infrastructure.Observability;
 using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Retrieval;
 using Mediator;
@@ -46,6 +49,48 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
 
         if (Directory.Exists(_tempRoot))
             Directory.Delete(_tempRoot, recursive: true);
+    }
+
+    [Fact]
+    public async Task IngestionWorker_WhenJobFails_IncrementsOpsMetricsFailedCounter()
+    {
+        var sourceName = $"src-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("ops-metrics-fail");
+        await using var provider = BuildProvider(sourceName, sourceDir);
+
+        _ = provider.GetRequiredService<OpsMetrics>();
+        long failedCount = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == ObservabilityConstants.MeterName &&
+                instrument.Name == "hemou.ingestion.jobs_failed")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, measurement, _, _) =>
+        {
+            Interlocked.Add(ref failedCount, measurement);
+        });
+        listener.Start();
+
+        var connFactory = provider.GetRequiredService<IDbConnectionFactory>();
+        var jobId = Guid.NewGuid();
+        await using (var conn = await connFactory.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO knowledge.ingestion_jobs (id, source, kind, status, requested_at, version)
+                VALUES (@id, @source, 'SingleDocument', 'Queued', now(), 1);
+                """,
+                new { id = jobId, source = sourceName });
+        }
+
+        var worker = provider.GetRequiredService<IngestionWorker>();
+        Assert.True(await worker.ProcessOneJobAsync(CancellationToken.None));
+
+        Assert.Equal(1L, Interlocked.Read(ref failedCount));
     }
 
     [Fact]

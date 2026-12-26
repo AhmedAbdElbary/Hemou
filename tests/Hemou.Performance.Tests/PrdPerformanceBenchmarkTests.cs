@@ -6,6 +6,7 @@ using Hemou.Application.Retrieval;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge.Formats;
 using Hemou.Domain.Retrieval;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Formats;
 using Hemou.Infrastructure.Knowledge.Parsing;
@@ -53,9 +54,14 @@ public sealed class PrdPerformanceBenchmarkTests(ITestOutputHelper output) : IAs
     {
         await _postgres.StartAsync();
         var connStr = _postgres.GetConnectionString();
+        var dbOptions = Options.Create(new DatabaseOptions { Hemou = connStr });
+        var safetyOptions = Options.Create(new DatabaseSafetyOptions());
+        var deploymentOptions = Options.Create(new DeploymentOptions());
         new DbMigrationRunner(
-            Options.Create(new DatabaseOptions { Hemou = connStr }),
-            NullLogger<DbMigrationRunner>.Instance).RunMigrations();
+            dbOptions,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOptions, safetyOptions, deploymentOptions),
+            new PreMigrationBackupGate(safetyOptions, TimeProvider.System)).RunMigrations();
 
         var dsb = new NpgsqlDataSourceBuilder(connStr);
         dsb.ConnectionStringBuilder.CommandTimeout = 0;

@@ -56,4 +56,31 @@ public sealed class HttpContextCurrentUserAccessor(
 
     public AuthenticatedUser GetRequiredUser() =>
         GetCurrentUser() ?? throw new UnauthorizedAccessException("Authenticated user context is required.");
+
+    public IReadOnlyList<string> GetCurrentUserAliases()
+    {
+        var principal = httpContextAccessor.HttpContext?.User;
+        if (principal?.Identity is not { IsAuthenticated: true })
+            return [];
+
+        var candidates = new List<string?>
+        {
+            principal.FindFirst("name")?.Value,
+            principal.FindFirst("preferred_username")?.Value,
+            principal.FindFirst("email")?.Value,
+            principal.FindFirst(ClaimTypes.Email)?.Value
+        };
+
+        var givenName = principal.FindFirst("given_name")?.Value ?? principal.FindFirst(ClaimTypes.GivenName)?.Value;
+        var familyName = principal.FindFirst("family_name")?.Value ?? principal.FindFirst(ClaimTypes.Surname)?.Value;
+        if (!string.IsNullOrWhiteSpace(givenName) && !string.IsNullOrWhiteSpace(familyName))
+            candidates.Add($"{givenName.Trim()} {familyName.Trim()}");
+
+        return candidates
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c!.Trim())
+            .Where(c => c.Length >= 3)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
 }

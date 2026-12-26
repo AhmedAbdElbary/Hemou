@@ -65,6 +65,14 @@ export const routes: Routes = [
       import('./features/graph/impact-explorer.component').then((m) => m.ImpactExplorerComponent),
   },
   {
+    path: 'privacy',
+    canActivate: [roleGuard(['Reader', 'Engineer', 'DocumentController', 'Approver', 'Admin'])],
+    loadComponent: () =>
+      import('./features/privacy/data-subject-requests.component').then(
+        (m) => m.DataSubjectRequestsComponent,
+      ),
+  },
+  {
     path: 'review',
     canActivate: [roleGuard(['DocumentController', 'Admin'])],
     loadComponent: () =>

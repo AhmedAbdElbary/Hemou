@@ -1,0 +1,147 @@
+rule_files:
+  - ../hemou-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="otel-collector"}'
+        values: '0x10'
+      - series: 'http_server_request_duration_seconds_count{http_response_status_code="200"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HemouApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              slo: availability
+              job: otel-collector
+            exp_annotations:
+              summary: "Hemou API telemetry missing or OTel collector down"
+              description: "Either the OTel collector scrape target is down or no HTTP server request metrics are present."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="otel-collector"}'
+        values: '1x380'
+      - series: 'http_server_request_duration_seconds_count{http_response_status_code="200"}'
+        values: '0+98x380'
+      - series: 'http_server_request_duration_seconds_count{http_response_status_code="500"}'
+        values: '0+2x380'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: HemouHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slo: availability
+            exp_annotations:
+              summary: "Hemou HTTP 5xx rate above 0.1% SLO threshold"
+              description: "5xx response ratio over the last 5m exceeded 0.1%."
+      - eval_time: 62m
+        alertname: HemouErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              slo: availability
+              burn_rate: "14.4x"
+            exp_annotations:
+              summary: "Hemou fast 99.9% error budget burn (14.4x)"
+              description: "5xx error rate exceeds 1.44% across both 1h and 5m windows, burning 2% of the 30-day error budget per hour."
+      - eval_time: 375m
+        alertname: HemouErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slo: availability
+              burn_rate: "6x"
+            exp_annotations:
+              summary: "Hemou slow 99.9% error budget burn (6x)"
+              description: "5xx error rate exceeds 0.6% across both 6h and 30m windows, burning 5% of the 30-day error budget in 6 hours."
+
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/knowledge/documents",le="0.1"}'
+        values: '0+1x15'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/knowledge/documents",le="0.5"}'
+        values: '0+1x15'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/knowledge/documents",le="1.0"}'
+        values: '0+10x15'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/knowledge/documents",le="+Inf"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HemouSearchLatencyP95High
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slo: latency
+            exp_annotations:
+              summary: "Hemou search p95 latency above 500 ms SLO"
+              description: "95th percentile latency on /api/knowledge/documents exceeded 0.5s over 5m."
+
+  - interval: 1m
+    input_series:
+      - series: 'hemou_outbox_pending_messages'
+        values: '150x10'
+      - series: 'hemou_ingestion_jobs_pending'
+        values: '75x15'
+      - series: 'hemou_ingestion_jobs_failed_total'
+        values: '0 2x10'
+      - series: 'hemou_tls_cert_expiry_timestamp_seconds'
+        values: '86400x20'
+      - series: 'hemou_backup_last_success_timestamp_seconds'
+        values: '-100000x20'
+      - series: 'hemou_backup_last_status'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HemouOutboxQueueDepthHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Hemou transactional outbox backlog high"
+              description: "Pending outbox messages exceeded 100 for 5m."
+      - eval_time: 10m
+        alertname: HemouIngestionQueueDepthHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Hemou ingestion queue backlog high"
+              description: "Pending ingestion jobs exceeded 50 for 10m."
+      - eval_time: 2m
+        alertname: HemouIngestionFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Hemou document ingestion failures detected"
+              description: "One or more ingestion jobs failed in the last 15 minutes."
+      - eval_time: 15m
+        alertname: HemouTlsCertificateExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Hemou TLS certificate expires in less than 14 days"
+              description: "The active TLS certificate will expire within 14 days."
+      - eval_time: 15m
+        alertname: HemouBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Hemou backup is stale (>26h)"
+              description: "Time since last successful backup exceeded 26 hours (Hemou:Backup:MaxAgeAlertHours)."
+      - eval_time: 5m
+        alertname: HemouBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Hemou latest backup job failed"
+              description: "The most recent backup script reported failure (hemou_backup_last_status == 0)."

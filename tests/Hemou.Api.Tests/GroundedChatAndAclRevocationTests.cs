@@ -50,7 +50,7 @@ public sealed class GroundedChatAndAclRevocationTests : IAsyncLifetime
                 builder.UseSetting("Hemou:Auth:Authority", string.Empty);
                 builder.UseSetting("Hemou:Auth:Audience", TestJwtTokenIssuer.Audience);
                 builder.UseSetting("Hemou:Auth:ValidIssuers:0", TestJwtTokenIssuer.Issuer);
-                builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "false");
+                builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "true");
                 builder.UseSetting("Hemou:Ai:EmbeddingDimensions", "1024");
                 builder.UseSetting("Hemou:Knowledge:IndexProfiles:docs:EmbeddingDimensions", "1024");
                 builder.ConfigureServices(services =>

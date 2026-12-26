@@ -1,0 +1,17 @@
+using Hemou.Application.Common;
+
+namespace Hemou.Application.Identity.Contracts;
+
+public sealed record DataSubjectDeletionCompletedV1(
+    Guid EventId,
+    DateTimeOffset OccurredAtUtc,
+    string CorrelationId,
+    Guid RequestId) : IIntegrationEvent
+{
+    public const string EventTypeName = "DataSubjectDeletionCompleted";
+
+    public string EventType => EventTypeName;
+    public int SchemaVersion => 1;
+    public string ActorPrincipal => "system:dsr";
+    public string ResourceId => $"dsr:{RequestId:D}";
+}

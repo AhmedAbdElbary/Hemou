@@ -13,7 +13,7 @@ if (-not (Test-Path 'samples/demo-corpus') -or ((Get-ChildItem 'samples/demo-cor
 }
 
 Write-Host 'Starting Hemou demo stack (Postgres, Ollama, Keycloak, MockInternalApi, Api, Web)...'
-docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.demo.yml up -d --build
 
 Write-Host 'Waiting for Keycloak, MockInternalApi, and Hemou API...'
 for ($i = 0; $i -lt 40; $i++) {

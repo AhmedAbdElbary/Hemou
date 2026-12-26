@@ -1,6 +1,7 @@
 using Hemou.Application.Workflow;
 using Hemou.Application.Workflow.Contracts;
 using Hemou.Domain.Workflow;
+using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Workflow.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,6 +65,8 @@ public static class WorkflowServiceRegistration
         services.AddScoped<IWorkflowRunRepository, EfWorkflowRunRepository>();
         services.AddScoped<IApprovalRequestRepository, EfApprovalRequestRepository>();
         services.AddScoped<IApprovalReadStore, DapperApprovalReadStore>();
+        services.AddScoped<IWorkflowDsrReadStore, PostgresWorkflowDsrReadStore>();
+        services.AddScoped<IOutboxConsumer, WorkflowDsrDeletionOutboxConsumer>();
 
         return services;
     }

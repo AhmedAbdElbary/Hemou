@@ -1,4 +1,6 @@
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Workflow.Contracts;
+using Hemou.Infrastructure.Outbox;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -16,6 +18,8 @@ public static class KnowledgeQueriesServiceRegistration
             .ValidateOnStart();
 
         services.AddScoped<IDocumentAclChecker, KnowledgeDocumentAclChecker>();
+        services.AddScoped<IKnowledgeDsrReadStore, PostgresKnowledgeDsrReadStore>();
+        services.AddScoped<IOutboxConsumer, KnowledgeDsrDeletionOutboxConsumer>();
 
         return services;
     }

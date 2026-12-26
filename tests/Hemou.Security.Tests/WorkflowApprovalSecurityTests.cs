@@ -397,7 +397,7 @@ public sealed class WorkflowApprovalSecurityTests : IAsyncLifetime
                 builder.UseSetting("Hemou:Auth:Authority", string.Empty);
                 builder.UseSetting("Hemou:Auth:Audience", SecurityTestJwtIssuer.ApiAudience);
                 builder.UseSetting("Hemou:Auth:ValidIssuers:0", SecurityTestJwtIssuer.Issuer);
-                builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "false");
+                builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "true");
                 builder.UseSetting("Hemou:Ai:Provider", "Ollama");
                 builder.UseSetting("Hemou:Ai:Endpoint", "http://127.0.0.1:11434");
                 builder.UseSetting("Hemou:Ai:ChatModel", "llama3.2:3b");

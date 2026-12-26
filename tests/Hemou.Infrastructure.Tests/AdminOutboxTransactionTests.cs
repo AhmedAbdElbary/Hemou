@@ -3,6 +3,7 @@ using Hemou.Application.Admin;
 using Hemou.Application.Admin.Commands;
 using Hemou.Application.Common;
 using Hemou.Infrastructure.Admin;
+using Hemou.Infrastructure.Deployment;
 using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -19,9 +20,14 @@ public sealed class AdminOutboxTransactionTests(PostgresContainerFixture postgre
     [Fact]
     public async Task AdminHandler_WithOutboxUnitOfWork_RolledBackHasZeroOutboxRows_CommittedHasOneWithChangedAndPrincipalCount()
     {
+        var dbOptions = Options.Create(new DatabaseOptions { Hemou = postgres.ConnectionString });
+        var safetyOptions = Options.Create(new DatabaseSafetyOptions());
+        var deploymentOptions = Options.Create(new DeploymentOptions());
         new DbMigrationRunner(
-            Options.Create(new DatabaseOptions { Hemou = postgres.ConnectionString }),
-            NullLogger<DbMigrationRunner>.Instance).RunMigrations();
+            dbOptions,
+            NullLogger<DbMigrationRunner>.Instance,
+            new DatabasePreflightChecker(dbOptions, safetyOptions, deploymentOptions),
+            new PreMigrationBackupGate(safetyOptions, TimeProvider.System)).RunMigrations();
 
         await using var dataSource = NpgsqlDataSource.Create(postgres.ConnectionString);
         await using (var cleanConn = await dataSource.OpenConnectionAsync())

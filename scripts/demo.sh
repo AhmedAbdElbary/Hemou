@@ -13,7 +13,7 @@ if [ ! -d samples/demo-corpus ] || [ -z "$(ls -A samples/demo-corpus 2>/dev/null
 fi
 
 echo "Starting Hemou demo stack..."
-docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.demo.yml up -d --build
 
 echo "Waiting for Keycloak and Hemou API..."
 for _ in $(seq 1 40); do

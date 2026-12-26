@@ -31,7 +31,11 @@ public sealed partial class ImmutableSnapshotRefResolver : IDisposable
         _options = options;
         _callerToken = cancellationToken;
         _timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _timeoutSource.CancelAfter(TimeSpan.FromSeconds(options.ParseTimeoutSeconds));
+        // A non-positive budget is already elapsed; cancel synchronously instead of racing a 0 ms timer.
+        if (options.ParseTimeoutSeconds <= 0)
+            _timeoutSource.Cancel();
+        else
+            _timeoutSource.CancelAfter(TimeSpan.FromSeconds(options.ParseTimeoutSeconds));
     }
 
     public ApiContractParsingOptions Options => _options;

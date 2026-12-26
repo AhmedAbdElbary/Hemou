@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Dapper;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Domain.Audit;
@@ -67,7 +68,8 @@ public sealed class AuditOutboxConsumer(
         var (actorPrincipal, correlationId, resourceId) = ExtractEnvelopeFields(message);
         actorPrincipal = piiRedactor.RedactText(actorPrincipal);
 
-        var redactedPayloadJson = piiRedactor.RedactJson(message.PayloadJson);
+        var payloadToRedact = StripDsrAliasesIfPresent(message.EventType, message.PayloadJson);
+        var redactedPayloadJson = piiRedactor.RedactJson(payloadToRedact);
         var payloadDigest = AuditCanonicalSerializer.ComputePayloadDigest(redactedPayloadJson);
 
         var entry = AuditEntry.AppendNext(
@@ -183,5 +185,26 @@ public sealed class AuditOutboxConsumer(
         }
 
         return (actor, correlation, resource);
+    }
+
+    private static string StripDsrAliasesIfPresent(string eventType, string payloadJson)
+    {
+        if (!string.Equals(eventType, "UserDataDeletionRequested", StringComparison.Ordinal))
+            return payloadJson;
+
+        try
+        {
+            if (JsonNode.Parse(payloadJson) is JsonObject obj)
+            {
+                obj.Remove("SubjectAliases");
+                obj.Remove("subjectAliases");
+                return obj.ToJsonString();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return payloadJson;
     }
 }

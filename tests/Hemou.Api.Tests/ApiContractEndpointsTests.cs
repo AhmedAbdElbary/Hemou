@@ -125,7 +125,7 @@ public sealed class ApiContractEndpointsTests(ApiPostgresFixture postgres) : IDi
             builder.UseSetting("Hemou:Auth:Authority", string.Empty);
             builder.UseSetting("Hemou:Auth:Audience", TestJwtTokenIssuer.Audience);
             builder.UseSetting("Hemou:Auth:ValidIssuers:0", TestJwtTokenIssuer.Issuer);
-            builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "false");
+            builder.UseSetting("Hemou:Auth:RequireHttpsMetadata", "true");
             builder.UseSetting("Hemou:Auth:ClockSkewSeconds", "5");
             builder.UseSetting("Hemou:CodeKnowledge:WorkspaceRoot", Path.Combine(_tempRoot, "ws"));
             builder.UseSetting("Hemou:CodeKnowledge:SnapshotRoot", Path.Combine(_tempRoot, "snaps"));
