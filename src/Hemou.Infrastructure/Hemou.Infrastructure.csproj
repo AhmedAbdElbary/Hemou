@@ -12,7 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="AWSSDK.S3" Version="4.1.100" />
+    <PackageReference Include="AWSSDK.S3" Version="4.1.100.2" />
     <PackageReference Include="ByteBard.AsyncAPI.NET.Readers" Version="4.0.0" />
     <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="dbup-postgresql" Version="7.0.1" />
