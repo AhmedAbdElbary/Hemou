@@ -1,3 +1,4 @@
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Knowledge.Extraction;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
@@ -51,6 +52,8 @@ public sealed class IngestDocumentService(
             source.Name,
             item.ExternalId,
             cancellationToken);
+
+        using var aiScope = IngestionAiContext.BeginScope(source.Name, profile.Name, existing?.Id);
 
         if (existing is not null && existing.IsAclOverridden)
         {

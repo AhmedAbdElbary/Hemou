@@ -1,15 +1,18 @@
 using System.Buffers.Binary;
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Knowledge.Ocr;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge.Formats;
 using Hemou.Domain.Knowledge.Parsing;
+using Hemou.Infrastructure.Ai;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Ocr;
 
 public sealed class ImageOcrParser(
     IOcrService ocrService,
-    IOptions<OcrOptions> ocrOptions) : IDocumentParser
+    IOptions<OcrOptions> ocrOptions,
+    IIngestionAiProviderRouter? router = null) : IDocumentParser
 {
     public string Name => "ImageOcr";
     public string Version => "1.0.0";
@@ -50,7 +53,12 @@ public sealed class ImageOcrParser(
                 $"Image pixel count ({pixels.Value}) exceeds OCR MaxPixels ({ocrOptions.Value.MaxPixels}).");
         }
 
-        if (!ocrService.IsEnabled)
+        var ctx = IngestionAiContext.Current;
+        var activeOcr = router is not null && ctx is not null
+            ? router.ResolveOcrService(ctx.ProfileName, ctx.SourceName, ctx.DocumentId)
+            : ocrService;
+
+        if (!activeOcr.IsEnabled)
         {
             return ParseOutcome.NeedsOcr(new ParsedDocument(
                 [],
@@ -62,7 +70,7 @@ public sealed class ImageOcrParser(
 
         await using var ocrStream = new MemoryStream(bytes, writable: false);
         var mime = request.Format.MimeTypes.FirstOrDefault() ?? "image/png";
-        var ocrResult = await ocrService.RecognizeAsync(
+        var ocrResult = await activeOcr.RecognizeAsync(
             ocrStream,
             new OcrRequest(request.FileName, mime, 1, null),
             cancellationToken);

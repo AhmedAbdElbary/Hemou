@@ -4,7 +4,9 @@ namespace Hemou.Infrastructure.Ai;
 
 public sealed class OpenAiChatAdapter(
     HttpClient httpClient,
-    AiProviderOptions options) : IChatClient
+    AiProviderOptions options,
+    string? authScheme = null,
+    string? authHeaderName = null) : IChatClient
 {
     public Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
@@ -21,7 +23,9 @@ public sealed class OpenAiChatAdapter(
             messages,
             chatOptions,
             TimeSpan.FromSeconds(options.RequestTimeoutSeconds),
-            cancellationToken);
+            cancellationToken,
+            authScheme,
+            authHeaderName);
     }
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -39,7 +43,9 @@ public sealed class OpenAiChatAdapter(
             messages,
             chatOptions,
             TimeSpan.FromSeconds(options.RequestTimeoutSeconds),
-            cancellationToken);
+            cancellationToken,
+            authScheme,
+            authHeaderName);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>

@@ -1,7 +1,9 @@
 using System.Text.Json;
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Knowledge.Intelligence;
 using Hemou.Domain.Knowledge.Classification;
 using Hemou.Domain.Knowledge.Parsing;
+using Hemou.Infrastructure.Ai;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -12,7 +14,8 @@ public sealed class LlmFallbackClassifier(
     IDocumentTypeRegistry registry,
     IOptions<ClassificationOptions> options,
     ILogger<LlmFallbackClassifier> logger,
-    IChatClient? chatClient = null)
+    IChatClient? chatClient = null,
+    IIngestionAiProviderRouter? router = null)
 {
     private const string StartDelimiter = "<<<DOCUMENT_EXCERPT>>>";
     private const string EndDelimiter = "<<<END_DOCUMENT_EXCERPT>>>";
@@ -23,7 +26,12 @@ public sealed class LlmFallbackClassifier(
         CancellationToken cancellationToken = default)
     {
         var opts = options.Value;
-        if (!opts.EnableLlmFallback || chatClient is null)
+        var ctx = IngestionAiContext.Current;
+        var activeClient = router is not null && ctx is not null
+            ? router.ResolveExtractionChatClient(ctx.ProfileName, ctx.SourceName, ctx.DocumentId)
+            : chatClient;
+
+        if (!opts.EnableLlmFallback || activeClient is null)
             return NeedsReviewFallback(opts.ClassifierVersion);
 
         var allowedTypes = registry.GetAllTypes().Select(t => t.Name).ToArray();
@@ -49,7 +57,7 @@ public sealed class LlmFallbackClassifier(
 
         try
         {
-            var response = await chatClient.GetResponseAsync(
+            var response = await activeClient.GetResponseAsync(
                 [new ChatMessage(ChatRole.User, prompt)],
                 new ChatOptions { Temperature = 0f },
                 timeoutCts.Token);

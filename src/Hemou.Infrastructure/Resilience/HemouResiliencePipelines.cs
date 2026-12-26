@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using Microsoft.Extensions.Options;
 using Polly;
 using Polly.CircuitBreaker;
@@ -8,20 +9,46 @@ namespace Hemou.Infrastructure.Resilience;
 
 public sealed class HemouResiliencePipelines
 {
+    private readonly ResilienceOptions _options;
+
     public HemouResiliencePipelines(IOptions<ResilienceOptions> options)
     {
-        var opts = options.Value;
-        EmbeddingPipeline = BuildPipeline(opts);
-        ChatPipeline = BuildPipeline(opts);
+        _options = options.Value;
+        EmbeddingPipeline = BuildPipeline(_options);
+        ChatPipeline = BuildPipeline(_options);
     }
 
     public ResiliencePipeline EmbeddingPipeline { get; }
     public ResiliencePipeline ChatPipeline { get; }
 
-    private static ResiliencePipeline BuildPipeline(ResilienceOptions opts)
+    public ResiliencePipeline CreateExternalProviderPipeline(int? maxRequestsPerMinute = null)
     {
         var builder = new ResiliencePipelineBuilder();
 
+        if (maxRequestsPerMinute is > 0)
+        {
+            var limiter = new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = maxRequestsPerMinute.Value,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            });
+            builder.AddStrategy(_ => new ProviderRateLimiterStrategy(limiter));
+        }
+
+        ConfigureCoreStrategies(builder, _options);
+        return builder.Build();
+    }
+
+    private static ResiliencePipeline BuildPipeline(ResilienceOptions opts)
+    {
+        var builder = new ResiliencePipelineBuilder();
+        ConfigureCoreStrategies(builder, opts);
+        return builder.Build();
+    }
+
+    private static void ConfigureCoreStrategies(ResiliencePipelineBuilder builder, ResilienceOptions opts)
+    {
         if (opts.RetryCount > 0)
         {
             builder.AddRetry(new RetryStrategyOptions
@@ -53,7 +80,5 @@ public sealed class HemouResiliencePipelines
         {
             Timeout = TimeSpan.FromSeconds(opts.RequestTimeoutSeconds)
         });
-
-        return builder.Build();
     }
 }

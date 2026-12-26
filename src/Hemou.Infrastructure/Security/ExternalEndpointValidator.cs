@@ -8,7 +8,7 @@ namespace Hemou.Infrastructure.Security;
 
 public sealed class ExternalEndpointValidator(
     IOptions<ExternalAiOptions> options,
-    IHostEnvironment environment) : IExternalEndpointValidator
+    IHostEnvironment? environment = null) : IExternalEndpointValidator
 {
     public bool TryValidate(string endpoint, out Uri? validatedUri, out string? errorMessage)
     {
@@ -132,7 +132,9 @@ public sealed class ExternalEndpointValidator(
     }
 
     private bool IsLoopbackOptInActive() =>
-        environment.IsDevelopment() && options.Value.AllowInsecureLoopbackForDevelopment;
+        environment is not null &&
+        environment.IsDevelopment() &&
+        options.Value.AllowInsecureLoopbackForDevelopment;
 
     private static bool IsLoopbackHostNameOrIp(string host)
     {

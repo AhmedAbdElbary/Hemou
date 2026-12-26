@@ -1,0 +1,420 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Hemou.Application.Admin;
+using Hemou.Application.Audit.Contracts;
+using Hemou.Application.Knowledge.Contracts;
+using Hemou.Application.Knowledge.Ocr;
+using Hemou.Application.Retrieval.Contracts;
+using Hemou.Application.Security;
+using Hemou.Domain.Knowledge;
+using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Knowledge.Ocr;
+using Hemou.Infrastructure.Resilience;
+using Hemou.Infrastructure.Retrieval;
+using Hemou.Infrastructure.Security;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Polly.CircuitBreaker;
+
+namespace Hemou.Infrastructure.Tests;
+
+public sealed class ExternalAiIngestionRoutingTests
+{
+    [Theory]
+    [InlineData(false, DataClassification.Public)]
+    [InlineData(true, DataClassification.Confidential)]
+    [InlineData(true, DataClassification.Restricted)]
+    public async Task EgressDenied_SendsZeroRequestsToExternalEndpoint_AndFallsBackOrDenies(
+        bool allowEgress,
+        DataClassification classification)
+    {
+        const string envVar = "HEMOU_TEST_ROUTING_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-test-routing-key-12345");
+        try
+        {
+            var fakeHandler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+            var snapshot = CreateSnapshot(
+                allowEgress,
+                classification,
+                embeddingDims: 1024,
+                providerDims: 1024,
+                secretRef: $"env:{envVar}");
+
+            var audits = new List<ExternalAiIngestionAuditedV1>();
+            var localEmbedder = new CountingLocalEmbeddingGenerator(1024);
+            var router = CreateRouter(snapshot, fakeHandler, localEmbedder, globalDims: 1024, audits: audits);
+
+            // Matching dimensions -> falls back to local with 0 external HTTP calls
+            var gen = router.ResolveEmbeddingGenerator("prof-1", "src-1");
+            var res = await gen.GenerateAsync(["test"]);
+            Assert.Single(res);
+            Assert.Equal(0, fakeHandler.CallCount);
+            Assert.Equal(1, localEmbedder.CallCount);
+            Assert.Contains(audits, a => a.Outcome == "FallbackLocal");
+
+            // Mismatched dimensions -> fails closed (Deny) with 0 external HTTP calls and 0 local calls
+            var mismatchedRouter = CreateRouter(snapshot, fakeHandler, localEmbedder, globalDims: 768, audits: audits);
+            Assert.Throws<InvalidOperationException>(() => mismatchedRouter.ResolveEmbeddingGenerator("prof-1", "src-1"));
+            Assert.Equal(0, fakeHandler.CallCount);
+            Assert.Contains(audits, a => a.Outcome == "Denied");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Theory]
+    [InlineData("OpenAI", "bearer", null, "Authorization", "Bearer sk-test-provider-key")]
+    [InlineData("OpenAICompatible", "bearer", null, "Authorization", "Bearer sk-test-provider-key")]
+    [InlineData("AzureOpenAI", "api-key", null, "api-key", "sk-test-provider-key")]
+    public async Task ExternalEmbeddingAndExtraction_CallsProviderWithExpectedAuth_AndEmitsAudit(
+        string providerKind,
+        string authScheme,
+        string? authHeaderName,
+        string expectedHeader,
+        string expectedHeaderValue)
+    {
+        const string envVar = "HEMOU_TEST_PROVIDER_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-test-provider-key");
+        try
+        {
+            var fakeHandler = new RecordingHandler(req =>
+            {
+                if (req.RequestUri!.AbsolutePath.EndsWith("/embeddings", StringComparison.Ordinal))
+                {
+                    var body = JsonSerializer.Serialize(new
+                    {
+                        model = "embed-1",
+                        data = new[] { new { index = 0, embedding = new[] { 0.1f, 0.2f, 0.3f, 0.4f } } }
+                    });
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(body, Encoding.UTF8, "application/json")
+                    };
+                }
+
+                var chatBody = JsonSerializer.Serialize(new
+                {
+                    model = "gpt-4o-mini",
+                    choices = new[] { new { index = 0, message = new { role = "assistant", content = "{\"value\":\"P-101\"}" }, finish_reason = "stop" } },
+                    usage = new { prompt_tokens = 12, completion_tokens = 5, total_tokens = 17 }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(chatBody, Encoding.UTF8, "application/json")
+                };
+            });
+
+            var snapshot = CreateSnapshot(
+                allowEgress: true,
+                DataClassification.Public,
+                embeddingDims: 4,
+                providerDims: 4,
+                secretRef: $"env:{envVar}",
+                providerKind: providerKind,
+                authScheme: authScheme,
+                authHeaderName: authHeaderName);
+
+            var audits = new List<ExternalAiIngestionAuditedV1>();
+            var router = CreateRouter(snapshot, fakeHandler, new CountingLocalEmbeddingGenerator(4), globalDims: 4, audits: audits);
+
+            var gen = router.ResolveEmbeddingGenerator("prof-1", "src-1");
+            var embResult = await gen.GenerateAsync(["pump P-101"]);
+            Assert.Single(embResult);
+            Assert.Equal(4, embResult[0].Vector.Length);
+
+            var chat = router.ResolveExtractionChatClient("prof-1", "src-1")!;
+            var chatResult = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "Extract tag")]);
+            Assert.Contains("P-101", chatResult.Text);
+
+            Assert.Equal(2, fakeHandler.Requests.Count);
+            foreach (var r in fakeHandler.Requests)
+            {
+                Assert.True(r.Headers.TryGetValues(expectedHeader, out var vals));
+                Assert.Equal(expectedHeaderValue, vals.Single());
+            }
+
+            Assert.Equal(2, audits.Count(a => a.Outcome == "Allowed"));
+            Assert.Contains(audits, a => a.Stage == "Extraction" && a.InputTokens == 12 && a.OutputTokens == 5);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalOcrHttp_RecognizesPagesWithCustomHeader()
+    {
+        const string envVar = "HEMOU_TEST_OCR_KEY";
+        Environment.SetEnvironmentVariable(envVar, "ocr-secret-token");
+        try
+        {
+            var fakeHandler = new RecordingHandler(_ =>
+            {
+                var body = JsonSerializer.Serialize(new
+                {
+                    pages = new[] { new { pageNumber = 1, text = "Scanned pump P-909" } }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+            });
+
+            var snapshot = new AdminConfigurationSnapshot(
+                1,
+                [new AdminSourceDto("src-1", "Document", ".", "prof-1", ["group:eng"], true, DateTimeOffset.UtcNow, true, DataClassification.Internal, true)],
+                [],
+                [],
+                [],
+                null,
+                [new AdminAiProviderDto("ocr-ext", "Ocr", "ExternalOcrHttp", "https://ocr.example.com/v1/recognize", "ocr-v1", null, $"env:{envVar}", true, true, SupportsOcr: true, AuthScheme: "custom-header", AuthHeaderName: "X-Custom-Ocr-Key", IsExternal: true)],
+                [new AdminIndexProfileDto("prof-1", "embed", 1024, "english", 400, 600, 50, OcrProviderId: "ocr-ext")]);
+
+            var audits = new List<ExternalAiIngestionAuditedV1>();
+            var router = CreateRouter(snapshot, fakeHandler, new CountingLocalEmbeddingGenerator(1024), globalDims: 1024, audits: audits);
+
+            var ocr = router.ResolveOcrService("prof-1", "src-1");
+            await using var ms = new MemoryStream([1, 2, 3, 4]);
+            var result = await ocr.RecognizeAsync(ms, new OcrRequest("scan.png", "image/png", 1, null));
+
+            Assert.True(result.Succeeded);
+            Assert.Single(result.Pages);
+            Assert.Equal("Scanned pump P-909", result.Pages[0].Text);
+            Assert.True(fakeHandler.Requests.Single().Headers.TryGetValues("X-Custom-Ocr-Key", out var vals));
+            Assert.Equal("ocr-secret-token", vals.Single());
+            Assert.Contains(audits, a => a.Stage == "Ocr" && a.Outcome == "Allowed");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalProvider_Retries429ThenSucceeds_AndOpensCircuitOn5xx()
+    {
+        const string envVar = "HEMOU_TEST_RESILIENCE_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-resilience-test");
+        try
+        {
+            var attempt = 0;
+            var retryHandler = new RecordingHandler(_ =>
+            {
+                attempt++;
+                if (attempt == 1)
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+
+                var body = JsonSerializer.Serialize(new
+                {
+                    model = "embed-1",
+                    data = new[] { new { index = 0, embedding = new[] { 1f, 0f, 0f, 0f } } }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+            });
+
+            var snapshot = CreateSnapshot(true, DataClassification.Public, 4, 4, $"env:{envVar}");
+            var pipelines = new HemouResiliencePipelines(Options.Create(new ResilienceOptions
+            {
+                RetryCount = 2,
+                BaseDelayMs = 5,
+                CircuitBreakerFailureRatio = 0.5,
+                BreakDurationSeconds = 30,
+                RequestTimeoutSeconds = 10
+            }));
+
+            var router = CreateRouter(snapshot, retryHandler, new CountingLocalEmbeddingGenerator(4), 4, pipelines: pipelines);
+            var gen = router.ResolveEmbeddingGenerator("prof-1", "src-1");
+            var ok = await gen.GenerateAsync(["retry-test"]);
+            Assert.Single(ok);
+            Assert.Equal(2, attempt);
+
+            // 5xx opens circuit
+            var failHandler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            var failRouter = CreateRouter(
+                snapshot,
+                failHandler,
+                new CountingLocalEmbeddingGenerator(4),
+                4,
+                pipelines: new HemouResiliencePipelines(Options.Create(new ResilienceOptions
+                {
+                    RetryCount = 0,
+                    BaseDelayMs = 5,
+                    CircuitBreakerFailureRatio = 0.5,
+                    BreakDurationSeconds = 30,
+                    RequestTimeoutSeconds = 10
+                })));
+
+            var failGen = failRouter.ResolveEmbeddingGenerator("prof-1", "src-1");
+            for (var i = 0; i < 3; i++)
+                await Assert.ThrowsAsync<HttpRequestException>(() => failGen.GenerateAsync(["fail"]));
+
+            var callsBefore = failHandler.CallCount;
+            await Assert.ThrowsAsync<BrokenCircuitException>(() => failGen.GenerateAsync(["short-circuit"]));
+            Assert.Equal(callsBefore, failHandler.CallCount);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task BatchEmbeddingService_DimensionMismatch_ThrowsWithoutReturningVectors()
+    {
+        const string envVar = "HEMOU_TEST_DIM_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-dim-test");
+        try
+        {
+            var fakeHandler = new RecordingHandler(_ =>
+            {
+                var body = JsonSerializer.Serialize(new
+                {
+                    model = "embed-1",
+                    data = new[] { new { index = 0, embedding = new[] { 1f, 2f, 3f } } }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+            });
+
+            var snapshot = CreateSnapshot(true, DataClassification.Public, embeddingDims: 4, providerDims: 4, secretRef: $"env:{envVar}");
+            var router = CreateRouter(snapshot, fakeHandler, new CountingLocalEmbeddingGenerator(4), globalDims: 4);
+            var batchSvc = new BatchEmbeddingService(
+                new CountingLocalEmbeddingGenerator(4),
+                new FixedProfileProvider(4),
+                Options.Create(new EmbeddingBatchOptions()),
+                router);
+
+            using var scope = IngestionAiContext.BeginScope("src-1", "prof-1");
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() => batchSvc.EmbedAsync(["hello"], "prof-1"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    private static AdminConfigurationSnapshot CreateSnapshot(
+        bool allowEgress,
+        DataClassification classification,
+        int embeddingDims,
+        int providerDims,
+        string secretRef,
+        string providerKind = "OpenAI",
+        string authScheme = "bearer",
+        string? authHeaderName = null) =>
+        new(
+            1,
+            [new AdminSourceDto("src-1", "Document", ".", "prof-1", ["group:eng"], true, DateTimeOffset.UtcNow, allowEgress, classification, true)],
+            [],
+            [],
+            [],
+            null,
+            [
+                new AdminAiProviderDto("emb-1", "Embedding", providerKind, "https://api.example.com", "embed-1", "embed-1", secretRef, true, true, SupportsEmbeddings: true, AuthScheme: authScheme, AuthHeaderName: authHeaderName, IsExternal: true, EmbeddingDimensions: providerDims),
+                new AdminAiProviderDto("ext-1", "Extraction", providerKind, "https://api.example.com", "gpt-4o-mini", "gpt-4o-mini", secretRef, true, true, SupportsExtraction: true, AuthScheme: authScheme, AuthHeaderName: authHeaderName, IsExternal: true)
+            ],
+            [new AdminIndexProfileDto("prof-1", "embed-1", embeddingDims, "english", 400, 600, 50, EmbeddingProviderId: "emb-1", ExtractionProviderId: "ext-1")]);
+
+    private static IngestionAiProviderRouter CreateRouter(
+        AdminConfigurationSnapshot snapshot,
+        HttpMessageHandler handler,
+        IEmbeddingGenerator<string, Embedding<float>> localEmbedder,
+        int globalDims,
+        List<ExternalAiIngestionAuditedV1>? audits = null,
+        HemouResiliencePipelines? pipelines = null)
+    {
+        return new IngestionAiProviderRouter(
+            new StaticSnapshotProvider(snapshot),
+            new ExternalAiEgressPolicy(),
+            new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
+            new SecretReferenceResolver(Options.Create(new SecretOptions())),
+            new SingleHttpClientFactory(new HttpClient(handler)),
+            Options.Create(new AiProviderOptions
+            {
+                Provider = "Ollama",
+                ChatProvider = "Ollama",
+                Endpoint = "http://127.0.0.1:11434",
+                EmbeddingDimensions = globalDims,
+                RequestTimeoutSeconds = 30
+            }),
+            Options.Create(new OcrOptions { Enabled = true }),
+            localEmbedder,
+            resiliencePipelines: pipelines,
+            auditObserver: audits is null ? null : a => audits.Add(a));
+    }
+
+    private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        public int CallCount { get; private set; }
+        public List<HttpRequestMessage> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            Requests.Add(request);
+            return Task.FromResult(responder(request));
+        }
+    }
+
+    private sealed class SingleHttpClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class StaticSnapshotProvider(AdminConfigurationSnapshot snapshot) : IAdminConfigurationSnapshotProvider
+    {
+        public AdminConfigurationSnapshot Current => snapshot;
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class CountingLocalEmbeddingGenerator(int dims) : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        public int CallCount { get; private set; }
+
+        public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values,
+            EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            var res = new GeneratedEmbeddings<Embedding<float>>();
+            foreach (var _ in values)
+            {
+                var vec = new float[dims];
+                vec[0] = 1f;
+                res.Add(new Embedding<float>(vec));
+            }
+            return Task.FromResult(res);
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class FixedProfileProvider(int dims) : IIndexProfileProvider
+    {
+        public IndexProfileDescriptor Get(string profileName) =>
+            new(profileName, "embed-1", dims, "english", 400, 600, 50);
+
+        public IReadOnlyList<IndexProfileDescriptor> List() => [Get("prof-1")];
+    }
+
+    private sealed class TestHostEnvironment(string envName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = envName;
+        public string ApplicationName { get; set; } = "Hemou.Infrastructure.Tests";
+        public string ContentRootPath { get; set; } = Directory.GetCurrentDirectory();
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+}

@@ -1,0 +1,335 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Hemou.Api;
+using Hemou.Application.Admin;
+using Hemou.Application.Audit.Contracts;
+using Hemou.Application.Knowledge;
+using Hemou.Application.Knowledge.Ocr;
+using Hemou.Application.Security;
+using Hemou.Domain.Knowledge;
+using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Knowledge.Ocr;
+using Hemou.Infrastructure.Security;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Hemou.Security.Tests;
+
+public sealed class ExternalAiSecurityTests
+{
+    [Theory]
+    [InlineData("https://0.0.0.0/v1/embeddings")]
+    [InlineData("https://127.0.0.1/v1/embeddings")]
+    [InlineData("https://10.0.0.1/v1/embeddings")]
+    [InlineData("https://172.16.0.1/v1/embeddings")]
+    [InlineData("https://172.31.255.254/v1/embeddings")]
+    [InlineData("https://192.168.1.1/v1/embeddings")]
+    [InlineData("https://169.254.169.254/latest/meta-data/")]
+    [InlineData("https://100.64.0.1/v1/embeddings")]
+    [InlineData("https://100.127.255.254/v1/embeddings")]
+    [InlineData("https://224.0.0.1/v1/embeddings")]
+    [InlineData("https://240.0.0.1/v1/embeddings")]
+    [InlineData("https://255.255.255.255/v1/embeddings")]
+    [InlineData("https://[::]/v1/embeddings")]
+    [InlineData("https://[::1]/v1/embeddings")]
+    [InlineData("https://[fc00::1]/v1/embeddings")]
+    [InlineData("https://[fd12:3456::1]/v1/embeddings")]
+    [InlineData("https://[fe80::1]/v1/embeddings")]
+    [InlineData("https://[ff02::1]/v1/embeddings")]
+    [InlineData("https://[::ffff:169.254.169.254]/latest/meta-data/")]
+    [InlineData("https://[::ffff:127.0.0.1]/v1/embeddings")]
+    [InlineData("https://[::127.0.0.1]/v1/embeddings")]
+    [InlineData("https://user:pass@api.openai.com/v1/embeddings")]
+    [InlineData("https://api.openai.com/v1/embeddings#frag")]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("ftp://api.openai.com/v1/embeddings")]
+    [InlineData("http://api.openai.com/v1/embeddings")]
+    [InlineData("http://127.0.0.1:8080/v1/embeddings")]
+    [InlineData("https://localhost/v1/embeddings")]
+    public void ExternalEndpointValidator_Production_BlocksSsrfAndInsecureEndpoints(string endpoint)
+    {
+        var validator = new ExternalEndpointValidator(
+            Options.Create(new ExternalAiOptions { AllowInsecureLoopbackForDevelopment = true }),
+            new TestHostEnvironment(Environments.Production));
+
+        var ok = validator.TryValidate(endpoint, out _, out var error);
+        Assert.False(ok, $"Expected endpoint '{endpoint}' to be blocked in Production.");
+        Assert.False(string.IsNullOrWhiteSpace(error));
+    }
+
+    [Fact]
+    public void ExternalEndpointValidator_AllowedHosts_EnforcesAllowlist()
+    {
+        var validator = new ExternalEndpointValidator(
+            Options.Create(new ExternalAiOptions { AllowedHosts = ["api.openai.com"] }),
+            new TestHostEnvironment(Environments.Production));
+
+        Assert.True(validator.TryValidate("https://api.openai.com/v1/embeddings", out _, out _));
+        Assert.False(validator.TryValidate("https://evil.example.com/v1/embeddings", out _, out _));
+    }
+
+    [Fact]
+    public async Task ExternalHttpClient_ConnectCallback_BlocksDnsRebindingToPrivateIp()
+    {
+        var validator = new ExternalEndpointValidator(
+            Options.Create(new ExternalAiOptions()),
+            new TestHostEnvironment(Environments.Production));
+
+        using var primary = ExternalAiHttpClientFactory.CreatePrimaryHandler(
+            validator,
+            Options.Create(new ExternalAiOptions()),
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("169.254.169.254") }));
+
+        using var client = new HttpClient(primary);
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetAsync("https://rebind.example.com/v1/embeddings"));
+
+        Assert.Contains("blocked IP", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExternalHttpClient_RedirectToMetadata_IsNotFollowedAndThrows()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        await using var app = builder.Build();
+        app.MapPost("/v1/embeddings", () => Results.Redirect("http://169.254.169.254/latest/meta-data/", permanent: false));
+        await app.StartAsync();
+
+        try
+        {
+            var baseUrl = app.Urls.Single();
+            var opts = Options.Create(new ExternalAiOptions { AllowInsecureLoopbackForDevelopment = true });
+            var validator = new ExternalEndpointValidator(opts, new TestHostEnvironment(Environments.Development));
+            using var primary = ExternalAiHttpClientFactory.CreatePrimaryHandler(validator, opts);
+            using var guard = new ExternalAiGuardHandler(opts) { InnerHandler = primary };
+            using var client = new HttpClient(guard);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/embeddings?api-key=secret123")
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            };
+
+            var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.SendAsync(req));
+            Assert.Contains("redirect", ex.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("secret123", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
+    public void SecretReferenceResolver_RejectsTraversalAndMissingSecrets_AndRedactsValue()
+    {
+        var secretsDir = Path.Combine(Path.GetTempPath(), $"hemou-sec-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(secretsDir);
+        try
+        {
+            var resolver = new SecretReferenceResolver(Options.Create(new SecretOptions { Directory = secretsDir }));
+
+            // Missing env var fails closed without leaking value
+            var missingEx = Assert.Throws<SecretResolutionException>(() => resolver.Resolve("env:HEMOU_DOES_NOT_EXIST_999"));
+            Assert.Contains("env", missingEx.Message);
+            Assert.Contains("HEMOU_DOES_NOT_EXIST_999", missingEx.Message);
+
+            // Unknown scheme fails closed
+            Assert.Throws<SecretResolutionException>(() => resolver.Resolve("vault:secret/foo"));
+
+            // Traversal / rooted file refs rejected
+            Assert.Throws<SecretResolutionException>(() => resolver.Resolve("file:../x"));
+            Assert.Throws<SecretResolutionException>(() => resolver.Resolve("file:/etc/passwd"));
+            Assert.Throws<SecretResolutionException>(() => resolver.Resolve("file:sub\\key"));
+
+            // Valid file secret wrapped in RedactedSecret
+            var secretFile = Path.Combine(secretsDir, "openai_key");
+            File.WriteAllText(secretFile, "sk-FILE-SECRET-12345\n");
+            var resolved = resolver.Resolve("file:openai_key");
+            Assert.Equal("***", resolved.ToString());
+            Assert.Equal("sk-FILE-SECRET-12345", resolved.Reveal());
+        }
+        finally
+        {
+            Directory.Delete(secretsDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SentinelApiKey_NeverLeaksAcrossLogsActivitiesExceptionsOutboxOrDtos()
+    {
+        const string sentinel = "sk-SENTINEL-9f3b2c";
+        const string envVar = "HEMOU_TEST_SENTINEL";
+        Environment.SetEnvironmentVariable(envVar, sentinel);
+
+        try
+        {
+            var logProvider = new CapturingLoggerProvider();
+            using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logProvider).SetMinimumLevel(LogLevel.Trace));
+            var logScrubber = new SensitiveLogScrubbingProcessor();
+            var activityScrubber = new SensitiveDataScrubbingProcessor();
+
+            var capturedActivities = new List<Activity>();
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = _ => true,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = activity =>
+                {
+                    activityScrubber.OnEnd(activity);
+                    capturedActivities.Add(activity);
+                }
+            };
+            ActivitySource.AddActivityListener(listener);
+
+            using var activitySource = new ActivitySource("Hemou.Security.Tests");
+            using (var activity = activitySource.StartActivity("external-ai-call"))
+            {
+                activity?.SetTag("http.request.header.authorization", $"Bearer {sentinel}");
+                activity?.SetTag("http.request.header.api-key", sentinel);
+                activity?.AddEvent(new ActivityEvent("outbound", tags: new ActivityTagsCollection
+                {
+                    { "x-api-key", sentinel },
+                    { "url", $"https://api.openai.com/v1/embeddings?api-key={sentinel}" }
+                }));
+            }
+
+            foreach (var act in capturedActivities)
+            {
+                foreach (var tag in act.TagObjects)
+                    Assert.DoesNotContain(sentinel, tag.Value?.ToString() ?? string.Empty, StringComparison.Ordinal);
+                foreach (var evt in act.Events)
+                    foreach (var tag in evt.Tags)
+                        Assert.DoesNotContain(sentinel, tag.Value?.ToString() ?? string.Empty, StringComparison.Ordinal);
+            }
+
+            // Simulate failing external HTTP call with sentinel in request header & query
+            var handler = new EchoFailHandler();
+            var httpFactory = new SingleHttpClientFactory(new HttpClient(handler));
+            var snapshot = new AdminConfigurationSnapshot(
+                1,
+                [new AdminSourceDto("pub-src", "Document", ".", "p1", ["group:eng"], true, DateTimeOffset.UtcNow, true, DataClassification.Public, true)],
+                [],
+                [],
+                [],
+                null,
+                [new AdminAiProviderDto("ext-1", "Embedding", "OpenAI", "https://api.openai.com", "text-embedding-3-small", null, $"env:{envVar}", true, true, SupportsEmbeddings: true, AuthScheme: "bearer", IsExternal: true, EmbeddingDimensions: 4)],
+                [new AdminIndexProfileDto("p1", "text-embedding-3-small", 4, "english", 400, 600, 50, EmbeddingProviderId: "ext-1")]);
+
+            var audits = new List<ExternalAiIngestionAuditedV1>();
+            var router = new IngestionAiProviderRouter(
+                new StaticSnapshotProvider(snapshot),
+                new ExternalAiEgressPolicy(),
+                new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
+                new SecretReferenceResolver(Options.Create(new SecretOptions())),
+                httpFactory,
+                Options.Create(new AiProviderOptions { Provider = "Ollama", Endpoint = "http://127.0.0.1:11434", EmbeddingDimensions = 1024 }),
+                Options.Create(new OcrOptions()),
+                new DummyEmbeddingGenerator(),
+                logger: loggerFactory.CreateLogger<IngestionAiProviderRouter>(),
+                auditObserver: a => audits.Add(a));
+
+            var gen = router.ResolveEmbeddingGenerator("p1", "pub-src", Guid.NewGuid());
+            var ex = await Assert.ThrowsAsync<HttpRequestException>(() => gen.GenerateAsync(["hello"]));
+            for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+                Assert.DoesNotContain(sentinel, cur.Message, StringComparison.Ordinal);
+
+            // Outbox payloads
+            var auditJson = JsonSerializer.Serialize(audits);
+            Assert.DoesNotContain(sentinel, auditJson, StringComparison.Ordinal);
+
+            var adminAudit = new AdminChangeAuditedV1(Guid.NewGuid(), DateTimeOffset.UtcNow, "t1", "admin", "AdminAiProviderUpserted", "ai-provider:ext-1", true, 0);
+            Assert.DoesNotContain(sentinel, JsonSerializer.Serialize(adminAudit), StringComparison.Ordinal);
+
+            // DTO JSON
+            var dtoJson = JsonSerializer.Serialize(snapshot.AiProviders);
+            Assert.DoesNotContain(sentinel, dtoJson, StringComparison.Ordinal);
+
+            // Scrubbed log strings via real OTel LogRecord pipeline
+            var capturedLogs = new List<string>();
+            using var otelLoggerFactory = LoggerFactory.Create(b => b.AddOpenTelemetry(o =>
+            {
+                o.IncludeFormattedMessage = true;
+                o.AddProcessor(logScrubber);
+                o.AddProcessor(new OpenTelemetry.SimpleLogRecordExportProcessor(new CapturingLogExporter(capturedLogs)));
+            }));
+            var otelLogger = otelLoggerFactory.CreateLogger("ExternalAiTest");
+            otelLogger.LogError("Failed request Authorization: Bearer {Token} url=https://api.openai.com/v1?api-key={Key}", sentinel, sentinel);
+            otelLoggerFactory.Dispose();
+
+            Assert.NotEmpty(capturedLogs);
+            foreach (var msg in capturedLogs)
+                Assert.DoesNotContain(sentinel, msg, StringComparison.Ordinal);
+
+            foreach (var entry in logProvider.Entries)
+                Assert.DoesNotContain(sentinel, entry, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    private sealed class TestHostEnvironment(string envName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = envName;
+        public string ApplicationName { get; set; } = "Hemou.Security.Tests";
+        public string ContentRootPath { get; set; } = Directory.GetCurrentDirectory();
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class EchoFailHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent("{\"error\":\"invalid_api_key\"}", Encoding.UTF8, "application/json")
+            };
+            return Task.FromResult(resp);
+        }
+    }
+
+    private sealed class SingleHttpClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class StaticSnapshotProvider(AdminConfigurationSnapshot snapshot) : IAdminConfigurationSnapshotProvider
+    {
+        public AdminConfigurationSnapshot Current => snapshot;
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class DummyEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values,
+            EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new GeneratedEmbeddings<Embedding<float>>());
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class CapturingLogExporter(List<string> sink) : OpenTelemetry.BaseExporter<OpenTelemetry.Logs.LogRecord>
+    {
+        public override OpenTelemetry.ExportResult Export(in OpenTelemetry.Batch<OpenTelemetry.Logs.LogRecord> batch)
+        {
+            foreach (var record in batch)
+                sink.Add(record.FormattedMessage ?? record.Body ?? string.Empty);
+            return OpenTelemetry.ExportResult.Success;
+        }
+    }
+}

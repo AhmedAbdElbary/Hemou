@@ -23,12 +23,14 @@ internal static class OpenAiWireProtocol
         IEnumerable<ChatMessage> messages,
         ChatOptions? options,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
-        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: false);
+        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: false, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         var body = await resp.Content.ReadAsStringAsync(cts.Token);
         if (!resp.IsSuccessStatusCode)
@@ -83,12 +85,14 @@ internal static class OpenAiWireProtocol
         IEnumerable<ChatMessage> messages,
         ChatOptions? options,
         TimeSpan timeout,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
-        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: true);
+        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: true, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         if (!resp.IsSuccessStatusCode)
         {
@@ -164,7 +168,9 @@ internal static class OpenAiWireProtocol
         int expectedDimensions,
         IEnumerable<string> values,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
@@ -175,7 +181,7 @@ internal static class OpenAiWireProtocol
         {
             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
         };
-        ApplyAuth(req, apiKey, isAzure);
+        ApplyAuth(req, apiKey, isAzure, authScheme, authHeaderName);
 
         using var resp = await httpClient.SendAsync(req, cts.Token);
         var body = await resp.Content.ReadAsStringAsync(cts.Token);
@@ -207,7 +213,9 @@ internal static class OpenAiWireProtocol
         string model,
         IEnumerable<ChatMessage> messages,
         ChatOptions? options,
-        bool stream)
+        bool stream,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         var wireMessages = messages.Select(m => new
         {
@@ -243,19 +251,38 @@ internal static class OpenAiWireProtocol
         {
             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
         };
-        ApplyAuth(req, apiKey, isAzure);
+        ApplyAuth(req, apiKey, isAzure, authScheme, authHeaderName);
         return req;
     }
 
-    private static void ApplyAuth(HttpRequestMessage req, string? apiKey, bool isAzure)
+    private static void ApplyAuth(
+        HttpRequestMessage req,
+        string? apiKey,
+        bool isAzure,
+        string? authScheme,
+        string? authHeaderName)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
             return;
 
-        if (isAzure)
-            req.Headers.Add("api-key", apiKey);
-        else
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        var scheme = string.IsNullOrWhiteSpace(authScheme)
+            ? (isAzure ? "api-key" : "bearer")
+            : authScheme;
+
+        switch (scheme)
+        {
+            case "none":
+                return;
+            case "api-key":
+                req.Headers.Add("api-key", apiKey);
+                break;
+            case "custom-header" when !string.IsNullOrWhiteSpace(authHeaderName):
+                req.Headers.Add(authHeaderName, apiKey);
+                break;
+            default:
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                break;
+        }
     }
 
     private static ChatFinishReason? MapFinishReason(string? reason) => reason switch

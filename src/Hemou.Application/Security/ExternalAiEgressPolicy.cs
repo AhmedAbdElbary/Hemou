@@ -1,5 +1,5 @@
 using Hemou.Application.Admin;
-using Hemou.Application.Knowledge;
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Domain.Knowledge;
 
 namespace Hemou.Application.Security;

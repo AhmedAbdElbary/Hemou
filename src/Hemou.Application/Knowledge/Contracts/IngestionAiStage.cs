@@ -1,4 +1,4 @@
-namespace Hemou.Application.Knowledge;
+namespace Hemou.Application.Knowledge.Contracts;
 
 public enum IngestionAiStage
 {

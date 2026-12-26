@@ -4,7 +4,9 @@ namespace Hemou.Infrastructure.Ai;
 
 public sealed class OpenAiEmbeddingAdapter(
     HttpClient httpClient,
-    AiProviderOptions options) : IEmbeddingGenerator<string, Embedding<float>>
+    AiProviderOptions options,
+    string? authScheme = null,
+    string? authHeaderName = null) : IEmbeddingGenerator<string, Embedding<float>>
 {
     public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
         IEnumerable<string> values,
@@ -21,7 +23,9 @@ public sealed class OpenAiEmbeddingAdapter(
             options.EmbeddingDimensions,
             values,
             TimeSpan.FromSeconds(options.RequestTimeoutSeconds),
-            cancellationToken);
+            cancellationToken,
+            authScheme,
+            authHeaderName);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>
