@@ -1,7 +1,7 @@
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { AdminJobDto, AdminJobsResponse } from '../../features/admin/admin.models';
 import { DataSubjectRequestResponse } from '../../features/privacy/data-subject-requests.models';
 import { ApprovalDetailDto, DecideApprovalOutcomeDto, WorkflowRunDto } from '../approvals/approval.models';
@@ -753,5 +753,30 @@ describe('demoBackendInterceptor & DemoStateService', () => {
     expect(csvText).toContain('"Comma,Action"');
     expect(csvText).toContain(`"'+line1\n""line2"""`);
     expect(csvText).toContain(`'@SUM(A1:A2)`);
+  });
+
+  it('returns 404/409 for missing docs, invalid DSR exports, and mismatched snapshot commits', async () => {
+    await expect(
+      firstValueFrom(http.get('/api/knowledge/documents/missing-doc-id/chunks')),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      firstValueFrom(http.get('/api/knowledge/documents/missing-doc-id/download', { responseType: 'blob' })),
+    ).rejects.toMatchObject({ status: 404 });
+
+    await expect(
+      firstValueFrom(http.get('/api/privacy/data-subject-requests/missing-dsr-id/export', { responseType: 'blob' })),
+    ).rejects.toMatchObject({ status: 404 });
+    const delDsr = await firstValueFrom(
+      http.post<DataSubjectRequestResponse>('/api/privacy/data-subject-requests', {
+        type: 'Delete',
+        subjectId: 'alex.rivera@hemou.demo',
+        reason: 'export-guard-test',
+      }),
+    );
+    await expect(
+      firstValueFrom(http.get(`/api/privacy/data-subject-requests/${delDsr.id}/export`, { responseType: 'blob' })),
+    ).rejects.toMatchObject({ status: 409 });
+
+    expect(state.getCodeSnapshot('order-service', '0000000000000000000000000000000000000000', 'OrderService.csproj')).toBeNull();
   });
 });

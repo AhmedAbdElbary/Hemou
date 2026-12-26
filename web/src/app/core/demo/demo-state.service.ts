@@ -1149,13 +1149,7 @@ export class DemoStateService {
   }
 
   getCodeSnapshot(repo: string, commit: string, relativePath: string): CodeSnapshotDto | null {
-    const exact = this.code.snapshots[`${repo}/${commit}/${relativePath}`];
-    if (exact) return exact;
-    return (
-      Object.values(this.code.snapshots).find(
-        (s) => s.repositoryName === repo && s.relativePath === relativePath,
-      ) ?? null
-    );
+    return this.code.snapshots[`${repo}/${commit}/${relativePath}`] ?? null;
   }
 
   // --- Audit, Evaluation, Privacy DSR ---
@@ -1468,14 +1462,16 @@ export class DemoStateService {
     return dsr;
   }
 
-  downloadDsrExportBlob(id: string): Blob {
+  downloadDsrExportBlob(id: string): Blob | null {
+    const dsr = this.getDsr(id);
+    if (!dsr || dsr.type !== 'Export' || dsr.status !== 'Completed') {
+      return null;
+    }
     const cached = this.dsrExports.get(id);
     if (cached) {
       return new Blob([cached], { type: 'application/json;charset=utf-8' });
     }
-    const dsr = this.getDsr(id);
-    const subjectId = dsr?.subjectId ?? DEMO_USER.subject;
-    return new Blob([this.buildDsrExportJson(id, subjectId)], {
+    return new Blob([this.buildDsrExportJson(id, dsr.subjectId)], {
       type: 'application/json;charset=utf-8',
     });
   }

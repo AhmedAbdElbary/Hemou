@@ -100,9 +100,11 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
       return preview ? ok(preview) : notFound(path);
     }
     if (sub === 'chunks') {
+      if (!state.getDocument(id)) return notFound(path);
       return ok(state.getDocumentChunks(id));
     }
     if (sub === 'download') {
+      if (!state.getDocument(id)) return notFound(path);
       return req.responseType === 'arraybuffer'
         ? ok(state.downloadDocumentArrayBuffer(id))
         : ok(state.downloadDocumentBlob(id));
@@ -339,7 +341,18 @@ export const demoBackendInterceptor: HttpInterceptorFn = (req, next) => {
   if (dsrMatch && method === 'GET') {
     const id = decodeURIComponent(dsrMatch[1]);
     if (dsrMatch[2] === 'export') {
-      return ok(state.downloadDsrExportBlob(id));
+      const dsr = state.getDsr(id);
+      if (!dsr) return notFound(path);
+      if (dsr.type !== 'Export' || dsr.status !== 'Completed') {
+        return problem(
+          409,
+          'Conflict',
+          'Export blob is only available for completed Export data subject requests.',
+          path,
+        );
+      }
+      const blob = state.downloadDsrExportBlob(id);
+      return blob ? ok(blob) : notFound(path);
     }
     const dsr = state.getDsr(id);
     return dsr ? ok(dsr) : notFound(path);
