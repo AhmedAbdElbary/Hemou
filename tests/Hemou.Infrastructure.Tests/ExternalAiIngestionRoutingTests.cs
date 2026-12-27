@@ -647,6 +647,42 @@ public sealed class ExternalAiIngestionRoutingTests
         Assert.Equal(0, handler.CallCount);
     }
 
+    [Fact]
+    public async Task ExternalOllamaProvider_EmbeddingAndExtraction_UseSsrfProtectedNamedHttpClient()
+    {
+        var handler = new RecordingHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                req.RequestUri!.AbsolutePath == "/api/embed"
+                    ? JsonSerializer.Serialize(new { model = "embed-1", embeddings = new[] { new[] { 1f, 0f, 0f, 0f } } })
+                    : JsonSerializer.Serialize(new { model = "llama3", created_at = "2026-01-01T00:00:00Z", message = new { role = "assistant", content = "ok" }, done = true }),
+                Encoding.UTF8,
+                "application/json")
+        });
+        var factory = new NamedRecordingHttpClientFactory(handler);
+        var baseSnapshot = CreateSnapshot(true, DataClassification.Public, 4, 4, "env:HEMOU_UNUSED", providerKind: "Ollama", authScheme: "none");
+        var snapshot = baseSnapshot with { Sources = [baseSnapshot.Sources[0] with { PiiRedactionBeforeExternal = false }] };
+        var router = new IngestionAiProviderRouter(
+            new StaticSnapshotProvider(snapshot),
+            new ExternalAiEgressPolicy(),
+            new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
+            new SecretReferenceResolver(Options.Create(new SecretOptions())),
+            factory,
+            Options.Create(new AiProviderOptions { Provider = "Ollama", Endpoint = "http://127.0.0.1:11434", EmbeddingDimensions = 4 }),
+            Options.Create(new OcrOptions()),
+            new CountingLocalEmbeddingGenerator(4));
+
+        var embeddings = await (await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1")).GenerateAsync(["pump"]);
+        var chat = (await router.ResolveExtractionChatClientAsync("prof-1", "src-1"))!;
+        var response = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "Extract")]);
+
+        Assert.Equal(4, embeddings[0].Vector.Length);
+        Assert.Equal("ok", response.Text);
+        Assert.Equal(2, handler.CallCount);
+        Assert.All(handler.Requests, r => Assert.Equal("api.example.com", r.RequestUri!.Host));
+        Assert.Equal([ExternalAiHttpClientFactory.ClientName, ExternalAiHttpClientFactory.ClientName], factory.Names);
+    }
+
     private static AdminConfigurationSnapshot CreateUnboundSnapshot(bool allowEgress, DataClassification classification) =>
         new(
             1,
@@ -728,6 +764,17 @@ public sealed class ExternalAiIngestionRoutingTests
             resiliencePipelines: pipelines,
             scopeFactory: scopeFactory,
             auditObserver: audits is null ? null : a => audits.Add(a));
+    }
+
+    private sealed class NamedRecordingHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public List<string> Names { get; } = [];
+
+        public HttpClient CreateClient(string name)
+        {
+            Names.Add(name);
+            return new HttpClient(handler, disposeHandler: false);
+        }
     }
 
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
