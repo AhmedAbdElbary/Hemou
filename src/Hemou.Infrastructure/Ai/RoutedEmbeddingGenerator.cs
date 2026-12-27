@@ -13,61 +13,54 @@ internal sealed class RoutedEmbeddingGenerator(
     string sourceName,
     Guid? documentId,
     ResiliencePipeline pipeline,
-    Action<ExternalAiIngestionAuditedV1> auditSink) : IEmbeddingGenerator<string, Embedding<float>>
+    Func<ExternalAiIngestionAuditedV1, CancellationToken, Task> auditSink) : IEmbeddingGenerator<string, Embedding<float>>
 {
     public async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
         IEnumerable<string> values,
         EmbeddingGenerationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        var inputs = values.ToArray();
+
+        // Durable pre-egress audit: if it cannot be persisted, no external request is made.
+        await auditSink(
+            ExternalAiIngestionAudits.Create(provider, IngestionAiStage.Embedding, sourceName, documentId, "Allowed", null),
+            cancellationToken);
+
         var sw = Stopwatch.StartNew();
+        GeneratedEmbeddings<Embedding<float>> result;
         try
         {
-            var result = await pipeline.ExecuteAsync(async ct =>
+            result = await pipeline.ExecuteAsync(async ct =>
             {
                 var inner = innerFactory();
-                return await inner.GenerateAsync(values, options, ct);
+                return await inner.GenerateAsync(inputs, options, ct);
             }, cancellationToken);
-
-            sw.Stop();
-            auditSink(new ExternalAiIngestionAuditedV1(
-                Guid.NewGuid(),
-                DateTimeOffset.UtcNow,
-                Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D"),
-                provider.Id,
-                provider.Provider,
-                provider.Model,
-                IngestionAiStage.Embedding.ToString(),
-                sourceName,
-                documentId,
-                result.Usage?.InputTokenCount,
-                result.Usage?.OutputTokenCount,
-                sw.ElapsedMilliseconds,
-                "Allowed",
-                null));
-
-            return result;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             sw.Stop();
-            auditSink(new ExternalAiIngestionAuditedV1(
-                Guid.NewGuid(),
-                DateTimeOffset.UtcNow,
-                Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D"),
-                provider.Id,
-                provider.Provider,
-                provider.Model,
-                IngestionAiStage.Embedding.ToString(),
-                sourceName,
-                documentId,
-                null,
-                null,
-                sw.ElapsedMilliseconds,
-                "Failed",
-                ex.GetType().Name));
+            await auditSink(
+                ExternalAiIngestionAudits.Create(provider, IngestionAiStage.Embedding, sourceName, documentId, "Failed", ex.GetType().Name, latencyMs: sw.ElapsedMilliseconds),
+                CancellationToken.None);
             throw;
         }
+
+        sw.Stop();
+        await auditSink(
+            ExternalAiIngestionAudits.Create(
+                provider,
+                IngestionAiStage.Embedding,
+                sourceName,
+                documentId,
+                "Succeeded",
+                null,
+                result.Usage?.InputTokenCount,
+                result.Usage?.OutputTokenCount,
+                sw.ElapsedMilliseconds),
+            CancellationToken.None);
+
+        return result;
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>

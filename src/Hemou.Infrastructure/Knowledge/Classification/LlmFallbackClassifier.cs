@@ -28,7 +28,7 @@ public sealed class LlmFallbackClassifier(
         var opts = options.Value;
         var ctx = IngestionAiContext.Current;
         var activeClient = router is not null && ctx is not null
-            ? router.ResolveExtractionChatClient(ctx.ProfileName, ctx.SourceName, ctx.DocumentId)
+            ? await router.ResolveExtractionChatClientAsync(ctx.ProfileName, ctx.SourceName, ctx.DocumentId, cancellationToken)
             : chatClient;
 
         if (!opts.EnableLlmFallback || activeClient is null)

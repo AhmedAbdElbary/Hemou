@@ -25,7 +25,7 @@ public sealed class BatchEmbeddingService(
         var profile = profileProvider.Get(profileName);
         var ctx = IngestionAiContext.Current;
         var activeGenerator = router is not null && ctx is not null
-            ? router.ResolveEmbeddingGenerator(profileName, ctx.SourceName, ctx.DocumentId)
+            ? await router.ResolveEmbeddingGeneratorAsync(profileName, ctx.SourceName, ctx.DocumentId, cancellationToken)
             : embeddingGenerator;
 
         var batchSize = batchOptions.Value.EmbeddingBatchSize;

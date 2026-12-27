@@ -5,18 +5,21 @@ namespace Hemou.Infrastructure.Ai;
 
 public interface IIngestionAiProviderRouter
 {
-    IEmbeddingGenerator<string, Embedding<float>> ResolveEmbeddingGenerator(
+    ValueTask<IEmbeddingGenerator<string, Embedding<float>>> ResolveEmbeddingGeneratorAsync(
         string? profileName,
         string? sourceName,
-        Guid? documentId = null);
+        Guid? documentId = null,
+        CancellationToken cancellationToken = default);
 
-    IChatClient? ResolveExtractionChatClient(
+    ValueTask<IChatClient?> ResolveExtractionChatClientAsync(
         string? profileName,
         string? sourceName,
-        Guid? documentId = null);
+        Guid? documentId = null,
+        CancellationToken cancellationToken = default);
 
-    IOcrService ResolveOcrService(
+    ValueTask<IOcrService> ResolveOcrServiceAsync(
         string? profileName,
         string? sourceName,
-        Guid? documentId = null);
+        Guid? documentId = null,
+        CancellationToken cancellationToken = default);
 }

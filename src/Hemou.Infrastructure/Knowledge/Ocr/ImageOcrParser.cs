@@ -55,7 +55,7 @@ public sealed class ImageOcrParser(
 
         var ctx = IngestionAiContext.Current;
         var activeOcr = router is not null && ctx is not null
-            ? router.ResolveOcrService(ctx.ProfileName, ctx.SourceName, ctx.DocumentId)
+            ? await router.ResolveOcrServiceAsync(ctx.ProfileName, ctx.SourceName, ctx.DocumentId, cancellationToken)
             : ocrService;
 
         if (!activeOcr.IsEnabled)

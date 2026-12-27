@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -10,10 +11,13 @@ using Hemou.Application.Security;
 using Hemou.Domain.Knowledge;
 using Hemou.Infrastructure.Ai;
 using Hemou.Infrastructure.Knowledge.Ocr;
+using Hemou.Infrastructure.Outbox;
+using Hemou.Infrastructure.Persistence;
 using Hemou.Infrastructure.Resilience;
 using Hemou.Infrastructure.Retrieval;
 using Hemou.Infrastructure.Security;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -48,7 +52,7 @@ public sealed class ExternalAiIngestionRoutingTests
             var router = CreateRouter(snapshot, fakeHandler, localEmbedder, globalDims: 1024, audits: audits);
 
             // Matching dimensions -> falls back to local with 0 external HTTP calls
-            var gen = router.ResolveEmbeddingGenerator("prof-1", "src-1");
+            var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
             var res = await gen.GenerateAsync(["test"]);
             Assert.Single(res);
             Assert.Equal(0, fakeHandler.CallCount);
@@ -57,7 +61,7 @@ public sealed class ExternalAiIngestionRoutingTests
 
             // Mismatched dimensions -> fails closed (Deny) with 0 external HTTP calls and 0 local calls
             var mismatchedRouter = CreateRouter(snapshot, fakeHandler, localEmbedder, globalDims: 768, audits: audits);
-            Assert.Throws<InvalidOperationException>(() => mismatchedRouter.ResolveEmbeddingGenerator("prof-1", "src-1"));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await mismatchedRouter.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
             Assert.Equal(0, fakeHandler.CallCount);
             Assert.Contains(audits, a => a.Outcome == "Denied");
         }
@@ -122,12 +126,12 @@ public sealed class ExternalAiIngestionRoutingTests
             var audits = new List<ExternalAiIngestionAuditedV1>();
             var router = CreateRouter(snapshot, fakeHandler, new CountingLocalEmbeddingGenerator(4), globalDims: 4, audits: audits);
 
-            var gen = router.ResolveEmbeddingGenerator("prof-1", "src-1");
+            var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
             var embResult = await gen.GenerateAsync(["pump P-101"]);
             Assert.Single(embResult);
             Assert.Equal(4, embResult[0].Vector.Length);
 
-            var chat = router.ResolveExtractionChatClient("prof-1", "src-1")!;
+            var chat = (await router.ResolveExtractionChatClientAsync("prof-1", "src-1"))!;
             var chatResult = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "Extract tag")]);
             Assert.Contains("P-101", chatResult.Text);
 
@@ -179,7 +183,7 @@ public sealed class ExternalAiIngestionRoutingTests
             var audits = new List<ExternalAiIngestionAuditedV1>();
             var router = CreateRouter(snapshot, fakeHandler, new CountingLocalEmbeddingGenerator(1024), globalDims: 1024, audits: audits);
 
-            var ocr = router.ResolveOcrService("prof-1", "src-1");
+            var ocr = await router.ResolveOcrServiceAsync("prof-1", "src-1");
             await using var ms = new MemoryStream([1, 2, 3, 4]);
             var result = await ocr.RecognizeAsync(ms, new OcrRequest("scan.png", "image/png", 1, null));
 
@@ -232,7 +236,7 @@ public sealed class ExternalAiIngestionRoutingTests
             }));
 
             var router = CreateRouter(snapshot, retryHandler, new CountingLocalEmbeddingGenerator(4), 4, pipelines: pipelines);
-            var gen = router.ResolveEmbeddingGenerator("prof-1", "src-1");
+            var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
             var ok = await gen.GenerateAsync(["retry-test"]);
             Assert.Single(ok);
             Assert.Equal(2, attempt);
@@ -253,7 +257,7 @@ public sealed class ExternalAiIngestionRoutingTests
                     RequestTimeoutSeconds = 10
                 })));
 
-            var failGen = failRouter.ResolveEmbeddingGenerator("prof-1", "src-1");
+            var failGen = await failRouter.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
             for (var i = 0; i < 3; i++)
                 await Assert.ThrowsAsync<HttpRequestException>(() => failGen.GenerateAsync(["fail"]));
 
@@ -304,6 +308,96 @@ public sealed class ExternalAiIngestionRoutingTests
         }
     }
 
+    [Fact]
+    public async Task AuditPersistenceFailure_BeforeEgress_SendsZeroExternalRequests_AndFailsCall()
+    {
+        const string envVar = "HEMOU_TEST_AUDIT_FAIL_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-audit-fail");
+        try
+        {
+            var fakeHandler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+            var snapshot = CreateSnapshot(true, DataClassification.Public, 4, 4, $"env:{envVar}");
+            var services = new ServiceCollection();
+            services.AddSingleton<IDbConnectionFactory, ThrowingConnectionFactory>();
+            services.AddScoped<ScopedIntegrationEventOutbox>();
+            await using var provider = services.BuildServiceProvider();
+
+            var router = CreateRouter(
+                snapshot,
+                fakeHandler,
+                new CountingLocalEmbeddingGenerator(4),
+                4,
+                scopeFactory: provider.GetRequiredService<IServiceScopeFactory>());
+
+            var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => gen.GenerateAsync(["hello"]));
+            Assert.Contains("audit", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+            var chat = (await router.ResolveExtractionChatClientAsync("prof-1", "src-1"))!;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "x")]));
+            Assert.Equal(0, fakeHandler.CallCount);
+
+            // Denied decisions must also be durably recorded; persistence failure fails closed.
+            var deniedRouter = CreateRouter(
+                CreateSnapshot(false, DataClassification.Confidential, 1024, 1024, $"env:{envVar}"),
+                fakeHandler,
+                new CountingLocalEmbeddingGenerator(768),
+                768,
+                scopeFactory: provider.GetRequiredService<IServiceScopeFactory>());
+            var deniedEx = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await deniedRouter.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
+            Assert.Contains("audit", deniedEx.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, fakeHandler.CallCount);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task AuditPersistenceFailure_AfterEgress_PropagatesInsteadOfBeingSwallowed()
+    {
+        const string envVar = "HEMOU_TEST_POST_AUDIT_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-post-audit");
+        try
+        {
+            var fakeHandler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(new { model = "embed-1", data = new[] { new { index = 0, embedding = new[] { 1f, 0f, 0f, 0f } } } }),
+                    Encoding.UTF8,
+                    "application/json")
+            });
+            var snapshot = CreateSnapshot(true, DataClassification.Public, 4, 4, $"env:{envVar}");
+            var audits = new List<ExternalAiIngestionAuditedV1>();
+            var router = new IngestionAiProviderRouter(
+                new StaticSnapshotProvider(snapshot),
+                new ExternalAiEgressPolicy(),
+                new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
+                new SecretReferenceResolver(Options.Create(new SecretOptions())),
+                new SingleHttpClientFactory(new HttpClient(fakeHandler)),
+                Options.Create(new AiProviderOptions { Provider = "Ollama", ChatProvider = "Ollama", Endpoint = "http://127.0.0.1:11434", EmbeddingDimensions = 4 }),
+                Options.Create(new OcrOptions { Enabled = true }),
+                new CountingLocalEmbeddingGenerator(4),
+                auditObserver: a =>
+                {
+                    audits.Add(a);
+                    if (a.Outcome == "Succeeded")
+                        throw new InvalidOperationException("post-egress audit store unavailable");
+                });
+
+            var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => gen.GenerateAsync(["hello"]));
+            Assert.Equal(1, fakeHandler.CallCount);
+            Assert.Equal(["Allowed", "Succeeded"], audits.Select(a => a.Outcome));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
     private static AdminConfigurationSnapshot CreateSnapshot(
         bool allowEgress,
         DataClassification classification,
@@ -332,7 +426,8 @@ public sealed class ExternalAiIngestionRoutingTests
         IEmbeddingGenerator<string, Embedding<float>> localEmbedder,
         int globalDims,
         List<ExternalAiIngestionAuditedV1>? audits = null,
-        HemouResiliencePipelines? pipelines = null)
+        HemouResiliencePipelines? pipelines = null,
+        IServiceScopeFactory? scopeFactory = null)
     {
         return new IngestionAiProviderRouter(
             new StaticSnapshotProvider(snapshot),
@@ -351,6 +446,7 @@ public sealed class ExternalAiIngestionRoutingTests
             Options.Create(new OcrOptions { Enabled = true }),
             localEmbedder,
             resiliencePipelines: pipelines,
+            scopeFactory: scopeFactory,
             auditObserver: audits is null ? null : a => audits.Add(a));
     }
 
@@ -365,6 +461,12 @@ public sealed class ExternalAiIngestionRoutingTests
             Requests.Add(request);
             return Task.FromResult(responder(request));
         }
+    }
+
+    private sealed class ThrowingConnectionFactory : IDbConnectionFactory
+    {
+        public Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("audit database unavailable");
     }
 
     private sealed class SingleHttpClientFactory(HttpClient client) : IHttpClientFactory

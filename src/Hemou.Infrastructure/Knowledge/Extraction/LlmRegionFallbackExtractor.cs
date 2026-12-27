@@ -29,7 +29,7 @@ public sealed partial class LlmRegionFallbackExtractor(
     {
         var ctx = IngestionAiContext.Current;
         var activeClient = router is not null && ctx is not null
-            ? router.ResolveExtractionChatClient(ctx.ProfileName, ctx.SourceName, ctx.DocumentId)
+            ? await router.ResolveExtractionChatClientAsync(ctx.ProfileName, ctx.SourceName, ctx.DocumentId, cancellationToken)
             : chatClient;
 
         if (!options.EnableLlmFallback || activeClient is null)

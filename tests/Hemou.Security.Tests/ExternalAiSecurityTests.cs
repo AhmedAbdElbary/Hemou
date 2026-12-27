@@ -239,7 +239,7 @@ public sealed class ExternalAiSecurityTests
                 logger: loggerFactory.CreateLogger<IngestionAiProviderRouter>(),
                 auditObserver: a => audits.Add(a));
 
-            var gen = router.ResolveEmbeddingGenerator("p1", "pub-src", Guid.NewGuid());
+            var gen = await router.ResolveEmbeddingGeneratorAsync("p1", "pub-src", Guid.NewGuid());
             var ex = await Assert.ThrowsAsync<HttpRequestException>(() => gen.GenerateAsync(["hello"]));
             for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
                 Assert.DoesNotContain(sentinel, cur.Message, StringComparison.Ordinal);

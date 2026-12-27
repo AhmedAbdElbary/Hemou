@@ -37,10 +37,11 @@ public sealed class IngestionAiProviderRouter(
 {
     private readonly ConcurrentDictionary<(string ProviderId, long Version), ResiliencePipeline> _pipelineCache = new();
 
-    public IEmbeddingGenerator<string, Embedding<float>> ResolveEmbeddingGenerator(
+    public async ValueTask<IEmbeddingGenerator<string, Embedding<float>>> ResolveEmbeddingGeneratorAsync(
         string? profileName,
         string? sourceName,
-        Guid? documentId = null)
+        Guid? documentId = null,
+        CancellationToken cancellationToken = default)
     {
         if (snapshotProvider is null || string.IsNullOrWhiteSpace(profileName) || string.IsNullOrWhiteSpace(sourceName))
             return globalEmbeddingGenerator;
@@ -66,14 +67,14 @@ public sealed class IngestionAiProviderRouter(
 
         if (decision.Kind == ExternalAiEgressDecisionKind.Deny)
         {
-            EmitAuditSync(CreateDecisionAudit(provider, IngestionAiStage.Embedding, sourceName, documentId, "Denied", decision.Reason));
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Embedding, sourceName, documentId, "Denied", decision.Reason), cancellationToken);
             throw new InvalidOperationException(
                 $"External AI egress denied for source '{sourceName}' at stage 'Embedding': {decision.Reason}");
         }
 
         if (decision.Kind == ExternalAiEgressDecisionKind.FallbackLocal)
         {
-            EmitAuditSync(CreateDecisionAudit(provider, IngestionAiStage.Embedding, sourceName, documentId, "FallbackLocal", decision.Reason));
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Embedding, sourceName, documentId, "FallbackLocal", decision.Reason), cancellationToken);
             return globalEmbeddingGenerator;
         }
 
@@ -87,13 +88,14 @@ public sealed class IngestionAiProviderRouter(
             sourceName,
             documentId,
             pipeline,
-            EmitAuditSync);
+            EmitAuditAsync);
     }
 
-    public IChatClient? ResolveExtractionChatClient(
+    public async ValueTask<IChatClient?> ResolveExtractionChatClientAsync(
         string? profileName,
         string? sourceName,
-        Guid? documentId = null)
+        Guid? documentId = null,
+        CancellationToken cancellationToken = default)
     {
         if (snapshotProvider is null || string.IsNullOrWhiteSpace(profileName) || string.IsNullOrWhiteSpace(sourceName))
             return globalChatClient;
@@ -117,14 +119,14 @@ public sealed class IngestionAiProviderRouter(
 
         if (decision.Kind == ExternalAiEgressDecisionKind.Deny)
         {
-            EmitAuditSync(CreateDecisionAudit(provider, IngestionAiStage.Extraction, sourceName, documentId, "Denied", decision.Reason));
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Extraction, sourceName, documentId, "Denied", decision.Reason), cancellationToken);
             throw new InvalidOperationException(
                 $"External AI egress denied for source '{sourceName}' at stage 'Extraction': {decision.Reason}");
         }
 
         if (decision.Kind == ExternalAiEgressDecisionKind.FallbackLocal)
         {
-            EmitAuditSync(CreateDecisionAudit(provider, IngestionAiStage.Extraction, sourceName, documentId, "FallbackLocal", decision.Reason));
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Extraction, sourceName, documentId, "FallbackLocal", decision.Reason), cancellationToken);
             return globalChatClient;
         }
 
@@ -139,13 +141,14 @@ public sealed class IngestionAiProviderRouter(
             documentId,
             pipeline,
             redactor,
-            EmitAuditSync);
+            EmitAuditAsync);
     }
 
-    public IOcrService ResolveOcrService(
+    public async ValueTask<IOcrService> ResolveOcrServiceAsync(
         string? profileName,
         string? sourceName,
-        Guid? documentId = null)
+        Guid? documentId = null,
+        CancellationToken cancellationToken = default)
     {
         if (snapshotProvider is null || string.IsNullOrWhiteSpace(profileName) || string.IsNullOrWhiteSpace(sourceName))
             return globalOcrService ?? throw new InvalidOperationException("No OCR service is registered.");
@@ -168,14 +171,14 @@ public sealed class IngestionAiProviderRouter(
 
         if (decision.Kind == ExternalAiEgressDecisionKind.Deny)
         {
-            EmitAuditSync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName, documentId, "Denied", decision.Reason));
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName, documentId, "Denied", decision.Reason), cancellationToken);
             throw new InvalidOperationException(
                 $"External AI egress denied for source '{sourceName}' at stage 'Ocr': {decision.Reason}");
         }
 
         if (decision.Kind == ExternalAiEgressDecisionKind.FallbackLocal)
         {
-            EmitAuditSync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName, documentId, "FallbackLocal", decision.Reason));
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName, documentId, "FallbackLocal", decision.Reason), cancellationToken);
             return globalOcrService!;
         }
 
@@ -190,7 +193,7 @@ public sealed class IngestionAiProviderRouter(
             sourceName,
             documentId,
             pipeline,
-            EmitAuditSync);
+            EmitAuditAsync);
     }
 
     private IEmbeddingGenerator<string, Embedding<float>> CreateEmbeddingGenerator(
@@ -284,7 +287,8 @@ public sealed class IngestionAiProviderRouter(
         };
     }
 
-    private void EmitAuditSync(ExternalAiIngestionAuditedV1 evt)
+    // Audit persistence failures are never swallowed: callers fail closed before (or the ingestion step after) egress.
+    private async Task EmitAuditAsync(ExternalAiIngestionAuditedV1 evt, CancellationToken cancellationToken)
     {
         auditObserver?.Invoke(evt);
         if (scopeFactory is null)
@@ -292,14 +296,15 @@ public sealed class IngestionAiProviderRouter(
 
         try
         {
-            using var scope = scopeFactory.CreateScope();
-            var outbox = scope.ServiceProvider.GetService<ScopedIntegrationEventOutbox>();
-            if (outbox is not null)
-                outbox.PersistImmediateAsync(evt, CancellationToken.None).GetAwaiter().GetResult();
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var outbox = scope.ServiceProvider.GetService<ScopedIntegrationEventOutbox>()
+                ?? throw new InvalidOperationException("ScopedIntegrationEventOutbox is not registered; external AI audit cannot be persisted.");
+            await outbox.PersistImmediateAsync(evt, cancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger?.LogWarning(ex, "Failed to persist ExternalAiIngestionAuditedV1 for provider {ProviderId}.", evt.ProviderId);
+            logger?.LogError(ex, "Failed to persist ExternalAiIngestionAuditedV1 for provider {ProviderId}; failing closed.", evt.ProviderId);
+            throw new InvalidOperationException("External AI ingestion audit could not be persisted; the AI call was not allowed to proceed or complete.", ex);
         }
     }
 

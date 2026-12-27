@@ -13,7 +13,7 @@ internal sealed class RoutedOcrService(
     string sourceName,
     Guid? documentId,
     ResiliencePipeline pipeline,
-    Action<ExternalAiIngestionAuditedV1> auditSink) : IOcrService
+    Func<ExternalAiIngestionAuditedV1, CancellationToken, Task> auditSink) : IOcrService
 {
     public bool IsEnabled => inner.IsEnabled;
 
@@ -30,53 +30,42 @@ internal sealed class RoutedOcrService(
             buffered = ms.ToArray();
         }
 
+        // Durable pre-egress audit: if it cannot be persisted, no external request is made.
+        await auditSink(
+            ExternalAiIngestionAudits.Create(provider, IngestionAiStage.Ocr, sourceName, documentId, "Allowed", null),
+            cancellationToken);
+
         var sw = Stopwatch.StartNew();
+        OcrResult result;
         try
         {
-            var result = await pipeline.ExecuteAsync(async ct =>
+            result = await pipeline.ExecuteAsync(async ct =>
             {
                 await using var attemptStream = new MemoryStream(buffered, writable: false);
                 return await inner.RecognizeAsync(attemptStream, request, ct);
             }, cancellationToken);
-
-            sw.Stop();
-            auditSink(new ExternalAiIngestionAuditedV1(
-                Guid.NewGuid(),
-                DateTimeOffset.UtcNow,
-                Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D"),
-                provider.Id,
-                provider.Provider,
-                provider.Model,
-                IngestionAiStage.Ocr.ToString(),
-                sourceName,
-                documentId,
-                null,
-                null,
-                sw.ElapsedMilliseconds,
-                result.Succeeded ? "Allowed" : "Failed",
-                result.Succeeded ? null : "ocr_failed"));
-
-            return result;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             sw.Stop();
-            auditSink(new ExternalAiIngestionAuditedV1(
-                Guid.NewGuid(),
-                DateTimeOffset.UtcNow,
-                Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D"),
-                provider.Id,
-                provider.Provider,
-                provider.Model,
-                IngestionAiStage.Ocr.ToString(),
-                sourceName,
-                documentId,
-                null,
-                null,
-                sw.ElapsedMilliseconds,
-                "Failed",
-                ex.GetType().Name));
+            await auditSink(
+                ExternalAiIngestionAudits.Create(provider, IngestionAiStage.Ocr, sourceName, documentId, "Failed", ex.GetType().Name, latencyMs: sw.ElapsedMilliseconds),
+                CancellationToken.None);
             throw;
         }
+
+        sw.Stop();
+        await auditSink(
+            ExternalAiIngestionAudits.Create(
+                provider,
+                IngestionAiStage.Ocr,
+                sourceName,
+                documentId,
+                result.Succeeded ? "Succeeded" : "Failed",
+                result.Succeeded ? null : "ocr_failed",
+                latencyMs: sw.ElapsedMilliseconds),
+            CancellationToken.None);
+
+        return result;
     }
 }
