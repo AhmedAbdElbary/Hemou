@@ -4,6 +4,8 @@
 
 Hemou is a self-hostable enterprise AI application, not a second evaluation platform. Use one public drawing change to demonstrate three outcomes: retries leave one correct revision indexed, an answer points to the right region, and an operator can detect and recover stalled work. Measure the change independently through EvalGate **before** enabling visual retrieval.
 
+**Execution guide:** [Phase I](#phase-i-evalgate-integration-first) · [Phase A](#phase-a-distributed-delivery-and-caching) · [Phase B](#phase-b-multimodal-engineering-evidence) · [Phase C](#phase-c-optional-azure-and-service-objectives) · [Developer lanes and issue links](#four-developer-schedule) · [Owner decisions](#open-decisions)
+
 ## Who needs what
 
 | User | Scenario | Observable outcome |
@@ -181,9 +183,23 @@ Keep existing pins unless a change is necessary. New components are **candidates
 
 IDs are stable. `App`, `Infra` and `API` abbreviate `src/Hemou.Application`, `src/Hemou.Infrastructure` and `src/Hemou.Api`. Each owner also owns matching tests and docs. S/M/L are relative scope, not commitments. `[]` means no internal prerequisite or scheduled peer. External decisions are listed separately; a peer is not a prerequisite.
 
+The 19 steps below are split into **37 implementation tickets**. Each diagram uses GitHub issue numbers. Read arrows from blocker to dependent; **all** incoming prerequisites must clear. Dashed arrows are owner approvals or the integration-first review checkpoint, not runtime dependencies. Repeated nodes are handoffs, not extra tickets. Use the [linked schedule](#four-developer-schedule) to open an issue for its full `HM-P…-S…-T…` ID, scope and acceptance criteria.
+
 ### Phase I: EvalGate integration first
 
 **Exit:** exact draft fixtures pass through Caddy, a trusted check shows failure and repair, and a pre-B archive exists. Mocks can unblock development, not close the phase.
+
+```mermaid
+flowchart TD
+  t62["#62 Q2: contract and labels"] -.-> t69["#69 Freeze replay kit"]
+  t69 --> t64["#64 Revision filters and limits"]
+  t69 --> t67["#67 HTTP routes and Caddy"]
+  t64 --> t68["#68 Packed evidence and usage"]
+  t68 --> t66["#66 Real ingress integration"]
+  t67 --> t66
+  t66 --> t65["#65 Fail, repair and freeze baseline"]
+  t61["#61 Q1: trusted runner and release"] -.-> t65
+```
 
 | ID / title | Inputs to deliverables | Testable acceptance | Owner / conflict | Size / skill | depends_on | parallelizable_with |
 |---|---|---|---|---|---|---|
@@ -196,9 +212,24 @@ IDs are stable. `App`, `Infra` and `API` abbreviate `src/Hemou.Application`, `sr
 
 **Exit:** two replicas survive broker, cache and process failures with one committed projection and a valid audit chain. Default Compose still works.
 
+```mermaid
+flowchart TD
+  t65["#65 Baseline approved"] -.-> t77["#77 Transport and cache contracts"]
+  t77 --> t74["#74 Atomic job and event"]
+  t77 --> t73["#73 Revocation-safe cache"]
+  t60["#60 Q3: dependency licenses"] -.-> t74
+  t60 -.-> t73
+  t74 --> t70["#70 Confirmed RabbitMQ relay"]
+  t70 --> t76["#76 Receipts and replay"]
+  t73 --> t75["#75 Advisory leases"]
+  t76 --> t71["#71 Runtime role wiring"]
+  t75 --> t71
+  t71 --> t72["#72 Two-worker recovery"]
+```
+
 | ID / title | Inputs to deliverables | Testable acceptance | Owner / conflict | Size / skill | depends_on | parallelizable_with |
 |---|---|---|---|---|---|---|
-| HM-PA-S01 Define transport seams | ADRs 0005/0010 + Q3 to event schema, fake relay, cache/lease interfaces and delivery matrix | All job kinds round-trip without sensitive content; disabled transport retains local wake. | App Knowledge contracts and transport ADR | S / .NET architecture | [] | [HM-PB-S01, HM-PC-S01, HM-PC-S02] |
+| HM-PA-S01 Define transport seams | ADRs 0005/0010 to event schema, fake relay, cache/lease interfaces and delivery matrix; Q3 gates adoption | All job kinds round-trip without sensitive content; disabled transport retains local wake. | App Knowledge contracts and transport ADR | S / .NET architecture | [] | [HM-PB-S01, HM-PC-S01, HM-PC-S02] |
 | HM-PA-S02 Relay to RabbitMQ | Event fixtures to transactional producers, relay, receipts, retry, quarantine, replay and approved overlay | Rollback sends nothing on each producer; wake follows commit; crash after publish does not duplicate work; poison replay audited. | Infra Outbox/Knowledge, App job creation paths, own DbUp script; preserve audit consumers | L / messaging | [HM-PA-S01] | [HM-PA-S03, HM-PB-S02, HM-PB-S03, HM-PC-S03] |
 | HM-PA-S03 Add Redis tier | Cache fixtures to optional exact retrieval/embedding caches, conditional leases and fallback | Cross-node revocation invalidates hits; expired owner cannot release successor; outage recomputes without stale results. | Infra Caching/Backplane and approved overlay; no shared worker edits | M / Redis | [HM-PA-S01] | [HM-PA-S02, HM-PB-S02, HM-PB-S03, HM-PC-S03] |
 | HM-PA-S04 Exercise recovery | Relay + cache to registration, two-worker matrix, drain and rollback report | Kill lease holder, reclaim, verify projection and audit chain; polling drains backlog offline; feature-off smoke passes. | Infra ingestion composition, `scripts/ops`; no cloud bindings | M / reliability | [HM-PA-S02, HM-PA-S03] | [HM-PB-S04, HM-PC-S04, HM-PC-S05] |
@@ -206,6 +237,24 @@ IDs are stable. `App`, `Infra` and `API` abbreviate `src/Hemou.Application`, `sr
 ### Phase B: multimodal engineering evidence
 
 **Exit:** authorized region drilldown works and the paired report meets the frozen gate, or the feature stays off.
+
+```mermaid
+flowchart TD
+  t65["#65 Approved baseline"] -.-> t83["#83 RegionV1 and fixtures"]
+  t59["#59 Q4: local models and limits"] -.-> t83
+  t83 --> t82["#82 Bounded page rendering"]
+  t82 --> t78["#78 OCR, cells and callouts"]
+  t78 --> t80["#80 Local captions and vectors"]
+  t80 --> t81["#81 Region storage"]
+  t81 --> t79["#79 Atomic projections"]
+  t79 --> t87["#87 Fusion and citations"]
+  t83 --> t84["#84 Angular revision preview"]
+  t84 --> t85["#85 Zoom and overlays"]
+  t85 --> t86["#86 Live clicks and paired runs"]
+  t87 --> t86
+  t65 --> t86
+  t86 --> t88["#88 Metrics and release decision"]
+```
 
 | ID / title | Inputs to deliverables | Testable acceptance | Owner / conflict | Size / skill | depends_on | parallelizable_with |
 |---|---|---|---|---|---|---|
@@ -219,6 +268,30 @@ IDs are stable. `App`, `Infra` and `API` abbreviate `src/Hemou.Application`, `sr
 
 **Exit:** protected apply, traceable ingestion, alert/recovery exercise, teardown and independent local startup. Without Q5 approval, report validation only; the live exit stays open.
 
+```mermaid
+flowchart TD
+  t65["#65 Baseline approved"] -.-> t96["#96 Environment contracts"]
+  t65 -.-> t92["#92 Metrics interface"]
+  t96 --> t93["#93 State, network and identity"]
+  t93 --> t90["#90 Platform modules"]
+  t90 --> t91["#91 Protected apply and parity"]
+  t63["#63 Q5: cloud approval"] -.-> t91
+  t91 --> t94["#94 Service Bus binding"]
+  t76["#76 A: durable receipts"] --> t94
+  t94 --> t89["#89 DLQ signals and replay"]
+  t92 --> t89
+  t92 --> t95["#95 Alerts and runbooks"]
+  t91 --> t100["#100 Idempotent intake"]
+  t100 --> t97["#97 Function and app rollout"]
+  t72["#72 A: recovery proof"] --> t98["#98 Cloud recovery drill"]
+  t89 --> t98
+  t95 --> t98
+  t97 --> t98
+  t98 --> t99["#99 Rollback and teardown"]
+```
+
+The Service Bus recovery ticket needs the **metrics interface** from #92, not the finished dashboard from #95. This is a ticket-level handoff: build the binding and dashboard independently, then require both for the drill. Never wait for a ticket to close before performing mandatory safety cleanup.
+
 | ID / title | Inputs to deliverables | Testable acceptance | Owner / conflict | Size / skill | depends_on | parallelizable_with |
 |---|---|---|---|---|---|---|
 | HM-PC-S01 Freeze environment interfaces | Deployment constraints to module contracts, mock outputs, identity matrix, intake envelope and OIDC workflow skeleton | No plaintext secrets; untrusted PR cannot apply; document Q5 cost, teardown and state prerequisites. | `deploy/terraform` root and dedicated workflow; no CI edits | S / Terraform | [] | [HM-PA-S01, HM-PB-S01, HM-PC-S02] |
@@ -230,25 +303,16 @@ IDs are stable. `App`, `Infra` and `API` abbreviate `src/Hemou.Application`, `sr
 
 ## Dependencies and parallel execution
 
-Graphs and waves omit `HM-`. Edges represent internal prerequisites. The **integration-first review checkpoint** is a scheduling rule, not a code dependency between every phase. Q1-Q5 and external releases remain separate gates.
+Treat the seven waves as review groups, **not synchronized start barriers**. After the approved Phase I baseline, pull each ticket as soon as its own GitHub blockers clear and the required editor is free. For example, rendering can start once RegionV1 is frozen, even if the dashboard is unfinished. The table omits `HM-`.
 
 ```mermaid
 flowchart LR
-  I1[PI-S01] --> I2[PI-S02] & I3[PI-S03]
-  I2 & I3 --> I4[PI-S04]
-  B1[PB-S01] --> B2[PB-S02] & B3[PB-S03]
-  B2 --> B4[PB-S04]
-  I4 & B3 & B4 --> B5[PB-S05]
-```
-
-```mermaid
-flowchart LR
-  A1[PA-S01] --> A2[PA-S02] & A3[PA-S03]
-  A2 & A3 --> A4[PA-S04]
-  C1[PC-S01] --> C3[PC-S03]
-  A2 & C3 --> C4[PC-S04]
-  C3 --> C5[PC-S05]
-  A4 & C2[PC-S02] & C4 & C5 --> C6[PC-S06]
+  I["I: measure (6 tickets)"] -.-> A["A: delivery (8 tickets)"]
+  I -.-> B["B: visual evidence (11 tickets)"]
+  I -.-> C["C: platform and operations (12 tickets)"]
+  A -->|receipts and recovery proof| C
+  B --> Quality["Local quality decision"]
+  C --> Ops["Cloud rehearsal and teardown"]
 ```
 
 | Wave | Scheduled peers | Merge checkpoint |
@@ -261,12 +325,41 @@ flowchart LR
 | 6 | PA-S04, PB-S04, PC-S04, PC-S05 | Separate recovery, projection, transport and runtime proof. |
 | 7 | PB-S05, PC-S06 | Quality decision and isolated cloud drill. |
 
-The longest visual sequence is `PB-S01 -> PB-S02 -> PB-S04 -> PB-S05`. The final comparison also needs the UI and trusted baseline. Cloud transport depends on the relay, not on visual retrieval. Delayed cloud approval must not delay local quality checks.
+### Four-developer schedule
 
-- PI-S03 consumes PI-S01 stubs, not unpublished handler code. PB-S01 reuses the Q2 manifest; do not alter the benchmark set when adding visual capabilities.
-- PA-S04 owns registration; PB-S04 owns projections. PC-S04 and PC-S05 use the PC-S01 interface and PC-S03 resources independently; combine them in PC-S06. Coordinate shared edits before assigning peers.
-- One schema steward allocates the next free DbUp suffix after rebase. Merge delivery, visual and intake scripts separately. Never renumber an applied migration. Test empty and upgraded databases, backup recovery and backward compatibility.
-- One editor per wave integrates startup, `.slnx`, dependency pins, Compose root and CI. Others supply bounded changes and fixtures. Run cloud drills and paired benchmarks in separate environments.
+**Start with [Q2](https://github.com/AhmedAbdElbary/Hemou/issues/62).** All [five owner decisions](#open-decisions) can proceed in parallel. Only Q2 blocks the first implementation ticket. Q1 must clear before the trusted comparison, Q4 before region work, Q3 before the delivery adapters and Q5 before any live apply.
+
+**Shortest path under equal effort:** D1 has 14 dependent tickets, five through the baseline and nine through visual release. No schedule respecting those links can finish in fewer than 14 slots. After the baseline, 31 tickets remain; three developers could complete at most 27 in nine slots. The allocation below reaches the lower bound with **four developers**. A slot means one similarly sized ticket per developer, not a calendar estimate. It assumes timely approvals, interchangeable skills, isolated environments and reviews within each slot. Recalculate from remaining work when those assumptions change.
+
+| Slot | **D1: critical path** | D2: delivery and reliability | D3: API and cloud | D4: metrics, cache, UI and intake |
+|---|---|---|---|---|
+| 1 | [#69 Replay kit](https://github.com/AhmedAbdElbary/Hemou/issues/69) | - | - | - |
+| 2 | [#64 Filters](https://github.com/AhmedAbdElbary/Hemou/issues/64) | - | [#67 Proxy and API](https://github.com/AhmedAbdElbary/Hemou/issues/67) | - |
+| 3 | [#68 Evidence](https://github.com/AhmedAbdElbary/Hemou/issues/68) | - | - | - |
+| 4 | [#66 Integration](https://github.com/AhmedAbdElbary/Hemou/issues/66) | - | - | - |
+| 5 | [#65 Baseline](https://github.com/AhmedAbdElbary/Hemou/issues/65) | - | - | - |
+| 6 | [#83 Regions](https://github.com/AhmedAbdElbary/Hemou/issues/83) | [#77 Contracts](https://github.com/AhmedAbdElbary/Hemou/issues/77) | [#96 Environment](https://github.com/AhmedAbdElbary/Hemou/issues/96) | [#92 Metrics](https://github.com/AhmedAbdElbary/Hemou/issues/92) |
+| 7 | [#82 Rendering](https://github.com/AhmedAbdElbary/Hemou/issues/82) | [#74 Producer](https://github.com/AhmedAbdElbary/Hemou/issues/74) | [#93 State and network](https://github.com/AhmedAbdElbary/Hemou/issues/93) | [#73 Cache](https://github.com/AhmedAbdElbary/Hemou/issues/73) |
+| 8 | [#78 OCR](https://github.com/AhmedAbdElbary/Hemou/issues/78) | [#70 Relay](https://github.com/AhmedAbdElbary/Hemou/issues/70) | [#90 Modules](https://github.com/AhmedAbdElbary/Hemou/issues/90) | [#75 Leases](https://github.com/AhmedAbdElbary/Hemou/issues/75) |
+| 9 | [#80 Encoder](https://github.com/AhmedAbdElbary/Hemou/issues/80) | [#76 Receipts](https://github.com/AhmedAbdElbary/Hemou/issues/76) | [#91 Apply](https://github.com/AhmedAbdElbary/Hemou/issues/91) | [#84 Preview](https://github.com/AhmedAbdElbary/Hemou/issues/84) |
+| 10 | [#81 Storage](https://github.com/AhmedAbdElbary/Hemou/issues/81) | [#71 Role wiring](https://github.com/AhmedAbdElbary/Hemou/issues/71) | [#94 Service Bus](https://github.com/AhmedAbdElbary/Hemou/issues/94) | [#85 Overlays](https://github.com/AhmedAbdElbary/Hemou/issues/85) |
+| 11 | [#79 Projection](https://github.com/AhmedAbdElbary/Hemou/issues/79) | [#72 Recovery](https://github.com/AhmedAbdElbary/Hemou/issues/72) | [#89 DLQs](https://github.com/AhmedAbdElbary/Hemou/issues/89) | [#100 Intake](https://github.com/AhmedAbdElbary/Hemou/issues/100) |
+| 12 | [#87 Fusion](https://github.com/AhmedAbdElbary/Hemou/issues/87) | [#95 Alerts](https://github.com/AhmedAbdElbary/Hemou/issues/95) | - | [#97 Runtime](https://github.com/AhmedAbdElbary/Hemou/issues/97) |
+| 13 | [#86 Paired runs](https://github.com/AhmedAbdElbary/Hemou/issues/86) | - | [#98 Cloud drill](https://github.com/AhmedAbdElbary/Hemou/issues/98) | - |
+| 14 | [#88 Decision](https://github.com/AhmedAbdElbary/Hemou/issues/88) | - | [#99 Teardown](https://github.com/AhmedAbdElbary/Hemou/issues/99) | - |
+
+**With a fifth developer:** assign the Angular pair (#84, #85) to D5 in slots 7-8. Move #95 to slot 9, #100 and #97 to 10-11, then #98 and #99 to 12-13. This frees the Azure environment one slot earlier without shortening the visual chain. Only overlap #81 and #100 if the schema steward reserves separate suffixes and serializes the ERD merge; otherwise retain the four-lane ordering. If Q5 stalls, continue local delivery, alerts and the full visual comparison without claiming cloud completion.
+
+### Paths and merge ownership
+
+| Parallel work | Separate edit paths | Handoff or collision to avoid |
+|---|---|---|
+| Evaluation and ingress | D1: `App/Conversation`, `App/Retrieval`, `App/Evaluation`; D3: `API/Endpoints`, `docker/caddy` | Freeze examples in #69. D3 uses stubs, D1 binds real services in #66. Only the integrator edits `API/Program.cs` and CI. |
+| Broker, cache and vision | D2: `Infra/Outbox`, `Infra/Knowledge/Ingestion`; D4: `Infra/Caching`, `Infra/Backplane`; D1: `src/Hemou.ParseWorker`, `Infra/Knowledge/Parsing` | `CachingServiceRegistration` currently rejects retrieval caching in split roles. Prove revocation before changing that guard. Coordinate `RetrievalServiceRegistration`, which registers both embedding cache and projection writer. |
+| Projection, intake and UI | D1: `App/Knowledge/DocumentChunkIndexingService.cs`, `Infra/Retrieval`; D4: intake command and endpoint; UI: `web/src/app/features/chat/citation-chips` and `features/preview` | Use #83 examples for UI. D2 owns `KnowledgeIngestionServiceRegistration` and worker role checks; projection and intake must not edit worker registration. Reserve migration order for receipts, regions and intake. |
+| Cloud, telemetry and drills | D3: `deploy/terraform`, transport binding and protected workflow; metrics: `Infra/Observability`, `infra/otel`, `docker/observability`; D4: Function project | #92 publishes the metrics contract. D2 consumes it for rules and D3 for DLQs. One editor merges `.slnx`, package pins and startup. Isolate #86 from fault injection and keep one authorized state writer. |
+
+Never change the frozen benchmark to unblock a branch. Use separate worktrees and overlays; one editor integrates Compose root changes. Recheck the next free DbUp suffix after rebase. Never renumber an applied migration. Test empty and upgraded databases, backup recovery and backward compatibility.
 
 ## Benchmark and release evidence
 
@@ -306,7 +399,7 @@ Keep the default quickstart first. Link optional messaging, vision and Azure gui
 
 ## Ticket breakdown guidance
 
-Only when separately requested, write tickets under `plans/tickets/Hemou/`. Keep parent IDs stable and append `-T01`, `-T02`, etc. Scope each child to a small independently reviewable change including tests and docs. Split M/L into at least two/three slices respectively. Separate producer, consumer and integration ownership where necessary.
+The [GitHub backlog](https://github.com/AhmedAbdElbary/Hemou/issues?q=is%3Aissue%20in%3Atitle%20HM-) is the execution record. Check live **Blocked by** relationships before starting; update the diagrams and schedule when prerequisites change. Keep parent IDs stable and append `-T01`, `-T02`, etc. Scope each child to a small independently reviewable change including tests and docs. Split M/L into at least two/three slices respectively. Separate producer, consumer and integration ownership where necessary.
 
 | Field | Required content |
 |---|---|
@@ -317,16 +410,16 @@ Only when separately requested, write tickets under `plans/tickets/Hemou/`. Keep
 | Acceptance | Given/When/Then positive, negative and recovery scenarios; command, expected result and evidence location |
 | Delivery | Observability, documentation, rollback, labels and definition of done |
 
-Translate parent edges into completion-ticket dependencies; join required branches before integration. Reject cycles, unknown IDs, concurrent writes and same-wave prerequisites. Use labels such as `project:hemou`, `phase:B`, `area:retrieval`, `wave:5`, `size:S`, `profile:local` or `profile:azure`. Mark affected tickets `blocked:decision` with the question ID, owner and unblock evidence. Do not resolve blockers by editing EvalGate, changing the draft or bypassing licensing.
+Translate parent edges into completion-ticket dependencies; join required branches before integration. Reject cycles, unknown IDs, concurrent writes and same-slot prerequisites. Children of the same parent can share a review wave but must occupy different slots if one blocks another. Use labels such as `project:hemou`, `phase:B`, `area:retrieval`, `wave:5`, `size:S`, `profile:local` or `profile:azure`. Link affected tickets to the owner decision with its question ID and unblock evidence. Do not resolve blockers by editing EvalGate, changing the draft or bypassing licensing.
 
 ## Open decisions
 
 | ID / owner | Required decision and unblock evidence |
 |---|---|
-| Q1 / Hemou and EvalGate owners, before live integration | Identify the trusted bootstrap reference, failing and repaired pre-B SHAs, pinned Action release, scoped bearer provisioning and runner. Confirm provider usage reporting and monitored-mode budget. |
-| Q2 / both owners, before fixture freeze | Approve public corpus, case labels, revision metadata keys, coordinate origin/units, optional-null handling, structured evidence limits and release thresholds. Reconcile contract gaps in both plans. |
-| Q3 / Hemou owner, before dependency adoption | Identify compliant MassTransit, RabbitMQ and Redis versions or separately operated services, and confirm operator-provided Grafana integration. No implicit license exception. |
-| Q4 / Hemou owner, before visual implementation | Approve renderer, VLM, joint encoder, licenses, CPU/GPU memory limits and the native table gate that would justify evaluating a fallback. |
-| Q5 / Azure owner, before live provisioning | Authorize subscription, region, spend ceiling, expiry, protected apply identity, private inference endpoint and teardown owner. No live apply until approved. |
+| [Q1 · #61](https://github.com/AhmedAbdElbary/Hemou/issues/61) / Hemou and EvalGate owners, before live integration | Identify the trusted bootstrap reference, failing and repaired pre-B SHAs, pinned Action release, scoped bearer provisioning and runner. Confirm provider usage reporting and monitored-mode budget. |
+| [Q2 · #62](https://github.com/AhmedAbdElbary/Hemou/issues/62) / both owners, before fixture freeze | Approve public corpus, case labels, revision metadata keys, coordinate origin/units, optional-null handling, structured evidence limits and release thresholds. Reconcile contract gaps in both plans. |
+| [Q3 · #60](https://github.com/AhmedAbdElbary/Hemou/issues/60) / Hemou owner, before dependency adoption | Identify compliant MassTransit, RabbitMQ and Redis versions or separately operated services, and confirm operator-provided Grafana integration. No implicit license exception. |
+| [Q4 · #59](https://github.com/AhmedAbdElbary/Hemou/issues/59) / Hemou owner, before visual implementation | Approve renderer, VLM, joint encoder, licenses, CPU/GPU memory limits and the native table gate that would justify evaluating a fallback. |
+| [Q5 · #63](https://github.com/AhmedAbdElbary/Hemou/issues/63) / Azure owner, before live provisioning | Authorize subscription, region, spend ceiling, expiry, protected apply identity, private inference endpoint and teardown owner. No live apply until approved. |
 
-**Verification boundary:** source and configuration inspection only. External Action and export readiness are assumptions. No build results, provider compatibility, benchmark improvement, cloud pricing, deployment or model performance are asserted.
+**Verification boundary:** source, configuration and GitHub dependency graph inspection. External Action and export readiness are assumptions. No build results, provider compatibility, benchmark improvement, cloud pricing, deployment or model performance are asserted.
