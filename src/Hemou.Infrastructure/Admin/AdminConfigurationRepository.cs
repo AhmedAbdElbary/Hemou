@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dapper;
 using Hemou.Application.Admin;
+using Hemou.Application.Security;
 using Hemou.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -9,7 +10,8 @@ namespace Hemou.Infrastructure.Admin;
 
 public sealed class AdminConfigurationRepository(
     IDbSession dbSession,
-    IConfiguration configuration) : IAdminConfigurationRepository
+    IConfiguration configuration,
+    ISecretResolver? secretResolver = null) : IAdminConfigurationRepository
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -23,31 +25,61 @@ public sealed class AdminConfigurationRepository(
         var principals = dto.AllowedPrincipals.ToArray();
 
         var existing = await conn.QuerySingleOrDefaultAsync<AdminSourceRepoRow>(new CommandDefinition(
-            "SELECT kind, root_path AS RootPath, index_profile AS IndexProfile, allowed_principals AS AllowedPrincipals, enabled FROM hemou_meta.admin_sources WHERE name = @Name;",
+            """
+            SELECT kind, root_path AS RootPath, index_profile AS IndexProfile,
+                   allowed_principals AS AllowedPrincipals, enabled,
+                   allow_external_ai_egress AS AllowExternalAiEgress,
+                   data_classification AS DataClassification,
+                   pii_redaction_before_external AS PiiRedactionBeforeExternal
+            FROM hemou_meta.admin_sources WHERE name = @Name;
+            """,
             new { Name = name },
             tx,
             cancellationToken: ct));
 
+        var classificationText = dto.DataClassification.ToString();
         var changed = existing is null ||
                       !string.Equals(existing.Kind, dto.Kind, StringComparison.Ordinal) ||
                       !string.Equals(existing.RootPath, dto.RootPath, StringComparison.Ordinal) ||
                       !string.Equals(existing.IndexProfile, dto.IndexProfile, StringComparison.Ordinal) ||
                       existing.Enabled != dto.Enabled ||
+                      existing.AllowExternalAiEgress != dto.AllowExternalAiEgress ||
+                      !string.Equals(existing.DataClassification, classificationText, StringComparison.Ordinal) ||
+                      existing.PiiRedactionBeforeExternal != dto.PiiRedactionBeforeExternal ||
                       !existing.AllowedPrincipals.SequenceEqual(principals, StringComparer.Ordinal);
 
         await conn.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO hemou_meta.admin_sources (name, kind, root_path, index_profile, allowed_principals, enabled, updated_at)
-            VALUES (@Name, @Kind, @RootPath, @IndexProfile, @AllowedPrincipals, @Enabled, @Now)
+            INSERT INTO hemou_meta.admin_sources (
+                name, kind, root_path, index_profile, allowed_principals, enabled,
+                allow_external_ai_egress, data_classification, pii_redaction_before_external, updated_at)
+            VALUES (
+                @Name, @Kind, @RootPath, @IndexProfile, @AllowedPrincipals, @Enabled,
+                @AllowExternalAiEgress, @DataClassification, @PiiRedactionBeforeExternal, @Now)
             ON CONFLICT (name) DO UPDATE SET
                 kind = EXCLUDED.kind,
                 root_path = EXCLUDED.root_path,
                 index_profile = EXCLUDED.index_profile,
                 allowed_principals = EXCLUDED.allowed_principals,
                 enabled = EXCLUDED.enabled,
+                allow_external_ai_egress = EXCLUDED.allow_external_ai_egress,
+                data_classification = EXCLUDED.data_classification,
+                pii_redaction_before_external = EXCLUDED.pii_redaction_before_external,
                 updated_at = EXCLUDED.updated_at;
             """,
-            new { Name = name, dto.Kind, dto.RootPath, dto.IndexProfile, AllowedPrincipals = principals, dto.Enabled, Now = now },
+            new
+            {
+                Name = name,
+                dto.Kind,
+                dto.RootPath,
+                dto.IndexProfile,
+                AllowedPrincipals = principals,
+                dto.Enabled,
+                dto.AllowExternalAiEgress,
+                DataClassification = classificationText,
+                dto.PiiRedactionBeforeExternal,
+                Now = now
+            },
             tx,
             cancellationToken: ct));
 
@@ -226,7 +258,10 @@ public sealed class AdminConfigurationRepository(
             """
             SELECT name, embedding_model AS EmbeddingModel, embedding_dimensions AS EmbeddingDimensions,
                    full_text_config AS FullTextConfig, target_tokens AS TargetTokens,
-                   max_tokens AS MaxTokens, overlap_tokens AS OverlapTokens
+                   max_tokens AS MaxTokens, overlap_tokens AS OverlapTokens,
+                   embedding_provider_id AS EmbeddingProviderId,
+                   extraction_provider_id AS ExtractionProviderId,
+                   ocr_provider_id AS OcrProviderId
             FROM hemou_meta.admin_index_profiles WHERE name = @Name;
             """,
             new { Name = name },
@@ -237,8 +272,12 @@ public sealed class AdminConfigurationRepository(
 
         await conn.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO hemou_meta.admin_index_profiles (name, embedding_model, embedding_dimensions, full_text_config, target_tokens, max_tokens, overlap_tokens, updated_at)
-            VALUES (@Name, @EmbeddingModel, @EmbeddingDimensions, @FullTextConfig, @TargetTokens, @MaxTokens, @OverlapTokens, @Now)
+            INSERT INTO hemou_meta.admin_index_profiles (
+                name, embedding_model, embedding_dimensions, full_text_config, target_tokens, max_tokens, overlap_tokens,
+                embedding_provider_id, extraction_provider_id, ocr_provider_id, updated_at)
+            VALUES (
+                @Name, @EmbeddingModel, @EmbeddingDimensions, @FullTextConfig, @TargetTokens, @MaxTokens, @OverlapTokens,
+                @EmbeddingProviderId, @ExtractionProviderId, @OcrProviderId, @Now)
             ON CONFLICT (name) DO UPDATE SET
                 embedding_model = EXCLUDED.embedding_model,
                 embedding_dimensions = EXCLUDED.embedding_dimensions,
@@ -246,9 +285,25 @@ public sealed class AdminConfigurationRepository(
                 target_tokens = EXCLUDED.target_tokens,
                 max_tokens = EXCLUDED.max_tokens,
                 overlap_tokens = EXCLUDED.overlap_tokens,
+                embedding_provider_id = EXCLUDED.embedding_provider_id,
+                extraction_provider_id = EXCLUDED.extraction_provider_id,
+                ocr_provider_id = EXCLUDED.ocr_provider_id,
                 updated_at = EXCLUDED.updated_at;
             """,
-            new { Name = name, dto.EmbeddingModel, dto.EmbeddingDimensions, dto.FullTextConfig, dto.TargetTokens, dto.MaxTokens, dto.OverlapTokens, Now = now },
+            new
+            {
+                Name = name,
+                dto.EmbeddingModel,
+                dto.EmbeddingDimensions,
+                dto.FullTextConfig,
+                dto.TargetTokens,
+                dto.MaxTokens,
+                dto.OverlapTokens,
+                dto.EmbeddingProviderId,
+                dto.ExtractionProviderId,
+                dto.OcrProviderId,
+                Now = now
+            },
             tx,
             cancellationToken: ct));
 
@@ -264,7 +319,20 @@ public sealed class AdminConfigurationRepository(
         var now = DateTimeOffset.UtcNow;
 
         var existing = await conn.QuerySingleOrDefaultAsync<AdminAiProviderRepoRow>(new CommandDefinition(
-            "SELECT role, provider, endpoint, model, deployment_name AS DeploymentName, secret_ref AS SecretRef, is_active AS IsActive FROM hemou_meta.admin_ai_providers WHERE id = @Id;",
+            """
+            SELECT role, provider, endpoint, model, deployment_name AS DeploymentName,
+                   secret_ref AS SecretRef, is_active AS IsActive,
+                   supports_embeddings AS SupportsEmbeddings,
+                   supports_extraction AS SupportsExtraction,
+                   supports_ocr AS SupportsOcr,
+                   auth_scheme AS AuthScheme,
+                   auth_header_name AS AuthHeaderName,
+                   is_external AS IsExternal,
+                   embedding_dimensions AS EmbeddingDimensions,
+                   max_requests_per_minute AS MaxRequestsPerMinute,
+                   max_tokens_per_day AS MaxTokensPerDay
+            FROM hemou_meta.admin_ai_providers WHERE id = @Id;
+            """,
             new { Id = id },
             tx,
             cancellationToken: ct));
@@ -276,12 +344,29 @@ public sealed class AdminConfigurationRepository(
                       !string.Equals(existing.Model, req.Model, StringComparison.Ordinal) ||
                       !string.Equals(existing.DeploymentName, req.DeploymentName, StringComparison.Ordinal) ||
                       !string.Equals(existing.SecretRef, req.SecretRef, StringComparison.Ordinal) ||
-                      existing.IsActive != req.IsActive;
+                      existing.IsActive != req.IsActive ||
+                      existing.SupportsEmbeddings != req.SupportsEmbeddings ||
+                      existing.SupportsExtraction != req.SupportsExtraction ||
+                      existing.SupportsOcr != req.SupportsOcr ||
+                      !string.Equals(existing.AuthScheme, req.AuthScheme, StringComparison.Ordinal) ||
+                      !string.Equals(existing.AuthHeaderName, req.AuthHeaderName, StringComparison.Ordinal) ||
+                      existing.IsExternal != req.IsExternal ||
+                      existing.EmbeddingDimensions != req.EmbeddingDimensions ||
+                      existing.MaxRequestsPerMinute != req.MaxRequestsPerMinute ||
+                      existing.MaxTokensPerDay != req.MaxTokensPerDay;
 
         await conn.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO hemou_meta.admin_ai_providers (id, role, provider, endpoint, model, deployment_name, secret_ref, is_active, updated_at)
-            VALUES (@Id, @Role, @Provider, @Endpoint, @Model, @DeploymentName, @SecretRef, @IsActive, @Now)
+            INSERT INTO hemou_meta.admin_ai_providers (
+                id, role, provider, endpoint, model, deployment_name, secret_ref, is_active,
+                supports_embeddings, supports_extraction, supports_ocr,
+                auth_scheme, auth_header_name, is_external, embedding_dimensions,
+                max_requests_per_minute, max_tokens_per_day, updated_at)
+            VALUES (
+                @Id, @Role, @Provider, @Endpoint, @Model, @DeploymentName, @SecretRef, @IsActive,
+                @SupportsEmbeddings, @SupportsExtraction, @SupportsOcr,
+                @AuthScheme, @AuthHeaderName, @IsExternal, @EmbeddingDimensions,
+                @MaxRequestsPerMinute, @MaxTokensPerDay, @Now)
             ON CONFLICT (id) DO UPDATE SET
                 role = EXCLUDED.role,
                 provider = EXCLUDED.provider,
@@ -290,17 +375,51 @@ public sealed class AdminConfigurationRepository(
                 deployment_name = EXCLUDED.deployment_name,
                 secret_ref = EXCLUDED.secret_ref,
                 is_active = EXCLUDED.is_active,
+                supports_embeddings = EXCLUDED.supports_embeddings,
+                supports_extraction = EXCLUDED.supports_extraction,
+                supports_ocr = EXCLUDED.supports_ocr,
+                auth_scheme = EXCLUDED.auth_scheme,
+                auth_header_name = EXCLUDED.auth_header_name,
+                is_external = EXCLUDED.is_external,
+                embedding_dimensions = EXCLUDED.embedding_dimensions,
+                max_requests_per_minute = EXCLUDED.max_requests_per_minute,
+                max_tokens_per_day = EXCLUDED.max_tokens_per_day,
                 updated_at = EXCLUDED.updated_at;
             """,
-            new { Id = id, req.Role, req.Provider, req.Endpoint, req.Model, req.DeploymentName, req.SecretRef, req.IsActive, Now = now },
+            new
+            {
+                Id = id,
+                req.Role,
+                req.Provider,
+                req.Endpoint,
+                req.Model,
+                req.DeploymentName,
+                req.SecretRef,
+                req.IsActive,
+                req.SupportsEmbeddings,
+                req.SupportsExtraction,
+                req.SupportsOcr,
+                req.AuthScheme,
+                req.AuthHeaderName,
+                req.IsExternal,
+                req.EmbeddingDimensions,
+                req.MaxRequestsPerMinute,
+                req.MaxTokensPerDay,
+                Now = now
+            },
             tx,
             cancellationToken: ct));
 
         var hasSecret = !string.IsNullOrWhiteSpace(req.SecretRef) &&
-                        (!string.IsNullOrWhiteSpace(configuration[req.SecretRef]) ||
-                         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(req.SecretRef)));
+                        (secretResolver is not null
+                            ? secretResolver.IsConfigured(req.SecretRef)
+                            : (!string.IsNullOrWhiteSpace(configuration[req.SecretRef]) ||
+                               !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(req.SecretRef))));
 
-        return (new AdminAiProviderDto(id, req.Role, req.Provider, req.Endpoint, req.Model, req.DeploymentName, req.SecretRef, hasSecret, req.IsActive), changed);
+        return (new AdminAiProviderDto(
+            id, req.Role, req.Provider, req.Endpoint, req.Model, req.DeploymentName, req.SecretRef, hasSecret, req.IsActive,
+            req.SupportsEmbeddings, req.SupportsExtraction, req.SupportsOcr, req.AuthScheme, req.AuthHeaderName,
+            req.IsExternal, req.EmbeddingDimensions, req.MaxRequestsPerMinute, req.MaxTokensPerDay), changed);
     }
 
     public async Task<(AdminSettingsDto Dto, bool Changed)> UpdateSettingsAsync(AdminSettingsDto dto, CancellationToken ct = default)

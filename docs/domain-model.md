@@ -199,3 +199,10 @@ Software Knowledge (`M8`–`M10`) is modeled as its own bounded context rather t
 - **Integration Events:** `CodeUnitIndexedV1`, `CodeUnitRemovedV1`, `RepositoryAclChangedV1` (M8 → Retrieval `code` profile), `ApiContractIndexedV1`, `ApiContractRemovedV1`, `ApiContractAclChangedV1` (M9 → Retrieval `api_specs` profile via outbox). M10 adds no integration event: Retrieval GraphRAG reads the graph live through the public `IServiceGraphReadService` contract.
 - **Commands / Queries:** `SyncRepositoryCommand` (M8), `SyncRepositoryContractsCommand` (M9), `RebuildRepositoryGraphSliceCommand` (M10); `ListRepositoriesQuery` (M8), `SearchCodeSymbolsQuery` (M8), `GetCodeSnapshotSourceQuery` (M8), `ListApiContractsQuery`, `GetApiContractQuery` (M9); `IServiceGraphReadService` (M10: `SearchNodesAsync`, `GetImpactAsync` via bounded recursive SQL CTE with per-hop ACL, `GetEdgeEvidenceAsync`, `GetLimits`).
 - **Repositories:** `IRepositoryStore`, `ICodeUnitRepository`, `IApiContractRepository`, `IServiceGraphRepository` (M10, Dapper, per-repository advisory lock).
+
+### 5.9 External AI Ingestion Governance (`M12`)
+- **Domain Value Objects & Policies:**
+  - `DataClassification` (`Public` | `Internal` | `Confidential` | `Restricted`, default `Internal`) on `admin_sources`, inherited by ingested documents.
+  - `ExternalAiEgressPolicy`: evaluates `(source, provider, stage, hasLocalFallback, dimensionsMatch)` → `Allow` | `FallbackLocal` | `Deny(reason)`. External egress is allowed only when `allow_external_ai_egress = true` and classification is `Public` or `Internal`.
+  - `RedactedSecret`: non-leaking secret wrapper (`ToString()` → `"***"`) resolved from `env:NAME` or `file:NAME` via `ISecretResolver`.
+- **Integration Events:** `ExternalAiIngestionAuditedV1` (provider ID/kind, model, stage, source, document ID, token counts, latency, outcome/denial reason; zero prompts, keys, or query strings).

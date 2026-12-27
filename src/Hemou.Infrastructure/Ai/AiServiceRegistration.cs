@@ -1,7 +1,16 @@
+using Hemou.Application.Admin;
+using Hemou.Application.Audit.Contracts;
+using Hemou.Infrastructure.Audit;
+using Hemou.Application.Knowledge.Ocr;
+using Hemou.Application.Security;
+using Hemou.Infrastructure.Knowledge.Ocr;
 ﻿using Hemou.Infrastructure.Resilience;
+using Hemou.Infrastructure.Security;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OllamaSharp;
 
@@ -51,6 +60,30 @@ public static class AiServiceRegistration
                     sp.GetRequiredService<IHttpClientFactory>()))
             .UseLogging()
             .UseOpenTelemetry(configure: c => c.EnableSensitiveData = captureGenAiContent);
+
+        services.AddHemouSecrets(configuration);
+        services.AddHemouExternalAiSecurity(configuration);
+
+        services.TryAddSingleton(sp => new ExternalEgressPiiRedactor(
+            sp.GetService<IOptions<AuditOptions>>()?.Value.PiiPatterns));
+        services.TryAddSingleton<IIngestionAiProviderRouter>(sp => new IngestionAiProviderRouter(
+            sp.GetService<IAdminConfigurationSnapshotProvider>(),
+            sp.GetRequiredService<ExternalAiEgressPolicy>(),
+            sp.GetRequiredService<IExternalEndpointValidator>(),
+            sp.GetRequiredService<ISecretResolver>(),
+            sp.GetRequiredService<IHttpClientFactory>(),
+            sp.GetRequiredService<IOptions<AiProviderOptions>>(),
+            sp.GetRequiredService<IOptions<OcrOptions>>(),
+            sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+            sp.GetService<IChatClient>(),
+            sp.GetService<IOcrService>(),
+            sp.GetService<HemouResiliencePipelines>(),
+            sp.GetRequiredService<ExternalEgressPiiRedactor>(),
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            sp.GetService<ILogger<IngestionAiProviderRouter>>(),
+            externalAiOptions: sp.GetService<IOptions<ExternalAiOptions>>()));
+
+        services.TryAddSingleton<IAiProviderConnectionProbe, AiProviderConnectionProbe>();
 
         return services;
     }

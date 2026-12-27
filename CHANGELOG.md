@@ -3,6 +3,17 @@
 All notable changes to Hemou are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - Milestone M12: External AI Ingestion Services & API-Key Providers (v1.1.0)
+
+### Added
+- Migration `0021_external_ai_ingestion_providers.sql`: capability flags (`supports_embeddings`, `supports_extraction`, `supports_ocr`), auth scheme/header, `is_external`, `embedding_dimensions`, rate/token caps, and `secret_ref` format CHECK on `admin_ai_providers`; `allow_external_ai_egress`, `data_classification`, and `pii_redaction_before_external` on `admin_sources`; per-stage provider FKs (`embedding_provider_id`, `extraction_provider_id`, `ocr_provider_id`) on `admin_index_profiles`.
+- `ISecretResolver` (`SecretReferenceResolver`) supporting `env:NAME` and `file:NAME` references with `RedactedSecret` and fail-closed `SecretResolutionException`.
+- `ExternalAiEgressPolicy` (D1–D4), `ExternalEndpointValidator`, and SSRF/DNS-rebinding-safe `"HemouExternalAi"` `HttpClient` (`ConnectCallback` IP re-validation, `AllowAutoRedirect = false`, `MaxResponseBytes`).
+- `IngestionAiProviderRouter` per index profile and ingestion stage (`Embedding`, `Extraction`, `Ocr`) with `OpenAICompatible`, `ExternalHttpOcrService`, Polly v8 per-provider resilience, optional PII pre-redaction, and `ExternalAiIngestionAuditedV1` outbox events.
+- Admin APIs (`RequireAdmin`): `POST /api/admin/ai-providers/{id}/test-connection`, `PUT /api/admin/index-profiles/{name}/providers`, and `PUT /api/admin/sources/{name}/external-egress`.
+- Lazy-loaded Angular Admin UI extensions: capability badges, auth scheme & reference-only `secretRef` validation, Test Connection button, per-stage profile provider selectors with re-index warning, and source classification/egress controls.
+- ADR `0016-external-ai-ingestion-providers-and-egress-policy.md` and updated configuration, security, domain-model, and assumptions documentation.
+
 ## [Unreleased] - Milestone M11: Production Readiness and Final Portfolio Sign-Off (v1.0.0)
 
 ### Added

@@ -1,4 +1,6 @@
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Infrastructure.Ai;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 
@@ -7,7 +9,8 @@ namespace Hemou.Infrastructure.Retrieval;
 public sealed class BatchEmbeddingService(
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
     IIndexProfileProvider profileProvider,
-    IOptions<EmbeddingBatchOptions> batchOptions) : IBatchEmbeddingService
+    IOptions<EmbeddingBatchOptions> batchOptions,
+    IIngestionAiProviderRouter? router = null) : IBatchEmbeddingService
 {
     public async Task<EmbeddingBatchResult> EmbedAsync(
         IReadOnlyList<string> texts,
@@ -20,6 +23,11 @@ public sealed class BatchEmbeddingService(
             return new EmbeddingBatchResult([], 0);
 
         var profile = profileProvider.Get(profileName);
+        var ctx = IngestionAiContext.Current;
+        var activeGenerator = router is not null && ctx is not null
+            ? await router.ResolveEmbeddingGeneratorAsync(profileName, ctx.SourceName, ctx.DocumentId, cancellationToken)
+            : embeddingGenerator;
+
         var batchSize = batchOptions.Value.EmbeddingBatchSize;
         var vectors = new List<float[]>(texts.Count);
         var callCount = 0;
@@ -29,7 +37,7 @@ public sealed class BatchEmbeddingService(
             var count = Math.Min(batchSize, texts.Count - offset);
             var batch = texts.Skip(offset).Take(count).ToArray();
 
-            var embeddings = await embeddingGenerator.GenerateAsync(
+            var embeddings = await activeGenerator.GenerateAsync(
                 batch,
                 new EmbeddingGenerationOptions { ModelId = profile.EmbeddingModel },
                 cancellationToken: cancellationToken);

@@ -10,7 +10,9 @@ public sealed class UpsertAdminIndexProfileHandler(
     IAdminConfigurationRepository repository,
     IAdminParserCatalog parserCatalog,
     IUnitOfWork unitOfWork,
-    IIntegrationEventOutbox outbox)
+    IIntegrationEventOutbox outbox,
+    IAdminConfigurationReadStore? readStore = null,
+    IAdminConfigurationSnapshotProvider? snapshotProvider = null)
     : ICommandHandler<UpsertAdminIndexProfileCommand, Result<AdminIndexProfileDto>>
 {
     public async ValueTask<Result<AdminIndexProfileDto>> Handle(
@@ -40,6 +42,28 @@ public sealed class UpsertAdminIndexProfileHandler(
         }
 
         var trimmedName = command.Name.Trim();
+        if (readStore is not null)
+        {
+            var (embeddingId, extractionId, ocrId, validationError) =
+                await AdminIndexProfileProviderBindingValidator.ValidateAsync(
+                    readStore,
+                    trimmedName,
+                    req.EmbeddingDimensions,
+                    req.EmbeddingProviderId,
+                    req.ExtractionProviderId,
+                    req.OcrProviderId,
+                    cancellationToken);
+            if (validationError is not null)
+                return Result.Failure<AdminIndexProfileDto>(validationError);
+
+            req = req with
+            {
+                EmbeddingProviderId = embeddingId,
+                ExtractionProviderId = extractionId,
+                OcrProviderId = ocrId
+            };
+        }
+
         await unitOfWork.BeginAsync(cancellationToken);
         try
         {
@@ -55,6 +79,9 @@ public sealed class UpsertAdminIndexProfileHandler(
                 0));
 
             await unitOfWork.CommitAsync(cancellationToken);
+            if (snapshotProvider is not null)
+                await snapshotProvider.RefreshAsync(cancellationToken);
+
             return Result.Success(dto);
         }
         catch

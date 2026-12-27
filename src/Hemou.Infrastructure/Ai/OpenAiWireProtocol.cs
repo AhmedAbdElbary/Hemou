@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Hemou.Infrastructure.Security;
 using Microsoft.Extensions.AI;
 
 namespace Hemou.Infrastructure.Ai;
@@ -23,16 +24,17 @@ internal static class OpenAiWireProtocol
         IEnumerable<ChatMessage> messages,
         ChatOptions? options,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
-        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: false);
+        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: false, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        var body = await resp.Content.ReadAsStringAsync(cts.Token);
-        if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"Chat provider returned HTTP {(int)resp.StatusCode}: {body}", null, resp.StatusCode);
+        await ThrowIfUpstreamErrorAsync(resp, "Chat provider", apiKey, httpClient.MaxResponseContentBufferSize, cts.Token);
+        var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
 
         var parsed = JsonSerializer.Deserialize<ChatCompletionDto>(body, JsonOptions)
             ?? throw new InvalidOperationException("Chat provider returned empty JSON.");
@@ -83,20 +85,18 @@ internal static class OpenAiWireProtocol
         IEnumerable<ChatMessage> messages,
         ChatOptions? options,
         TimeSpan timeout,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
-        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: true);
+        using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: true, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        if (!resp.IsSuccessStatusCode)
-        {
-            var errBody = await resp.Content.ReadAsStringAsync(cts.Token);
-            throw new HttpRequestException($"Chat provider stream returned HTTP {(int)resp.StatusCode}: {errBody}", null, resp.StatusCode);
-        }
+        await ThrowIfUpstreamErrorAsync(resp, "Chat provider stream", apiKey, httpClient.MaxResponseContentBufferSize, cts.Token);
 
-        await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
+        await using var stream = await BoundedResponseReader.OpenReadStreamAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         string? line;
@@ -164,7 +164,9 @@ internal static class OpenAiWireProtocol
         int expectedDimensions,
         IEnumerable<string> values,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
@@ -175,12 +177,11 @@ internal static class OpenAiWireProtocol
         {
             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
         };
-        ApplyAuth(req, apiKey, isAzure);
+        ApplyAuth(req, apiKey, isAzure, authScheme, authHeaderName);
 
-        using var resp = await httpClient.SendAsync(req, cts.Token);
-        var body = await resp.Content.ReadAsStringAsync(cts.Token);
-        if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"Embedding provider returned HTTP {(int)resp.StatusCode}: {body}", null, resp.StatusCode);
+        using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        await ThrowIfUpstreamErrorAsync(resp, "Embedding provider", apiKey, httpClient.MaxResponseContentBufferSize, cts.Token);
+        var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
 
         var parsed = JsonSerializer.Deserialize<EmbeddingResponseDto>(body, JsonOptions)
             ?? throw new InvalidOperationException("Embedding provider returned empty JSON.");
@@ -200,6 +201,20 @@ internal static class OpenAiWireProtocol
         return embeddings;
     }
 
+    private static async Task ThrowIfUpstreamErrorAsync(
+        HttpResponseMessage response,
+        string operation,
+        string? apiKey,
+        long maxResponseBytes,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        var errorBody = await BoundedResponseReader.ReadErrorPrefixAsync(response.Content, maxResponseBytes, cancellationToken);
+        throw UpstreamErrorSanitizer.CreateException(operation, response.StatusCode, errorBody, apiKey);
+    }
+
     private static HttpRequestMessage BuildChatRequest(
         Uri requestUri,
         string? apiKey,
@@ -207,7 +222,9 @@ internal static class OpenAiWireProtocol
         string model,
         IEnumerable<ChatMessage> messages,
         ChatOptions? options,
-        bool stream)
+        bool stream,
+        string? authScheme = null,
+        string? authHeaderName = null)
     {
         var wireMessages = messages.Select(m => new
         {
@@ -243,19 +260,38 @@ internal static class OpenAiWireProtocol
         {
             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
         };
-        ApplyAuth(req, apiKey, isAzure);
+        ApplyAuth(req, apiKey, isAzure, authScheme, authHeaderName);
         return req;
     }
 
-    private static void ApplyAuth(HttpRequestMessage req, string? apiKey, bool isAzure)
+    private static void ApplyAuth(
+        HttpRequestMessage req,
+        string? apiKey,
+        bool isAzure,
+        string? authScheme,
+        string? authHeaderName)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
             return;
 
-        if (isAzure)
-            req.Headers.Add("api-key", apiKey);
-        else
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        var scheme = string.IsNullOrWhiteSpace(authScheme)
+            ? (isAzure ? "api-key" : "bearer")
+            : authScheme;
+
+        switch (scheme)
+        {
+            case "none":
+                return;
+            case "api-key":
+                req.Headers.Add("api-key", apiKey);
+                break;
+            case "custom-header" when !string.IsNullOrWhiteSpace(authHeaderName):
+                req.Headers.Add(authHeaderName, apiKey);
+                break;
+            default:
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                break;
+        }
     }
 
     private static ChatFinishReason? MapFinishReason(string? reason) => reason switch

@@ -1,3 +1,5 @@
+using Hemou.Domain.Knowledge;
+
 namespace Hemou.Application.Admin;
 
 public sealed record AdminSourceDto(
@@ -7,4 +9,7 @@ public sealed record AdminSourceDto(
     string IndexProfile,
     IReadOnlyList<string> AllowedPrincipals,
     bool Enabled,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    bool AllowExternalAiEgress = false,
+    DataClassification DataClassification = DataClassification.Internal,
+    bool PiiRedactionBeforeExternal = true);

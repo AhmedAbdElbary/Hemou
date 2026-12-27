@@ -59,6 +59,13 @@ public sealed class ProductionConfigStartupValidator(
             logger?.LogWarning(
                 "Hemou:Deployment:AllowInsecureOidcMetadataInLocalMode is enabled; OIDC metadata is fetched over HTTP. Local Compose only.");
         }
+
+        if (!environment.IsDevelopment() &&
+            !string.IsNullOrWhiteSpace(configuration["Hemou:Ai:ApiKey"]))
+        {
+            logger?.LogWarning(
+                "Legacy configuration 'Hemou:Ai:ApiKey' is set outside Development. Prefer secret references (env:/file:) via admin_ai_providers.");
+        }
     }
 
     public static ProductionConfigValidationResult Validate(

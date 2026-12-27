@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Domain.Knowledge.Extraction;
 using Hemou.Domain.Knowledge.Intelligence;
+using Hemou.Infrastructure.Ai;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -11,7 +13,8 @@ public sealed partial class LlmRegionFallbackExtractor(
     ExtractionOptions options,
     FieldValidatorRegistry validatorRegistry,
     ILogger<LlmRegionFallbackExtractor> logger,
-    IChatClient? chatClient = null)
+    IChatClient? chatClient = null,
+    IIngestionAiProviderRouter? router = null)
 {
     private const string StartDelimiter = "<<<REGION_TEXT>>>";
     private const string EndDelimiter = "<<<END_REGION_TEXT>>>";
@@ -24,7 +27,12 @@ public sealed partial class LlmRegionFallbackExtractor(
         double pageHeight,
         CancellationToken cancellationToken = default)
     {
-        if (!options.EnableLlmFallback || chatClient is null)
+        var ctx = IngestionAiContext.Current;
+        var activeClient = router is not null && ctx is not null
+            ? await router.ResolveExtractionChatClientAsync(ctx.ProfileName, ctx.SourceName, ctx.DocumentId, cancellationToken)
+            : chatClient;
+
+        if (!options.EnableLlmFallback || activeClient is null)
             return (null, true);
 
         if (string.IsNullOrWhiteSpace(regionText))
@@ -48,7 +56,7 @@ public sealed partial class LlmRegionFallbackExtractor(
 
         try
         {
-            var response = await chatClient.GetResponseAsync(
+            var response = await activeClient.GetResponseAsync(
                 [new ChatMessage(ChatRole.User, prompt)],
                 new ChatOptions { Temperature = 0f },
                 timeoutCts.Token);

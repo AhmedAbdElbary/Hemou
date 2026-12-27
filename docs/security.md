@@ -108,3 +108,13 @@ Pinned to **ASVS 4.0.3** chapter numbering (V1 Architecture … V14 Configuratio
 | **Perses** *(optional dashboard definition)* | `Apache-2.0` | Optional Prometheus dashboard JSON |
 | **Apache JMeter** (`5.6.3`) | `Apache-2.0` | Medium-scale load testing (`tests/Hemou.LoadTests/`) |
 
+---
+
+## 11. M12 External AI Ingestion Threat Model & Controls
+
+| Threat | Target / Asset | Control & Verification |
+| :--- | :--- | :--- |
+| **API key leakage** | `secret_ref`, logs, OTel spans, API DTOs, ProblemDetails, outbox | `ISecretResolver` accepts `env:NAME` / `file:NAME` refs only; `RedactedSecret.ToString()` returns `"***"`; DB CHECK + API + Angular reject `sk-` / `Bearer ` literals; `SensitiveDataScrubbingProcessor` / `SensitiveLogScrubbingProcessor` scrub `sk-...` and `api-key` headers; `AdminEndpointsTests` and `AdminExternalAiEndpointsTests` assert sentinel key absence across all sinks. |
+| **SSRF & DNS rebinding** | `admin_ai_providers.endpoint`, `test-connection`, runtime calls | `ExternalEndpointValidator` enforces HTTPS outside `Development` (loopback opt-in only), blocks private/loopback/link-local (`169.254.0.0/16`)/CGNAT/ULA IPv4 & IPv6 ranges; `"HemouExternalAi"` `SocketsHttpHandler.ConnectCallback` re-validates resolved IPs at connect time and disables redirects (`AllowAutoRedirect = false`). |
+| **Unauthorized data egress** | `Confidential` / `Restricted` or non-opted-in sources | `admin_sources` defaults to `data_classification = 'Internal'` and `allow_external_ai_egress = false`; `ExternalAiEgressPolicy` blocks external calls for `Confidential`/`Restricted` or non-opted-in sources; optional `RegexAndFieldPiiRedactor` pre-redacts extraction prompts (`pii_redaction_before_external`); every routed call and denial/fallback emits `ExternalAiIngestionAuditedV1`. |
+

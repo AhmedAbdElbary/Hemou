@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Common;
 using Hemou.Application.Retrieval.Contracts;
+using Hemou.Domain.Knowledge;
 using Hemou.SharedKernel;
 using Mediator;
 
@@ -25,6 +26,14 @@ public sealed class UpsertAdminSourceHandler(
             return Result.Failure<AdminSourceDto>(new DomainError(
                 "admin.invalid_source",
                 "Source name (<= 64 chars) and at least one allowed principal are required."));
+        }
+
+        if (command.Request.AllowExternalAiEgress &&
+            command.Request.DataClassification is DataClassification.Confidential or DataClassification.Restricted)
+        {
+            return Result.Failure<AdminSourceDto>(new DomainError(
+                "admin.egress_not_allowed_for_classification",
+                $"External AI egress cannot be enabled for '{command.Request.DataClassification}' sources."));
         }
 
         var trimmedName = command.Name.Trim();

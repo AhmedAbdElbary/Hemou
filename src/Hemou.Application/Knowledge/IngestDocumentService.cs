@@ -1,3 +1,4 @@
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Knowledge.Extraction;
 using Hemou.Application.Knowledge.Formats;
 using Hemou.Application.Knowledge.Parsing;
@@ -51,6 +52,8 @@ public sealed class IngestDocumentService(
             source.Name,
             item.ExternalId,
             cancellationToken);
+
+        using var aiScope = IngestionAiContext.BeginScope(source.Name, profile.Name, existing?.Id);
 
         if (existing is not null && existing.IsAclOverridden)
         {
@@ -157,6 +160,7 @@ public sealed class IngestDocumentService(
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
 
         var profile = indexProfileProvider.Get(source.IndexProfile);
+        using var aiScope = IngestionAiContext.BeginScope(source.Name, profile.Name, doc.Id);
 
         Domain.Knowledge.Formats.SniffResult sniff;
         await using (var sniffStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
@@ -186,6 +190,7 @@ public sealed class IngestDocumentService(
         var acl = doc.Acl;
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
         var profile = indexProfileProvider.Get(indexProfile);
+        using var aiScope = IngestionAiContext.BeginScope(doc.Source, profile.Name, doc.Id);
 
         Domain.Knowledge.Formats.SniffResult sniff;
         await using (var sniffStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))

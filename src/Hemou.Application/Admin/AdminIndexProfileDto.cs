@@ -7,4 +7,7 @@ public sealed record AdminIndexProfileDto(
     string FullTextConfig,
     int TargetTokens,
     int MaxTokens,
-    int OverlapTokens);
+    int OverlapTokens,
+    string? EmbeddingProviderId = null,
+    string? ExtractionProviderId = null,
+    string? OcrProviderId = null);

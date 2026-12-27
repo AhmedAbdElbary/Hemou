@@ -9,4 +9,13 @@ public sealed record AdminAiProviderDto(
     string? DeploymentName,
     string? SecretRef,
     bool HasSecret,
-    bool IsActive);
+    bool IsActive,
+    bool SupportsEmbeddings = false,
+    bool SupportsExtraction = false,
+    bool SupportsOcr = false,
+    string AuthScheme = "bearer",
+    string? AuthHeaderName = null,
+    bool IsExternal = false,
+    int? EmbeddingDimensions = null,
+    int? MaxRequestsPerMinute = null,
+    long? MaxTokensPerDay = null);

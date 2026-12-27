@@ -4,9 +4,11 @@ import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
   AdminAiProviderDto,
+  AdminAiProviderTestConnectionResult,
   AdminDocumentTypeDto,
   AdminFormatDto,
   AdminIndexProfileDto,
+  AdminIndexProfileProvidersRequest,
   AdminJobDto,
   AdminJobsQuery,
   AdminJobsResponse,
@@ -14,6 +16,7 @@ import {
   AdminReprocessResponse,
   AdminSettingsDto,
   AdminSourceDto,
+  AdminSourceExternalEgressRequest,
   AdminTemplateDto,
   UpsertAdminAiProviderRequest,
   UpsertAdminDocumentTypeRequest,
@@ -34,6 +37,10 @@ export class AdminApiService {
 
   upsertSource(name: string, request: UpsertAdminSourceRequest): Observable<AdminSourceDto> {
     return this.http.put<AdminSourceDto>(`${this.baseUrl}/sources/${encodeURIComponent(name)}`, request);
+  }
+
+  updateSourceExternalEgress(name: string, request: AdminSourceExternalEgressRequest): Observable<AdminSourceDto> {
+    return this.http.put<AdminSourceDto>(`${this.baseUrl}/sources/${encodeURIComponent(name)}/external-egress`, request);
   }
 
   listJobs(query: AdminJobsQuery = {}): Observable<AdminJobsResponse> {
@@ -85,12 +92,23 @@ export class AdminApiService {
     return this.http.put<AdminIndexProfileDto>(`${this.baseUrl}/index-profiles/${encodeURIComponent(name)}`, request);
   }
 
+  bindIndexProfileProviders(name: string, request: AdminIndexProfileProvidersRequest): Observable<AdminIndexProfileDto> {
+    return this.http.put<AdminIndexProfileDto>(`${this.baseUrl}/index-profiles/${encodeURIComponent(name)}/providers`, request);
+  }
+
   listAiProviders(): Observable<AdminAiProviderDto[]> {
     return this.http.get<AdminAiProviderDto[]>(`${this.baseUrl}/ai-providers`);
   }
 
   upsertAiProvider(id: string, request: UpsertAdminAiProviderRequest): Observable<AdminAiProviderDto> {
     return this.http.put<AdminAiProviderDto>(`${this.baseUrl}/ai-providers/${encodeURIComponent(id)}`, request);
+  }
+
+  testAiProviderConnection(id: string): Observable<AdminAiProviderTestConnectionResult> {
+    return this.http.post<AdminAiProviderTestConnectionResult>(
+      `${this.baseUrl}/ai-providers/${encodeURIComponent(id)}/test-connection`,
+      {},
+    );
   }
 
   getSettings(): Observable<AdminSettingsDto> {

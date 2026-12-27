@@ -1,13 +1,16 @@
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Knowledge.Ocr;
 using Hemou.Application.Knowledge.Parsing;
 using Hemou.Domain.Knowledge.Parsing;
+using Hemou.Infrastructure.Ai;
 using Microsoft.Extensions.Options;
 
 namespace Hemou.Infrastructure.Knowledge.Ocr;
 
 public sealed class PdfOcrFallback(
     IOcrService ocrService,
-    IOptions<OcrOptions> ocrOptions)
+    IOptions<OcrOptions> ocrOptions,
+    IIngestionAiProviderRouter? router = null)
 {
     public bool IsEnabled => ocrService.IsEnabled;
 
@@ -22,7 +25,12 @@ public sealed class PdfOcrFallback(
         ArgumentNullException.ThrowIfNull(pdfBytes);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!ocrService.IsEnabled)
+        var ctx = IngestionAiContext.Current;
+        var activeOcr = router is not null && ctx is not null
+            ? await router.ResolveOcrServiceAsync(ctx.ProfileName, ctx.SourceName, ctx.DocumentId, cancellationToken)
+            : ocrService;
+
+        if (!activeOcr.IsEnabled)
         {
             return ParseOutcome.NeedsOcr(new ParsedDocument(
                 [],
@@ -39,7 +47,7 @@ public sealed class PdfOcrFallback(
         }
 
         await using var stream = new MemoryStream(pdfBytes, writable: false);
-        var ocrResult = await ocrService.RecognizeAsync(
+        var ocrResult = await activeOcr.RecognizeAsync(
             stream,
             new OcrRequest(request.FileName, "application/pdf", pageCount, null),
             cancellationToken);

@@ -30,6 +30,17 @@ public static class AdminEndpoints
             return ToHttpResult(await mediator.Send(new UpsertAdminSourceCommand(name, request, actor), ct));
         });
 
+        group.MapPut("/sources/{name}/external-egress", async (
+            string name,
+            AdminSourceExternalEgressRequest request,
+            IMediator mediator,
+            ICurrentUserAccessor currentUser,
+            CancellationToken ct) =>
+        {
+            var actor = currentUser.GetCurrentUser()?.Subject ?? "system";
+            return ToHttpResult(await mediator.Send(new UpdateAdminSourceExternalEgressCommand(name, request, actor), ct));
+        });
+
         group.MapGet("/jobs", async (
             string? status,
             string? source,
@@ -105,6 +116,17 @@ public static class AdminEndpoints
             return ToHttpResult(await mediator.Send(new UpsertAdminIndexProfileCommand(name, request, actor), ct));
         });
 
+        group.MapPut("/index-profiles/{name}/providers", async (
+            string name,
+            AdminIndexProfileProvidersRequest request,
+            IMediator mediator,
+            ICurrentUserAccessor currentUser,
+            CancellationToken ct) =>
+        {
+            var actor = currentUser.GetCurrentUser()?.Subject ?? "system";
+            return ToHttpResult(await mediator.Send(new BindIndexProfileProvidersCommand(name, request, actor), ct));
+        });
+
         group.MapGet("/ai-providers", async (IMediator mediator, CancellationToken ct) =>
             Results.Ok(await mediator.Send(new ListAdminAiProvidersQuery(), ct)));
 
@@ -117,6 +139,16 @@ public static class AdminEndpoints
         {
             var actor = currentUser.GetCurrentUser()?.Subject ?? "system";
             return ToHttpResult(await mediator.Send(new UpsertAdminAiProviderCommand(id, request, actor), ct));
+        });
+
+        group.MapPost("/ai-providers/{id}/test-connection", async (
+            string id,
+            IMediator mediator,
+            ICurrentUserAccessor currentUser,
+            CancellationToken ct) =>
+        {
+            var actor = currentUser.GetCurrentUser()?.Subject ?? "system";
+            return ToHttpResult(await mediator.Send(new TestAdminAiProviderConnectionCommand(id, actor), ct));
         });
 
         group.MapGet("/settings", async (IMediator mediator, CancellationToken ct) =>
@@ -188,7 +220,10 @@ public static class AdminEndpoints
 
         return result.Error.Code switch
         {
-            "admin.job_not_found" => Results.Problem(detail: result.Error.Message, statusCode: StatusCodes.Status404NotFound),
+            "admin.job_not_found" or
+            "admin.ai_provider_not_found" or
+            "admin.index_profile_not_found" or
+            "admin.source_not_found" => Results.Problem(detail: result.Error.Message, statusCode: StatusCodes.Status404NotFound),
             "admin.job_conflict" => Results.Problem(detail: result.Error.Message, statusCode: StatusCodes.Status409Conflict),
             _ => Results.ValidationProblem(new Dictionary<string, string[]> { [result.Error.Code] = [result.Error.Message] })
         };

@@ -7,4 +7,13 @@ public sealed record AdminAiProviderUpsertRequest(
     string Model,
     string? DeploymentName,
     string? SecretRef,
-    bool IsActive);
+    bool IsActive,
+    bool SupportsEmbeddings = false,
+    bool SupportsExtraction = false,
+    bool SupportsOcr = false,
+    string AuthScheme = "bearer",
+    string? AuthHeaderName = null,
+    bool IsExternal = false,
+    int? EmbeddingDimensions = null,
+    int? MaxRequestsPerMinute = null,
+    long? MaxTokensPerDay = null);
