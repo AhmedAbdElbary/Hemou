@@ -13,7 +13,8 @@ public sealed partial class UpsertAdminAiProviderHandler(
     IUnitOfWork unitOfWork,
     IIntegrationEventOutbox outbox,
     IAdminConfigurationSnapshotProvider? snapshotProvider = null,
-    IExternalEndpointValidator? endpointValidator = null)
+    IExternalEndpointValidator? endpointValidator = null,
+    IVerifiedLocalAiProviderPolicy? verifiedLocalPolicy = null)
     : ICommandHandler<UpsertAdminAiProviderCommand, Result<AdminAiProviderDto>>
 {
     private static readonly HashSet<string> AllowedProviders = new(StringComparer.Ordinal)
@@ -71,6 +72,15 @@ public sealed partial class UpsertAdminAiProviderHandler(
             return Result.Failure<AdminAiProviderDto>(new DomainError(
                 "admin.invalid_secret_ref",
                 "secretRef must be a secret reference ('env:NAME' or 'file:NAME'), never a raw API key."));
+        }
+
+        if (!req.IsExternal &&
+            verifiedLocalPolicy is not null &&
+            !verifiedLocalPolicy.IsVerifiablyLocal(req.Provider, req.Endpoint))
+        {
+            return Result.Failure<AdminAiProviderDto>(new DomainError(
+                "admin.provider_not_verifiably_local",
+                "Only Ollama or TesseractHttp providers on a trusted local endpoint (localhost, loopback IP, or Hemou:ExternalAi:TrustedLocalHosts) may set isExternal=false."));
         }
 
         if (req.IsExternal &&

@@ -9,6 +9,11 @@ namespace Hemou.Infrastructure.Security;
 /// </summary>
 public static class TrustedLocalAiEndpoint
 {
+    public static bool IsVerifiablyLocalProvider(string? providerKind, string? endpoint, IEnumerable<string>? trustedLocalHosts) =>
+        (string.Equals(providerKind, "Ollama", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(providerKind, "TesseractHttp", StringComparison.OrdinalIgnoreCase)) &&
+        IsTrusted(endpoint, trustedLocalHosts);
+
     public static bool IsTrusted(string? endpoint, IEnumerable<string>? trustedLocalHosts)
     {
         if (string.IsNullOrWhiteSpace(endpoint) ||

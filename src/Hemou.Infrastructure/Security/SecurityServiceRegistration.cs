@@ -44,6 +44,7 @@ public static class SecurityServiceRegistration
 
         services.TryAddSingleton<ExternalEndpointValidator>();
         services.TryAddSingleton<IExternalEndpointValidator>(sp => sp.GetRequiredService<ExternalEndpointValidator>());
+        services.TryAddSingleton<IVerifiedLocalAiProviderPolicy, VerifiedLocalAiProviderPolicy>();
         services.TryAddSingleton<ExternalAiEgressPolicy>();
         services.TryAddTransient<ExternalAiGuardHandler>();
 

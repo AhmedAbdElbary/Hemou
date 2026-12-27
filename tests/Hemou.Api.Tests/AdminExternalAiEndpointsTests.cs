@@ -352,6 +352,43 @@ public sealed class AdminExternalAiEndpointsTests(ApiPostgresFixture postgres)
     }
 
     [Fact]
+    public async Task UpsertAiProvider_RejectsIsExternalFalse_WhenNotVerifiablyLocal()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = ConfigureFactory(baseFactory);
+        using var client = factory.CreateClient();
+
+        var token = TestJwtTokenIssuer.IssueToken("admin-m12", ["Admin"]);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        // OpenAI with isExternal=false -> 400 admin.provider_not_verifiably_local
+        using var openAiResp = await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/fake-local-{Guid.NewGuid():N}",
+            new AdminAiProviderUpsertRequest(
+                "Embedding", "OpenAI", "https://api.openai.com", "text-embedding-3-small", null, null, true,
+                SupportsEmbeddings: true, AuthScheme: "none", IsExternal: false, EmbeddingDimensions: 1024));
+        Assert.Equal(HttpStatusCode.BadRequest, openAiResp.StatusCode);
+        Assert.Contains("admin.provider_not_verifiably_local", await openAiResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Ollama on non-trusted remote host with isExternal=false -> 400 admin.provider_not_verifiably_local
+        using var remoteOllamaResp = await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/remote-ollama-{Guid.NewGuid():N}",
+            new AdminAiProviderUpsertRequest(
+                "Embedding", "Ollama", "https://ollama.example.com", "qwen3-embedding:0.6b", null, null, true,
+                SupportsEmbeddings: true, AuthScheme: "none", IsExternal: false, EmbeddingDimensions: 1024));
+        Assert.Equal(HttpStatusCode.BadRequest, remoteOllamaResp.StatusCode);
+        Assert.Contains("admin.provider_not_verifiably_local", await remoteOllamaResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Ollama on loopback with isExternal=false -> 200 OK
+        using var localOllamaResp = await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/local-ollama-{Guid.NewGuid():N}",
+            new AdminAiProviderUpsertRequest(
+                "Embedding", "Ollama", "http://127.0.0.1:11434", "qwen3-embedding:0.6b", null, null, true,
+                SupportsEmbeddings: true, AuthScheme: "none", IsExternal: false, EmbeddingDimensions: 1024));
+        Assert.Equal(HttpStatusCode.OK, localOllamaResp.StatusCode);
+    }
+
+    [Fact]
     public async Task UpdateSourceExternalEgress_RejectsConfidentialAndRestricted_AllowsInternal()
     {
         using var baseFactory = new HemouApiFactory();

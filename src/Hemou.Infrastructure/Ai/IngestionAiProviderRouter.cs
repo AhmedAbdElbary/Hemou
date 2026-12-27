@@ -55,7 +55,7 @@ public sealed class IngestionAiProviderRouter(
         if (string.IsNullOrWhiteSpace(providerId))
             return await ResolveGlobalEmbeddingGeneratorAsync(FindSource(snapshot, sourceName), sourceName, documentId, contextMissing: false, cancellationToken);
 
-        var provider = FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Embedding);
+        var provider = NormalizeEgressProvider(FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Embedding));
         var source = FindSource(snapshot, sourceName);
         var globalOpts = globalAiOptions.Value;
         var hasLocalFallback = IsGlobalEmbeddingVerifiedLocal();
@@ -110,7 +110,7 @@ public sealed class IngestionAiProviderRouter(
         if (string.IsNullOrWhiteSpace(providerId))
             return await ResolveGlobalChatClientAsync(FindSource(snapshot, sourceName), sourceName, documentId, contextMissing: false, cancellationToken);
 
-        var provider = FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Extraction);
+        var provider = NormalizeEgressProvider(FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Extraction));
         var source = FindSource(snapshot, sourceName);
         var hasLocalFallback = IsGlobalChatVerifiedLocal();
 
@@ -160,7 +160,7 @@ public sealed class IngestionAiProviderRouter(
         if (string.IsNullOrWhiteSpace(providerId))
             return await ResolveGlobalOcrServiceAsync(FindSource(snapshot, sourceName), sourceName, documentId, contextMissing: false, cancellationToken);
 
-        var provider = FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Ocr);
+        var provider = NormalizeEgressProvider(FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Ocr));
         var source = FindSource(snapshot, sourceName);
         var hasLocalFallback = IsGlobalOcrVerifiedLocal();
 
@@ -452,6 +452,11 @@ public sealed class IngestionAiProviderRouter(
 
     private IEnumerable<string> TrustedLocalHosts() =>
         externalAiOptions?.Value.TrustedLocalHosts ?? new ExternalAiOptions().TrustedLocalHosts;
+
+    private AdminAiProviderDto NormalizeEgressProvider(AdminAiProviderDto provider) =>
+        provider.IsExternal || TrustedLocalAiEndpoint.IsVerifiablyLocalProvider(provider.Provider, provider.Endpoint, TrustedLocalHosts())
+            ? provider
+            : provider with { IsExternal = true };
 
     private ExternalEgressPiiRedactor? RedactorFor(AdminSourceDto? source, AdminAiProviderDto provider) =>
         provider.IsExternal && RequiresPiiRedaction(source) ? _egressPiiRedactor : null;

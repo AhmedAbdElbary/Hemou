@@ -683,6 +683,33 @@ public sealed class ExternalAiIngestionRoutingTests
         Assert.Equal([ExternalAiHttpClientFactory.ClientName, ExternalAiHttpClientFactory.ClientName], factory.Names);
     }
 
+    [Fact]
+    public async Task BoundOpenAiProvider_WithIsExternalFalse_ForNonOptedInSource_IsDeniedWithZeroCalls()
+    {
+        var fakeHandler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var snapshot = new AdminConfigurationSnapshot(
+            1,
+            [new AdminSourceDto("src-1", "Document", ".", "prof-1", ["group:eng"], true, DateTimeOffset.UtcNow, AllowExternalAiEgress: false, DataClassification.Internal, true)],
+            [],
+            [],
+            [],
+            null,
+            [new AdminAiProviderDto("emb-1", "Embedding", "OpenAI", "https://api.openai.com", "embed-1", null, null, false, true, SupportsEmbeddings: true, AuthScheme: "none", IsExternal: false, EmbeddingDimensions: 4)],
+            [new AdminIndexProfileDto("prof-1", "embed-1", 4, "english", 400, 600, 50, EmbeddingProviderId: "emb-1")]);
+
+        var audits = new List<ExternalAiIngestionAuditedV1>();
+        var localEmbedder = new CountingLocalEmbeddingGenerator(4);
+        // Global dims differ (768 != 4) so fallback is not possible -> must fail closed (Denied) with 0 external calls.
+        var router = CreateRouter(snapshot, fakeHandler, localEmbedder, globalDims: 768, audits: audits);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
+
+        Assert.Equal(0, fakeHandler.CallCount);
+        Assert.Equal(0, localEmbedder.CallCount);
+        Assert.Contains(audits, a => a.Outcome == "Denied" && a.DenialReason!.Contains("source_egress_not_opted_in", StringComparison.Ordinal));
+    }
+
     private static AdminConfigurationSnapshot CreateUnboundSnapshot(bool allowEgress, DataClassification classification) =>
         new(
             1,
