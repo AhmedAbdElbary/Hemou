@@ -461,6 +461,49 @@ public sealed class ExternalAiSecurityTests
         }
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task ExternalOllama_NonSuccessWithSecretInReasonPhrase_NeverLeaksIntoException(HttpStatusCode status)
+    {
+        const string secret = "OLLAMA-REASON-SECRET-9f4a1d";
+        const string envVar = "HEMOU_TEST_OLLAMA_REASON_KEY";
+        Environment.SetEnvironmentVariable(envVar, secret);
+        try
+        {
+            var handler = new StubHandler(_ => new HttpResponseMessage(status)
+            {
+                ReasonPhrase = $"denied for key {secret}",
+                Content = new StringContent($"raw body {secret}", Encoding.UTF8, "text/plain"),
+            });
+            var router = CreateCustomKeyRouter(handler, $"env:{envVar}", null, providerKind: "Ollama", clientFactory: () => new HttpClient(handler, disposeHandler: false));
+
+            var embedding = await router.ResolveEmbeddingGeneratorAsync("p1", "pub-src", Guid.NewGuid());
+            var embEx = await Assert.ThrowsAsync<HttpRequestException>(() => embedding.GenerateAsync(["hello"]));
+            var chat = (await router.ResolveExtractionChatClientAsync("p1", "pub-src", Guid.NewGuid()))!;
+            var chatEx = await Assert.ThrowsAsync<HttpRequestException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
+            var streamEx = await Assert.ThrowsAsync<HttpRequestException>(async () =>
+            {
+                await foreach (var _ in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+                {
+                }
+            });
+
+            foreach (var ex in new[] { embEx, chatEx, streamEx })
+            {
+                Assert.Equal(status, ex.StatusCode);
+                Assert.Contains(((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture), ex.Message, StringComparison.Ordinal);
+                Assert.Null(ex.InnerException);
+                Assert.DoesNotContain(secret, ex.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain("denied for key", ex.ToString(), StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
     [Fact]
     public async Task ExternalOllama_ChunkedOversizedResponse_IsBoundedByGuardHandler()
     {

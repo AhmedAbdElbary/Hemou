@@ -29,6 +29,10 @@ public sealed class SanitizingOllamaClient(OllamaApiClient inner, string? creden
         {
             throw Sanitize(ex);
         }
+        catch (HttpRequestException ex)
+        {
+            throw Sanitize(ex);
+        }
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
@@ -54,6 +58,10 @@ public sealed class SanitizingOllamaClient(OllamaApiClient inner, string? creden
             {
                 throw Sanitize(ex);
             }
+            catch (HttpRequestException ex)
+            {
+                throw Sanitize(ex);
+            }
 
             yield return update;
         }
@@ -72,6 +80,10 @@ public sealed class SanitizingOllamaClient(OllamaApiClient inner, string? creden
         {
             throw Sanitize(ex);
         }
+        catch (HttpRequestException ex)
+        {
+            throw Sanitize(ex);
+        }
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>
@@ -84,4 +96,10 @@ public sealed class SanitizingOllamaClient(OllamaApiClient inner, string? creden
     private HttpRequestException Sanitize(OllamaException ex) => ex is ResponseError
         ? new HttpRequestException(UpstreamErrorSanitizer.Scrub($"{Operation} returned an in-stream error.", credential))
         : UpstreamErrorSanitizer.CreateException(Operation, HttpStatusCode.BadRequest, null, credential);
+
+    // EnsureSuccessStatusCode embeds the upstream-controlled ReasonPhrase in the message, so keep only the numeric status.
+    private HttpRequestException Sanitize(HttpRequestException ex) => new(
+        UpstreamErrorSanitizer.Scrub($"{Operation} request failed with HTTP {(int?)ex.StatusCode ?? 0}.", credential),
+        null,
+        ex.StatusCode);
 }
