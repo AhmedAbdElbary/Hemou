@@ -33,7 +33,7 @@ internal static class OpenAiWireProtocol
 
         using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: false, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        await ThrowIfUpstreamErrorAsync(resp, "Chat provider", apiKey, cts.Token);
+        await ThrowIfUpstreamErrorAsync(resp, "Chat provider", apiKey, httpClient.MaxResponseContentBufferSize, cts.Token);
         var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
 
         var parsed = JsonSerializer.Deserialize<ChatCompletionDto>(body, JsonOptions)
@@ -94,7 +94,7 @@ internal static class OpenAiWireProtocol
 
         using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: true, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        await ThrowIfUpstreamErrorAsync(resp, "Chat provider stream", apiKey, cts.Token);
+        await ThrowIfUpstreamErrorAsync(resp, "Chat provider stream", apiKey, httpClient.MaxResponseContentBufferSize, cts.Token);
 
         await using var stream = await BoundedResponseReader.OpenReadStreamAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
@@ -180,7 +180,7 @@ internal static class OpenAiWireProtocol
         ApplyAuth(req, apiKey, isAzure, authScheme, authHeaderName);
 
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        await ThrowIfUpstreamErrorAsync(resp, "Embedding provider", apiKey, cts.Token);
+        await ThrowIfUpstreamErrorAsync(resp, "Embedding provider", apiKey, httpClient.MaxResponseContentBufferSize, cts.Token);
         var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
 
         var parsed = JsonSerializer.Deserialize<EmbeddingResponseDto>(body, JsonOptions)
@@ -205,12 +205,13 @@ internal static class OpenAiWireProtocol
         HttpResponseMessage response,
         string operation,
         string? apiKey,
+        long maxResponseBytes,
         CancellationToken cancellationToken)
     {
         if (response.IsSuccessStatusCode)
             return;
 
-        var errorBody = await BoundedResponseReader.ReadErrorPrefixAsync(response.Content, cancellationToken);
+        var errorBody = await BoundedResponseReader.ReadErrorPrefixAsync(response.Content, maxResponseBytes, cancellationToken);
         throw UpstreamErrorSanitizer.CreateException(operation, response.StatusCode, errorBody, apiKey);
     }
 

@@ -28,14 +28,14 @@ public static class BoundedResponseReader
         return new BoundedReadStream(stream, maxBytes);
     }
 
-    /// <summary>Reads at most <see cref="MaxErrorBodyBytes"/> of an error body; the remainder is discarded, never buffered.</summary>
-    public static async Task<string> ReadErrorPrefixAsync(HttpContent content, CancellationToken cancellationToken)
+    /// <summary>Reads at most <see cref="MaxErrorBodyBytes"/> (or <paramref name="maxResponseBytes"/>, if smaller) of an error body; the remainder is discarded, never buffered.</summary>
+    public static async Task<string> ReadErrorPrefixAsync(HttpContent content, long maxResponseBytes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(content);
         try
         {
             await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var buffer = new byte[MaxErrorBodyBytes];
+            var buffer = new byte[maxResponseBytes > 0 ? (int)Math.Min(MaxErrorBodyBytes, maxResponseBytes) : MaxErrorBodyBytes];
             var total = 0;
             int read;
             while (total < buffer.Length &&

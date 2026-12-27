@@ -416,11 +416,97 @@ public sealed class ExternalAiSecurityTests
         }
     }
 
+    [Fact]
+    public async Task ExternalOllama_Http400EchoingSecret_NeverLeaksRawBodyIntoExceptionsOrLogs()
+    {
+        const string secret = "OLLAMA-SECRET-5c2b8e";
+        const string envVar = "HEMOU_TEST_OLLAMA_KEY";
+        Environment.SetEnvironmentVariable(envVar, secret);
+        try
+        {
+            var echoBody = JsonSerializer.Serialize(new { error = $"raw upstream failure for key {secret}" });
+            var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent(echoBody, Encoding.UTF8, "application/json") });
+            var logProvider = new CapturingLoggerProvider();
+            using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logProvider).SetMinimumLevel(LogLevel.Trace));
+            var router = CreateCustomKeyRouter(handler, $"env:{envVar}", loggerFactory.CreateLogger<IngestionAiProviderRouter>(), providerKind: "Ollama", clientFactory: () => new HttpClient(handler, disposeHandler: false));
+
+            var embedding = await router.ResolveEmbeddingGeneratorAsync("p1", "pub-src", Guid.NewGuid());
+            var embEx = await Assert.ThrowsAsync<HttpRequestException>(() => embedding.GenerateAsync(["hello"]));
+            var chat = (await router.ResolveExtractionChatClientAsync("p1", "pub-src", Guid.NewGuid()))!;
+            var chatEx = await Assert.ThrowsAsync<HttpRequestException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
+            var streamEx = await Assert.ThrowsAsync<HttpRequestException>(async () =>
+            {
+                await foreach (var _ in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+                {
+                }
+            });
+
+            foreach (var ex in new[] { embEx, chatEx, streamEx })
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, ex.StatusCode);
+                Assert.Contains("400", ex.Message, StringComparison.Ordinal);
+                Assert.DoesNotContain(secret, ex.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain("raw upstream failure", ex.ToString(), StringComparison.Ordinal);
+            }
+
+            foreach (var entry in logProvider.Entries)
+            {
+                Assert.DoesNotContain(secret, entry, StringComparison.Ordinal);
+                Assert.DoesNotContain("raw upstream failure", entry, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalOllama_ChunkedOversizedResponse_IsBoundedByGuardHandler()
+    {
+        const string envVar = "HEMOU_TEST_OLLAMA_BOUNDED_KEY";
+        Environment.SetEnvironmentVariable(envVar, "bounded-key");
+        try
+        {
+            var stub = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnknownLengthContent(64 * 1024) });
+            var guard = new ExternalAiGuardHandler(Options.Create(new ExternalAiOptions { MaxResponseBytes = 1024 })) { InnerHandler = stub };
+            var router = CreateCustomKeyRouter(stub, $"env:{envVar}", null, providerKind: "Ollama", clientFactory: () => new HttpClient(guard, disposeHandler: false));
+
+            var embedding = await router.ResolveEmbeddingGeneratorAsync("p1", "pub-src", Guid.NewGuid());
+            var embEx = await Assert.ThrowsAnyAsync<Exception>(() => embedding.GenerateAsync(["hello"]));
+            var chat = (await router.ResolveExtractionChatClientAsync("p1", "pub-src", Guid.NewGuid()))!;
+            var streamEx = await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                await foreach (var _ in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+                {
+                }
+            });
+
+            foreach (var ex in new[] { embEx, streamEx })
+                Assert.Contains("maximum allowed size (1024 bytes)", ex.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task BoundedResponseReader_ErrorPrefix_RespectsSmallerMaxResponseBytes()
+    {
+        var prefix = await BoundedResponseReader.ReadErrorPrefixAsync(new UnknownLengthContent(64 * 1024), 1024, CancellationToken.None);
+        var defaultPrefix = await BoundedResponseReader.ReadErrorPrefixAsync(new UnknownLengthContent(128 * 1024), 0, CancellationToken.None);
+
+        Assert.Equal(1024, prefix.Length);
+        Assert.Equal(BoundedResponseReader.MaxErrorBodyBytes, defaultPrefix.Length);
+    }
     private static IngestionAiProviderRouter CreateCustomKeyRouter(
         HttpMessageHandler handler,
         string secretRef,
         ILogger<IngestionAiProviderRouter>? logger,
-        HttpClient? client = null)
+        HttpClient? client = null,
+        string providerKind = "OpenAICompatible",
+        Func<HttpClient>? clientFactory = null)
     {
         var snapshot = new AdminConfigurationSnapshot(
             1,
@@ -429,7 +515,7 @@ public sealed class ExternalAiSecurityTests
             [],
             [],
             null,
-            [new AdminAiProviderDto("ext-1", "Embedding", "OpenAICompatible", "https://api.example.com", "m1", null, secretRef, true, true, SupportsEmbeddings: true, SupportsExtraction: true, AuthScheme: "custom-header", AuthHeaderName: "X-Api-Key", IsExternal: true, EmbeddingDimensions: 4)],
+            [new AdminAiProviderDto("ext-1", "Embedding", providerKind, "https://api.example.com", "m1", null, secretRef, true, true, SupportsEmbeddings: true, SupportsExtraction: true, AuthScheme: "custom-header", AuthHeaderName: "X-Api-Key", IsExternal: true, EmbeddingDimensions: 4)],
             [new AdminIndexProfileDto("p1", "m1", 4, "english", 400, 600, 50, EmbeddingProviderId: "ext-1", ExtractionProviderId: "ext-1")]);
 
         return new IngestionAiProviderRouter(
@@ -437,7 +523,7 @@ public sealed class ExternalAiSecurityTests
             new ExternalAiEgressPolicy(),
             new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
             new SecretReferenceResolver(Options.Create(new SecretOptions())),
-            new SingleHttpClientFactory(client ?? new HttpClient(handler)),
+            clientFactory is null ? new SingleHttpClientFactory(client ?? new HttpClient(handler)) : new PerCallHttpClientFactory(clientFactory),
             Options.Create(new AiProviderOptions { Provider = "Ollama", Endpoint = "http://127.0.0.1:11434", EmbeddingDimensions = 4 }),
             Options.Create(new OcrOptions()),
             new DummyEmbeddingGenerator(),
@@ -489,6 +575,11 @@ public sealed class ExternalAiSecurityTests
     private sealed class SingleHttpClientFactory(HttpClient client) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class PerCallHttpClientFactory(Func<HttpClient> create) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => create();
     }
 
     private sealed class StaticSnapshotProvider(AdminConfigurationSnapshot snapshot) : IAdminConfigurationSnapshotProvider

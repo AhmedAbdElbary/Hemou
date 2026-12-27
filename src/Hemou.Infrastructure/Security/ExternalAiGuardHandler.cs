@@ -42,6 +42,10 @@ public sealed class ExternalAiGuardHandler(IOptions<ExternalAiOptions> options) 
                 $"External AI response from '{sanitizedUri}' exceeded maximum allowed size ({maxBytes} bytes).");
         }
 
+        // Chunked or missing Content-Length responses are bounded on the bytes actually read by any consumer.
+        if (maxBytes > 0)
+            response.Content = new BoundedHttpContent(response.Content, maxBytes);
+
         return response;
     }
 }

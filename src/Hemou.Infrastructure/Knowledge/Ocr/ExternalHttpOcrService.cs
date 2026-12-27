@@ -74,7 +74,7 @@ public sealed class ExternalHttpOcrService(
         using var resp = await httpClient.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
         if (!resp.IsSuccessStatusCode)
         {
-            var errorBody = await BoundedResponseReader.ReadErrorPrefixAsync(resp.Content, timeoutCts.Token);
+            var errorBody = await BoundedResponseReader.ReadErrorPrefixAsync(resp.Content, httpClient.MaxResponseContentBufferSize, timeoutCts.Token);
             throw UpstreamErrorSanitizer.CreateException(
                 $"External OCR endpoint '{sanitizedUri}'",
                 resp.StatusCode,

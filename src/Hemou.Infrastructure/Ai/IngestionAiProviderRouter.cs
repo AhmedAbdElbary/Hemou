@@ -221,7 +221,7 @@ public sealed class IngestionAiProviderRouter(
 
         return provider.Provider switch
         {
-            "Ollama" => CreateOllamaClient(httpClient, provider),
+            "Ollama" => CreateOllamaClient(httpClient, provider, apiKey),
             "OpenAI" or "OpenAICompatible" => new OpenAiEmbeddingAdapter(httpClient, opts, provider.AuthScheme, provider.AuthHeaderName),
             "AzureOpenAI" => new AzureOpenAiEmbeddingAdapter(httpClient, opts, provider.AuthScheme, provider.AuthHeaderName),
             _ => throw new InvalidOperationException($"Unsupported embedding provider '{provider.Provider}'.")
@@ -236,7 +236,7 @@ public sealed class IngestionAiProviderRouter(
 
         return provider.Provider switch
         {
-            "Ollama" => CreateOllamaClient(httpClient, provider),
+            "Ollama" => CreateOllamaClient(httpClient, provider, apiKey),
             "OpenAI" or "OpenAICompatible" => new OpenAiChatAdapter(httpClient, opts, provider.AuthScheme, provider.AuthHeaderName),
             "AzureOpenAI" => new AzureOpenAiChatAdapter(httpClient, opts, provider.AuthScheme, provider.AuthHeaderName),
             _ => throw new InvalidOperationException($"Unsupported extraction chat provider '{provider.Provider}'.")
@@ -499,7 +499,7 @@ public sealed class IngestionAiProviderRouter(
         var httpClient = httpClientFactory.CreateClient(ExternalAiHttpClientFactory.ClientName);
         return opts.Provider switch
         {
-            "Ollama" => CreateOllamaClient(httpClient, provider),
+            "Ollama" => CreateOllamaClient(httpClient, provider, opts.ApiKey),
             "OpenAI" => new OpenAiEmbeddingAdapter(httpClient, opts),
             "AzureOpenAI" => new AzureOpenAiEmbeddingAdapter(httpClient, opts),
             _ => throw new InvalidOperationException($"Unsupported AI provider: {opts.Provider}")
@@ -512,7 +512,7 @@ public sealed class IngestionAiProviderRouter(
         var httpClient = httpClientFactory.CreateClient(ExternalAiHttpClientFactory.ClientName);
         return provider.Provider switch
         {
-            "Ollama" => CreateOllamaClient(httpClient, provider),
+            "Ollama" => CreateOllamaClient(httpClient, provider, opts.ApiKey),
             "OpenAI" => new OpenAiChatAdapter(httpClient, opts),
             "AzureOpenAI" => new AzureOpenAiChatAdapter(httpClient, opts),
             _ => throw new InvalidOperationException($"Unsupported AI provider: {provider.Provider}")
@@ -587,9 +587,9 @@ public sealed class IngestionAiProviderRouter(
             IsExternal: true);
 
     // External Ollama must use the SSRF/DNS-rebinding protected "HemouExternalAi" client, never a private HttpClient.
-    private static OllamaApiClient CreateOllamaClient(HttpClient httpClient, AdminAiProviderDto provider)
+    private static SanitizingOllamaClient CreateOllamaClient(HttpClient httpClient, AdminAiProviderDto provider, string? credential)
     {
         httpClient.BaseAddress = new Uri(provider.Endpoint);
-        return new OllamaApiClient(httpClient, provider.Model);
+        return new SanitizingOllamaClient(new OllamaApiClient(httpClient, provider.Model), credential);
     }
 }
