@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using Hemou.Application.Admin;
 using Hemou.Application.Audit.Contracts;
@@ -35,7 +34,7 @@ public sealed class IngestionAiProviderRouter(
     ILogger<IngestionAiProviderRouter>? logger = null,
     Action<ExternalAiIngestionAuditedV1>? auditObserver = null) : IIngestionAiProviderRouter
 {
-    private readonly ConcurrentDictionary<(string ProviderId, long Version), ResiliencePipeline> _pipelineCache = new();
+    private readonly ExternalProviderPipelineCache _pipelineCache = new();
 
     public async ValueTask<IEmbeddingGenerator<string, Embedding<float>>> ResolveEmbeddingGeneratorAsync(
         string? profileName,
@@ -79,7 +78,7 @@ public sealed class IngestionAiProviderRouter(
         }
 
         ValidateExternalEndpointIfNeeded(provider);
-        var pipeline = GetOrCreatePipeline(provider, snapshot.Version);
+        var pipeline = GetOrCreatePipeline(provider, snapshot);
         var expectedDims = provider.EmbeddingDimensions ?? profile?.EmbeddingDimensions ?? globalOpts.EmbeddingDimensions;
 
         return new RoutedEmbeddingGenerator(
@@ -131,7 +130,7 @@ public sealed class IngestionAiProviderRouter(
         }
 
         ValidateExternalEndpointIfNeeded(provider);
-        var pipeline = GetOrCreatePipeline(provider, snapshot.Version);
+        var pipeline = GetOrCreatePipeline(provider, snapshot);
         var redactor = provider.IsExternal && (source?.PiiRedactionBeforeExternal ?? true) ? piiRedactor : null;
 
         return new RoutedChatClient(
@@ -183,7 +182,7 @@ public sealed class IngestionAiProviderRouter(
         }
 
         ValidateExternalEndpointIfNeeded(provider);
-        var pipeline = GetOrCreatePipeline(provider, snapshot.Version);
+        var pipeline = GetOrCreatePipeline(provider, snapshot);
         var httpClient = CreateHttpClient(provider);
         var innerOcr = new ExternalHttpOcrService(httpClient, provider, secretResolver, ocrOptions);
 
@@ -251,17 +250,14 @@ public sealed class IngestionAiProviderRouter(
             throw new InvalidOperationException($"External AI provider '{provider.Id}' has invalid endpoint: {error}");
     }
 
-    private ResiliencePipeline GetOrCreatePipeline(AdminAiProviderDto provider, long snapshotVersion)
+    private ResiliencePipeline GetOrCreatePipeline(AdminAiProviderDto provider, AdminConfigurationSnapshot snapshot)
     {
-        if (_pipelineCache.TryGetValue((provider.Id, snapshotVersion), out var cached))
-            return cached;
+        if (resiliencePipelines is null)
+            return ResiliencePipeline.Empty;
 
-        var pipeline = resiliencePipelines is not null
-            ? resiliencePipelines.CreateExternalProviderPipeline(provider.MaxRequestsPerMinute)
-            : ResiliencePipeline.Empty;
-
-        _pipelineCache[(provider.Id, snapshotVersion)] = pipeline;
-        return pipeline;
+        return _pipelineCache
+            .GetOrCreate(snapshot, provider, p => resiliencePipelines.CreateExternalProviderPipeline(p.MaxRequestsPerMinute))
+            .Pipeline;
     }
 
     private AiProviderOptions BuildProviderOptions(

@@ -398,6 +398,76 @@ public sealed class ExternalAiIngestionRoutingTests
         }
     }
 
+    [Fact]
+    public async Task PipelineCache_UnchangedConfigAcrossRefreshes_ReusesPipeline_ChangedOrRemovedConfigDisposesOld()
+    {
+        var pipelines = new HemouResiliencePipelines(Options.Create(new ResilienceOptions { RetryCount = 0, RequestTimeoutSeconds = 10 }));
+        using var cache = new ExternalProviderPipelineCache();
+        var provider = new AdminAiProviderDto("emb-1", "Embedding", "OpenAI", "https://api.example.com", "embed-1", null, "env:X", true, true, IsExternal: true, MaxRequestsPerMinute: 5);
+
+        var first = cache.GetOrCreate(WithProviders(1, provider), provider, p => pipelines.CreateExternalProviderPipeline(p.MaxRequestsPerMinute));
+        var second = cache.GetOrCreate(WithProviders(2, provider), provider, p => pipelines.CreateExternalProviderPipeline(p.MaxRequestsPerMinute));
+        Assert.Same(first, second);
+
+        var changed = provider with { MaxRequestsPerMinute = 10 };
+        var third = cache.GetOrCreate(WithProviders(3, changed), changed, p => pipelines.CreateExternalProviderPipeline(p.MaxRequestsPerMinute));
+        Assert.NotSame(first, third);
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await first.RateLimiter!.AcquireAsync(1));
+
+        var other = provider with { Id = "emb-2" };
+        cache.GetOrCreate(WithProviders(4, other), other, p => pipelines.CreateExternalProviderPipeline(p.MaxRequestsPerMinute));
+        Assert.Equal(1, cache.Count);
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await third.RateLimiter!.AcquireAsync(1));
+    }
+
+    [Fact]
+    public async Task RateLimitWindow_SurvivesSnapshotRefreshWithUnchangedProviderConfig()
+    {
+        const string envVar = "HEMOU_TEST_RPM_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-rpm-test");
+        try
+        {
+            var fakeHandler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(new { model = "embed-1", data = new[] { new { index = 0, embedding = new[] { 1f, 0f, 0f, 0f } } } }),
+                    Encoding.UTF8,
+                    "application/json")
+            });
+            var baseSnapshot = CreateSnapshot(true, DataClassification.Public, 4, 4, $"env:{envVar}");
+            var limited = baseSnapshot with
+            {
+                AiProviders = baseSnapshot.AiProviders!.Select(p => p with { MaxRequestsPerMinute = 1 }).ToArray()
+            };
+            var snapshots = new MutableSnapshotProvider(limited);
+            var router = new IngestionAiProviderRouter(
+                snapshots,
+                new ExternalAiEgressPolicy(),
+                new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
+                new SecretReferenceResolver(Options.Create(new SecretOptions())),
+                new SingleHttpClientFactory(new HttpClient(fakeHandler)),
+                Options.Create(new AiProviderOptions { Provider = "Ollama", ChatProvider = "Ollama", Endpoint = "http://127.0.0.1:11434", EmbeddingDimensions = 4 }),
+                Options.Create(new OcrOptions { Enabled = true }),
+                new CountingLocalEmbeddingGenerator(4),
+                resiliencePipelines: new HemouResiliencePipelines(Options.Create(new ResilienceOptions { RetryCount = 0, RequestTimeoutSeconds = 10 })));
+
+            var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
+            await gen.GenerateAsync(["first"]);
+
+            snapshots.Current = limited with { Version = limited.Version + 1 };
+            var refreshed = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
+            await Assert.ThrowsAsync<RateLimitRejectedException>(() => refreshed.GenerateAsync(["second"]));
+            Assert.Equal(1, fakeHandler.CallCount);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    private static AdminConfigurationSnapshot WithProviders(long version, params AdminAiProviderDto[] providers) =>
+        new(version, [], [], [], [], null, providers, []);
+
     private static AdminConfigurationSnapshot CreateSnapshot(
         bool allowEgress,
         DataClassification classification,
@@ -472,6 +542,12 @@ public sealed class ExternalAiIngestionRoutingTests
     private sealed class SingleHttpClientFactory(HttpClient client) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => client;
+    }
+
+    private sealed class MutableSnapshotProvider(AdminConfigurationSnapshot initial) : IAdminConfigurationSnapshotProvider
+    {
+        public AdminConfigurationSnapshot Current { get; set; } = initial;
+        public Task RefreshAsync(CancellationToken ct = default) => Task.CompletedTask;
     }
 
     private sealed class StaticSnapshotProvider(AdminConfigurationSnapshot snapshot) : IAdminConfigurationSnapshotProvider

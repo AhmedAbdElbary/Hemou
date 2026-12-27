@@ -21,13 +21,14 @@ public sealed class HemouResiliencePipelines
     public ResiliencePipeline EmbeddingPipeline { get; }
     public ResiliencePipeline ChatPipeline { get; }
 
-    public ResiliencePipeline CreateExternalProviderPipeline(int? maxRequestsPerMinute = null)
+    public ExternalProviderPipeline CreateExternalProviderPipeline(int? maxRequestsPerMinute = null)
     {
         var builder = new ResiliencePipelineBuilder();
+        FixedWindowRateLimiter? limiter = null;
 
         if (maxRequestsPerMinute is > 0)
         {
-            var limiter = new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
+            limiter = new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
             {
                 PermitLimit = maxRequestsPerMinute.Value,
                 Window = TimeSpan.FromMinutes(1),
@@ -37,7 +38,7 @@ public sealed class HemouResiliencePipelines
         }
 
         ConfigureCoreStrategies(builder, _options);
-        return builder.Build();
+        return new ExternalProviderPipeline(builder.Build(), limiter);
     }
 
     private static ResiliencePipeline BuildPipeline(ResilienceOptions opts)
