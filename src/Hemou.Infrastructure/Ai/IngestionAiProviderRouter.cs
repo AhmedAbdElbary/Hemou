@@ -335,9 +335,10 @@ public sealed class IngestionAiProviderRouter(
         var opts = globalAiOptions.Value;
         var provider = CreateGlobalProviderDescriptor(IngestionAiStage.Embedding, opts.Provider, opts.Endpoint, opts.EmbeddingModel);
         await EnsureGlobalEgressAllowedAsync(source, provider, IngestionAiStage.Embedding, sourceName, documentId, contextMissing, cancellationToken);
+        await EnsureGlobalEndpointValidAsync(provider, IngestionAiStage.Embedding, sourceName, documentId, cancellationToken);
 
         return new RoutedEmbeddingGenerator(
-            () => globalEmbeddingGenerator,
+            () => CreateGlobalExternalEmbeddingGenerator(provider),
             provider,
             sourceName!,
             documentId,
@@ -357,11 +358,20 @@ public sealed class IngestionAiProviderRouter(
             return globalChatClient;
 
         var opts = globalAiOptions.Value;
-        var provider = CreateGlobalProviderDescriptor(IngestionAiStage.Extraction, EffectiveGlobalChatProvider(), opts.Endpoint, opts.ChatModel);
+        var chatProvider = EffectiveGlobalChatProvider();
+        var provider = CreateGlobalProviderDescriptor(IngestionAiStage.Extraction, chatProvider, opts.Endpoint, opts.ChatModel);
         await EnsureGlobalEgressAllowedAsync(source, provider, IngestionAiStage.Extraction, sourceName, documentId, contextMissing, cancellationToken);
 
+        // GitHub Copilot chat goes through the Copilot SDK bridge, not an HTTP call to Hemou:Ai:Endpoint.
+        Func<IChatClient> chatFactory = () => globalChatClient;
+        if (chatProvider is not ("GitHubCopilot" or "CopilotSdk"))
+        {
+            await EnsureGlobalEndpointValidAsync(provider, IngestionAiStage.Extraction, sourceName, documentId, cancellationToken);
+            chatFactory = () => CreateGlobalExternalChatClient(provider);
+        }
+
         return new RoutedChatClient(
-            () => globalChatClient,
+            chatFactory,
             provider,
             sourceName!,
             documentId,
@@ -391,8 +401,14 @@ public sealed class IngestionAiProviderRouter(
                 $"External AI egress denied for source '{sourceName}' at stage 'Ocr': {PiiRedactionRequiresLocalOcr}");
         }
 
+        await EnsureGlobalEndpointValidAsync(provider, IngestionAiStage.Ocr, sourceName, documentId, cancellationToken);
+        var externalOcr = new HttpOcrService(
+            httpClientFactory.CreateClient(ExternalAiHttpClientFactory.ClientName),
+            ocrOptions,
+            snapshotProvider);
+
         return new RoutedOcrService(
-            ocr,
+            externalOcr,
             provider,
             sourceName!,
             documentId,
@@ -460,6 +476,48 @@ public sealed class IngestionAiProviderRouter(
 
     private ExternalEgressPiiRedactor? RedactorFor(AdminSourceDto? source, AdminAiProviderDto provider) =>
         provider.IsExternal && RequiresPiiRedaction(source) ? _egressPiiRedactor : null;
+
+    // Permitted global external calls get the same endpoint validation as bound external providers; failures are audited.
+    private async Task EnsureGlobalEndpointValidAsync(
+        AdminAiProviderDto provider,
+        IngestionAiStage stage,
+        string? sourceName,
+        Guid? documentId,
+        CancellationToken cancellationToken)
+    {
+        if (endpointValidator.TryValidate(provider.Endpoint, out _, out var error))
+            return;
+
+        await EmitAuditAsync(CreateDecisionAudit(provider, stage, sourceName ?? string.Empty, documentId, "Denied", "external_endpoint_invalid"), cancellationToken);
+        throw new InvalidOperationException($"External AI provider '{provider.Id}' has invalid endpoint: {error}");
+    }
+
+    // Global external clients are rebuilt over the SSRF-protected "HemouExternalAi" client; the global API key is reused as-is.
+    private IEmbeddingGenerator<string, Embedding<float>> CreateGlobalExternalEmbeddingGenerator(AdminAiProviderDto provider)
+    {
+        var opts = globalAiOptions.Value;
+        var httpClient = httpClientFactory.CreateClient(ExternalAiHttpClientFactory.ClientName);
+        return opts.Provider switch
+        {
+            "Ollama" => CreateOllamaClient(httpClient, provider),
+            "OpenAI" => new OpenAiEmbeddingAdapter(httpClient, opts),
+            "AzureOpenAI" => new AzureOpenAiEmbeddingAdapter(httpClient, opts),
+            _ => throw new InvalidOperationException($"Unsupported AI provider: {opts.Provider}")
+        };
+    }
+
+    private IChatClient CreateGlobalExternalChatClient(AdminAiProviderDto provider)
+    {
+        var opts = globalAiOptions.Value;
+        var httpClient = httpClientFactory.CreateClient(ExternalAiHttpClientFactory.ClientName);
+        return provider.Provider switch
+        {
+            "Ollama" => CreateOllamaClient(httpClient, provider),
+            "OpenAI" => new OpenAiChatAdapter(httpClient, opts),
+            "AzureOpenAI" => new AzureOpenAiChatAdapter(httpClient, opts),
+            _ => throw new InvalidOperationException($"Unsupported AI provider: {provider.Provider}")
+        };
+    }
 
     private static bool RequiresPiiRedaction(AdminSourceDto? source) => source?.PiiRedactionBeforeExternal ?? true;
 

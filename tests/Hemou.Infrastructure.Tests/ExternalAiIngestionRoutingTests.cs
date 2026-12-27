@@ -506,14 +506,76 @@ public sealed class ExternalAiIngestionRoutingTests
         var snapshot = CreateUnboundSnapshot(allowEgress: true, DataClassification.Public);
         var audits = new List<ExternalAiIngestionAuditedV1>();
         var globalEmbedder = new CountingLocalEmbeddingGenerator(4);
-        var router = CreateRouter(snapshot, new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)), globalEmbedder, 4, audits, globalOptions: ExternalGlobalOptions());
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { model = "text-embedding-3-small", data = new[] { new { index = 0, embedding = new[] { 1f, 0f, 0f, 0f } } } }),
+                Encoding.UTF8,
+                "application/json")
+        });
+        var router = CreateRouter(snapshot, handler, globalEmbedder, 4, audits, globalOptions: ExternalGlobalOptions());
 
         var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
         Assert.NotSame(globalEmbedder, gen);
         await gen.GenerateAsync(["hello"]);
 
-        Assert.Equal(1, globalEmbedder.CallCount);
+        Assert.Equal(0, globalEmbedder.CallCount);
+        Assert.Equal("api.openai.example", Assert.Single(handler.Requests).RequestUri!.Host);
         Assert.Equal(["Allowed", "Succeeded"], audits.Select(a => a.Outcome));
+    }
+
+    [Fact]
+    public async Task UnboundStage_AllowedGlobalExternalProvider_IsSubjectToEndpointValidatorAndGuardHandler()
+    {
+        var snapshot = CreateUnboundSnapshot(allowEgress: true, DataClassification.Public);
+        snapshot = snapshot with { Sources = [snapshot.Sources[0] with { PiiRedactionBeforeExternal = false }] };
+        var audits = new List<ExternalAiIngestionAuditedV1>();
+        var globalEmbedder = new CountingLocalEmbeddingGenerator(4);
+        var globalChat = new CountingChatClient();
+        var redirect = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = new Uri("http://169.254.169.254/") } });
+
+        var privateIpOptions = new AiProviderOptions
+        {
+            Provider = "OpenAI", ChatProvider = "OpenAI", Endpoint = "https://10.0.0.5", ChatModel = "gpt-4o-mini", EmbeddingModel = "text-embedding-3-small", EmbeddingDimensions = 4
+        };
+        var blocked = CreateRouter(snapshot, redirect, globalEmbedder, 4, audits, globalOptions: privateIpOptions, globalChat: globalChat);
+        var embEx = await Assert.ThrowsAsync<InvalidOperationException>(async () => await blocked.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
+        var chatEx = await Assert.ThrowsAsync<InvalidOperationException>(async () => await blocked.ResolveExtractionChatClientAsync("prof-1", "src-1"));
+        Assert.All(new[] { embEx, chatEx }, ex => Assert.Contains("invalid endpoint", ex.Message, StringComparison.Ordinal));
+        Assert.Equal(2, audits.Count(a => a.Outcome == "Denied" && a.DenialReason == "external_endpoint_invalid"));
+
+        var remoteOcrOptions = new OcrOptions { Enabled = true, Endpoint = "http://ocr.remote.example" };
+        var blockedOcr = CreateRouter(snapshot, redirect, globalEmbedder, 4, audits, globalOcr: new HttpOcrService(new HttpClient(redirect), Options.Create(remoteOcrOptions)), ocrOptions: remoteOcrOptions);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await blockedOcr.ResolveOcrServiceAsync("prof-1", "src-1"));
+        Assert.Equal(0, redirect.CallCount);
+
+        var guardOptions = Options.Create(new ExternalAiOptions());
+        var factory = new GuardedExternalHttpClientFactory(redirect, guardOptions);
+        var httpsOcrOptions = new OcrOptions { Enabled = true, Endpoint = "https://ocr.remote.example" };
+        var router = new IngestionAiProviderRouter(
+            new StaticSnapshotProvider(snapshot),
+            new ExternalAiEgressPolicy(),
+            new ExternalEndpointValidator(guardOptions, new TestHostEnvironment(Environments.Production)),
+            new SecretReferenceResolver(Options.Create(new SecretOptions())),
+            factory,
+            Options.Create(ExternalGlobalOptions()),
+            Options.Create(httpsOcrOptions),
+            globalEmbedder,
+            globalChatClient: globalChat,
+            globalOcrService: new HttpOcrService(new HttpClient(redirect), Options.Create(httpsOcrOptions)));
+
+        var embedding = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
+        Assert.Contains("redirect", (await Assert.ThrowsAsync<HttpRequestException>(() => embedding.GenerateAsync(["pump"]))).Message, StringComparison.Ordinal);
+        var chat = (await router.ResolveExtractionChatClientAsync("prof-1", "src-1"))!;
+        Assert.Contains("redirect", (await Assert.ThrowsAsync<HttpRequestException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "x")]))).Message, StringComparison.Ordinal);
+        var ocr = await router.ResolveOcrServiceAsync("prof-1", "src-1");
+        var ocrResult = await ocr.RecognizeAsync(new MemoryStream([1]), new OcrRequest("a.png", "image/png", 1));
+        Assert.Contains("redirect", ocrResult.ErrorMessage, StringComparison.Ordinal);
+
+        Assert.Equal(3, redirect.CallCount);
+        Assert.Equal([ExternalAiHttpClientFactory.ClientName, ExternalAiHttpClientFactory.ClientName, ExternalAiHttpClientFactory.ClientName], factory.Names);
+        Assert.Equal(0, globalEmbedder.CallCount);
+        Assert.Equal(0, globalChat.CallCount);
     }
 
     [Fact]
@@ -801,6 +863,19 @@ public sealed class ExternalAiIngestionRoutingTests
         {
             Names.Add(name);
             return new HttpClient(handler, disposeHandler: false);
+        }
+    }
+
+    private sealed class GuardedExternalHttpClientFactory(HttpMessageHandler inner, IOptions<ExternalAiOptions> options) : IHttpClientFactory
+    {
+        public List<string> Names { get; } = [];
+
+        public HttpClient CreateClient(string name)
+        {
+            Names.Add(name);
+            return name == ExternalAiHttpClientFactory.ClientName
+                ? new HttpClient(new ExternalAiGuardHandler(options) { InnerHandler = inner })
+                : new HttpClient(inner, disposeHandler: false);
         }
     }
 
