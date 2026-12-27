@@ -23,6 +23,7 @@ Hemou previously bound a single global `Hemou:Ai` configuration for all chat and
 - `ISecretResolver` (`SecretReferenceResolver`) resolves `env:NAME` and `file:NAME` (rooted under `Hemou:Secrets:Directory` with path-traversal rejection) into a `RedactedSecret` value type (`ToString()` returns `"***"`).
 - Missing or invalid secret references fail closed via `SecretResolutionException`, exposing only the reference scheme and never the secret value.
 - Database columns (`secret_ref`) and API handlers/DTOs enforce reference-only syntax (`^(env|file):[A-Za-z0-9_.\-/]{1,120}$` without `..`), rejecting raw `sk-`/`Bearer` values. Plaintext keys never appear in PostgreSQL, API DTOs, ProblemDetails, logs, OpenTelemetry spans (`SensitiveDataScrubbingProcessor` / `SensitiveLogScrubbingProcessor`), or outbox events.
+- **Migration `0021` upgrade behavior:** any pre-existing `hemou_meta.admin_ai_providers.secret_ref` value that does not already match the `env:`/`file:` reference format (or contains `..`) is cleared (`SET secret_ref = NULL`) rather than blindly prefixed. Operators upgrading legacy rows whose `secret_ref` was cleared must re-bind those providers to an `env:` or `file:` reference, and rotate the corresponding upstream API keys if raw keys were ever stored in that column.
 - Legacy `Hemou:Ai:ApiKey` remains supported for backward compatibility, with `ProductionConfigStartupValidator` logging a warning if set outside `Development`.
 
 ### 3. Per-Stage Ingestion Routing, Denied-Egress Fallback, and Dimension Guard (D3, D4)

@@ -10,9 +10,12 @@ ALTER TABLE hemou_meta.admin_ai_providers
     ADD COLUMN IF NOT EXISTS max_tokens_per_day bigint NULL;
 
 UPDATE hemou_meta.admin_ai_providers
-SET secret_ref = 'env:' || secret_ref
+SET secret_ref = NULL
 WHERE secret_ref IS NOT NULL
-  AND secret_ref !~ '^(env|file):';
+  AND (
+      secret_ref !~ '^(env|file):[A-Za-z0-9_.\-/]{1,120}$'
+      OR secret_ref LIKE '%..%'
+  );
 
 DO $$
 BEGIN
