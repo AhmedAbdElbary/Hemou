@@ -62,13 +62,26 @@
     if (btn) btn.textContent = state.theme === "dark" ? "\u2600 Light" : "\u25D0 Dark";
   }
 
+  function milestoneMatches(raw, want) {
+    var u = String(raw || "").toUpperCase();
+    if (u === want) return true;
+    var wantNum = /^M(\d+)$/.exec(want);
+    if (wantNum) {
+      var n = Number(wantNum[1]);
+      var rng = /M(\d+)\s*[\u2013-]\s*M(\d+)/g;
+      var rm;
+      while ((rm = rng.exec(u)) !== null) {
+        if (n >= Number(rm[1]) && n <= Number(rm[2])) return true;
+      }
+    }
+    var tokens = u.split(/[^A-Z0-9]+/).filter(Boolean);
+    return tokens.indexOf(want) !== -1;
+  }
+
   function matchesFilter(milestoneVal, haystack) {
     if (ui.milestone !== "All") {
       var want = ui.milestone.toUpperCase();
-      var ok = arr(milestoneVal).some(function (m) {
-        var u = String(m).toUpperCase();
-        return u === want || u.indexOf(want + "-") === 0 || u.indexOf(want + " ") === 0;
-      });
+      var ok = arr(milestoneVal).some(function (m) { return milestoneMatches(m, want); });
       if (!ok) return false;
     }
     return !ui.query || JSON.stringify(haystack || "").toLowerCase().indexOf(ui.query.toLowerCase()) !== -1;
@@ -258,7 +271,7 @@
       '<div class="kpi-card"><div class="kpi-val">' + esc(ts.schemas || 9) + "</div><div>PostgreSQL Schemas</div></div>" +
       '<div class="kpi-card"><div class="kpi-val">' + arr(ts.extensions).length + "</div><div>Extensions (" + esc(arr(ts.extensions).join(", ")) + ")</div></div>" +
       '<div class="kpi-card"><div class="kpi-val">' + esc(ts.hnswIndexes || 3) + "</div><div>Partial HNSW Indexes (docs, code, api_specs)</div></div></div></section>";
-    var ctxHtml = '<section class="card"><h3>Bounded-Context Explorer (' + contexts.length + ' Contexts)</h3><div class="ctx-grid">' +
+    var ctxHtml = '<section class="card"><h3>Bounded-Context &amp; Governance Explorer (8 Contexts + Shared Kernel + §5.9 · ' + contexts.length + ' shown)</h3><div class="ctx-grid">' +
       contexts.map(function (c) {
         return '<button type="button" class="ctx-btn' + (activeCtx && activeCtx.id === c.id ? " is-active" : "") + '" data-ctx="' + esc(c.id) + '"><strong>' +
           esc(c.name) + "</strong><br><small>" + esc(c.kind) + " · <code>" + esc(c.schema) + "</code></small></button>";
