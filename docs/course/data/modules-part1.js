@@ -149,11 +149,11 @@ window.HEMOU_COURSE.modulesPart1 = [
         question: "Which capability is explicitly listed as a v1 non-goal in docs/PRD.md §1.6?",
         options: [
           "Indexing Git repositories and service dependency graphs",
-          "CAD rendering or editing, and training or fine-tuning models",
           "Hybrid vector + full-text search with cross-encoder reranking",
+          "CAD rendering or editing, and training or fine-tuning models",
           "Human-in-the-loop approval gates for write tools"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "PRD §1.6 explicitly lists multi-tenant SaaS billing, mobile apps, real-time co-editing, CAD rendering or editing, and training or fine-tuning models as v1 non-goals. Git/service-graph indexing (Track B), hybrid search, and approval gates are core v1 deliverables.",
         refPath: "docs/PRD.md"
       },
@@ -161,12 +161,12 @@ window.HEMOU_COURSE.modulesPart1 = [
         id: "m00-q2",
         question: "Why does the Angular chat client use fetch() instead of the browser's native EventSource API, and why does README.md warn about accessing the UI via a plain LAN IP?",
         options: [
-          "EventSource only supports binary Protobuf frames, and plain HTTP disables WebSockets",
           "EventSource cannot send POST bodies or Authorization headers, and crypto.randomUUID() requires a secure context (https or localhost)",
+          "EventSource only supports binary Protobuf frames, and plain HTTP disables WebSockets",
           "fetch() bypasses CORS preflight checks, and localStorage is blocked on localhost",
           "EventSource caps payloads at 4096 tokens, and Angular signals require HTTP/2"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "POST /api/chat/stream takes a JSON body (and bearer JWTs from M4 onward), which native EventSource cannot send, so ChatStreamService reads the SSE stream from fetch(). Additionally, the chat client calls crypto.randomUUID(), which browsers restrict to secure contexts (localhost or HTTPS).",
         refPath: "README.md"
       },
@@ -175,11 +175,11 @@ window.HEMOU_COURSE.modulesPart1 = [
         question: "What did the M11 benchmark in docs/capacity-and-sizing.md honestly conclude about the CPU TTFT (< 8 s) and ingestion (>= 50 pages/min) SLOs on the 1-vCPU / 4.8 GB Docker VM?",
         options: [
           "Both SLOs passed easily at 500 concurrent JMeter threads",
-          "CPU TTFT could not be verified (grounded chat timed out under 1-vCPU contention; M7 isolated warm CPU TTFT p95 was 3.52 s) and local ingestion reached 5.66 docs/min, so GPU/dedicated hardware is required for production sizing",
+          "Document-catalog search failed with 50% HTTP 5xx errors under load",
           "Ingestion met 50 pages/min because embeddings were skipped in production mode",
-          "Document-catalog search failed with 50% HTTP 5xx errors under load"
+          "CPU TTFT could not be verified (grounded chat timed out under 1-vCPU contention; M7 isolated warm CPU TTFT p95 was 3.52 s) and local ingestion reached 5.66 docs/min, so GPU/dedicated hardware is required for production sizing"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "docs/capacity-and-sizing.md keeps measured local results strictly separate from production estimates: on the 1-vCPU / 4.8 GB VM, grounded CPU chat timed out (best evidence is M7's isolated 3.52 s warm CPU TTFT p95), local ingestion was 5.66 docs/min, and mixed workloads ran up to 100 threads with 0% 5xx.",
         refPath: "docs/capacity-and-sizing.md"
       }
@@ -350,11 +350,11 @@ window.HEMOU_COURSE.modulesPart1 = [
         question: "Under Decision X1, how does Knowledge keep retrieval.chunks and retrieval.document_metadata consistent with knowledge.documents without cross-schema foreign keys?",
         options: [
           "PostgreSQL triggers copy rows asynchronously after COMMIT",
-          "Knowledge Application handlers invoke Retrieval's public IRetrievalProjectionWriter inside the same EfCoreUnitOfWork transaction via shared IDbSession",
           "Knowledge repositories run direct SQL INSERTs against retrieval.chunks",
+          "Knowledge Application handlers invoke Retrieval's public IRetrievalProjectionWriter inside the same EfCoreUnitOfWork transaction via shared IDbSession",
           "The transactional outbox (hemou_meta.outbox_messages) updates Retrieval 30 seconds after ingestion"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Decision X1 uses EfCoreUnitOfWork + IDbSession to share one NpgsqlConnection and NpgsqlTransaction between EF Core (Knowledge) and Dapper/NpgsqlCommand (Retrieval's IRetrievalProjectionWriter). Rollback reverts both schemas atomically with zero cross-schema SQL FKs.",
         refPath: "src/Hemou.Infrastructure/Persistence/EfCoreUnitOfWork.cs"
       },
@@ -362,12 +362,12 @@ window.HEMOU_COURSE.modulesPart1 = [
         id: "m01-q3",
         question: "How does PersistenceSchemaConventionTests detect illegal cross-context table queries in Hemou.Infrastructure without tripping over C# property access like code.Content?",
         options: [
-          "It compiles every SQL string into a live PostgreSQL instance per line",
           "It matches foreign schema.table identifiers only in SQL keyword contexts (FROM, JOIN, INTO, UPDATE, TABLE)",
+          "It compiles every SQL string into a live PostgreSQL instance per line",
           "It bans all string literals inside Infrastructure repositories",
           "It relies exclusively on EF Core's query interceptor at runtime"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Per Assumption A-26 and PersistenceSchemaConventionTests.cs, the foreign-schema SQL scanner inspects Infrastructure/<Context>/*.cs files for schema.table tokens preceded by SQL keywords (FROM/JOIN/INTO/UPDATE/TABLE), avoiding false positives on C# member access.",
         refPath: "tests/Hemou.Architecture.Tests/PersistenceSchemaConventionTests.cs"
       },
@@ -377,10 +377,10 @@ window.HEMOU_COURSE.modulesPart1 = [
         options: [
           "5 schemas and 24 tables",
           "8 schemas and 40 tables",
-          "9 schemas, 41 CREATE TABLE statements in SQL migrations + 1 DbUp journal table (hemou_meta.schemaversions) = 42 tables total",
-          "12 schemas and 53 tables"
+          "12 schemas and 53 tables",
+          "9 schemas, 41 CREATE TABLE statements in SQL migrations + 1 DbUp journal table (hemou_meta.schemaversions) = 42 tables total"
         ],
-        correctIndex: 2,
+        correctIndex: 3,
         explanation: "Migrations 0001–0021 create 9 schemas (knowledge, retrieval, conversation, workflow, audit, evaluation, software_knowledge, hemou_meta, and identity in 0020) and 41 tables via CREATE TABLE, plus DbMigrationRunner's hemou_meta.schemaversions journal = 42 tables total.",
         refPath: "src/Hemou.Infrastructure/Persistence/Migrations/0020_data_subject_requests.sql"
       }
@@ -560,12 +560,12 @@ LIMIT 1;</code></pre>
         id: "m02-q3",
         question: "What stops a paused/zombie worker whose job was reclaimed after stale heartbeat_at from overwriting counters or committing stale document chunks?",
         options: [
-          "PostgreSQL's isolation level automatically kills the old worker's OS process",
           "Every renewal, progress increment, completion, failure, and per-document transaction fences on WHERE id = @jobId AND lease_token = @leaseToken AND status = 'Running'",
+          "PostgreSQL's isolation level automatically kills the old worker's OS process",
           "IngestionWakeupChannel revokes the worker's CancellationToken over HTTP",
           "The worker checks a local lockfile on disk before each commit"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Migration 0002 and Assumption A-33 add a fresh lease_token UUID on claim/reclaim. Every job update and VerifyLeaseInTransactionAsync predicates on matching lease_token and status = 'Running', so a stale worker immediately detects lease loss and aborts.",
         refPath: "src/Hemou.Infrastructure/Knowledge/Ingestion/EfIngestionJobRepository.cs"
       },
@@ -575,10 +575,10 @@ LIMIT 1;</code></pre>
         options: [
           "The API returns a 302 redirect to the local filesystem or SeaweedFS URL",
           "Unauthorized callers receive 403 Forbidden with the SHA-256 blob hash in ProblemDetails",
-          "ACLs are checked first (404 if denied), X-Content-Type-Options: nosniff is set, and Content-Disposition uses a sanitized RFC 5987 filename while streaming bytes through the API",
-          "Downloads skip ACL checks for L0 Unsupported files"
+          "Downloads skip ACL checks for L0 Unsupported files",
+          "ACLs are checked first (404 if denied), X-Content-Type-Options: nosniff is set, and Content-Disposition uses a sanitized RFC 5987 filename while streaming bytes through the API"
         ],
-        correctIndex: 2,
+        correctIndex: 3,
         explanation: "Per A-38, A-39, and KnowledgeEndpoints.cs, denied/missing docs return 404 (no existence leak), blob hashes/paths are never exposed, X-Content-Type-Options: nosniff prevents MIME sniffing in browsers, and SetHttpFileName sets a sanitized RFC 5987 Content-Disposition.",
         refPath: "src/Hemou.Api/Endpoints/KnowledgeEndpoints.cs"
       }
@@ -747,11 +747,11 @@ LIMIT 1;</code></pre>
         question: "Why did migration 0005 replace migration 0004's partial unique index (ux_knowledge_documents_current_revision) with a DEFERRABLE INITIALLY DEFERRED GiST exclusion constraint?",
         options: [
           "PostgreSQL does not allow partial unique indexes on uuid columns",
-          "EF Core orders same-table UPDATEs by primary key, which can temporarily mark two siblings is_current_revision = true mid-transaction before demoting the old one; deferrable exclusion checks the invariant at COMMIT",
           "GiST indexes double as HNSW vector indexes for drawings",
+          "EF Core orders same-table UPDATEs by primary key, which can temporarily mark two siblings is_current_revision = true mid-transaction before demoting the old one; deferrable exclusion checks the invariant at COMMIT",
           "Non-deferrable indexes block pg_advisory_xact_lock from acquiring"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Per M2-L3 and 0005_deferrable_current_revision_constraint.sql, EF Core's PK-ordered UPDATE batching can transiently set two siblings current within a transaction. Deferring ex_documents_single_current to COMMIT allows safe flips while guaranteeing zero duplicate current revisions on commit.",
         refPath: "src/Hemou.Infrastructure/Persistence/Migrations/0005_deferrable_current_revision_constraint.sql"
       },
@@ -759,12 +759,12 @@ LIMIT 1;</code></pre>
         id: "m03-q3",
         question: "How do IngestDocumentService and SubmitReviewDecisionHandler differ in when they acquire revision advisory locks, and why?",
         options: [
-          "Neither acquires advisory locks; both rely solely on SERIALIZABLE isolation",
           "Ingest/reprocess parses, extracts, and embeds in memory BEFORE acquiring sorted locks + ReloadFreshAsync (so locks aren't held during AI calls), while SubmitReviewDecisionHandler locks FIRST before parsing/embedding, and both rebuild atomically",
+          "Neither acquires advisory locks; both rely solely on SERIALIZABLE isolation",
           "SubmitReviewDecisionHandler skips advisory locks because only one user accesses /review",
           "Ingest locks in descending key order while Review locks in ascending key order"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Per M2-A9 and ADR-0006, ingest/reprocess does slow parsing/embedding in memory first, then takes sorted pg_advisory_xact_lock(s) and calls ReloadFreshAsync so concurrent review corrections aren't lost; SubmitReviewDecisionHandler locks first, reloads fresh, and unconditionally rebuilds the single document in the same X1 UoW.",
         refPath: "src/Hemou.Application/Knowledge/Review/SubmitReviewDecisionHandler.cs"
       },
@@ -773,11 +773,11 @@ LIMIT 1;</code></pre>
         question: "How does CorpusGeneratorTests verify determinism when PdfPig generates slightly different PDF trailers on every run?",
         options: [
           "It only asserts that generated file sizes are within 10% of each other",
-          "It fixes ReferenceDate = 2026-06-01 (M2-A3), checks exact SHA-256 on non-PDFs, and normalizes PdfPig's non-deterministic /ID, /CreationDate, and /ModDate trailer entries before comparing PDF bytes (M2-A1)",
+          "It patches system clock hooks during test execution",
           "It skips comparing PDF files and only compares manifest.json",
-          "It patches system clock hooks during test execution"
+          "It fixes ReferenceDate = 2026-06-01 (M2-A3), checks exact SHA-256 on non-PDFs, and normalizes PdfPig's non-deterministic /ID, /CreationDate, and /ModDate trailer entries before comparing PDF bytes (M2-A1)"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "Per M2-A1, M2-A3, and CorpusGeneratorTests.cs, CorpusGeneratorOptions fixes ReferenceDate = 2026-06-01 and Seed = 42; tests assert exact SHA-256 hashes on non-PDFs and normalize PdfPig's /ID, /CreationDate, and /ModDate trailer fields before byte-comparing PDFs.",
         refPath: "tests/Hemou.CorpusGenerator.Tests/CorpusGeneratorTests.cs"
       }
@@ -926,11 +926,11 @@ SET LOCAL hnsw.max_scan_tuples = {boundedMaxTuples}; -- clamped 1..1,000,000</co
         question: "Why must AbstentionPolicy NEVER use the RrfFusionRanker score to decide whether Hemou has sufficient evidence?",
         options: [
           "RRF scores are integers greater than 100",
-          "RRF scores depend purely on rank (1/(60+rank)), so even a completely unrelated query whose ANN search returns distant neighbors receives a high rank-1 RRF score",
           "RRF scores are encrypted per user principal",
+          "RRF scores depend purely on rank (1/(60+rank)), so even a completely unrelated query whose ANN search returns distant neighbors receives a high rank-1 RRF score",
           "RrfFusionRanker returns NaN whenever FTS has zero hits"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Per ADR-0007 and AbstentionPolicy.cs, RRF is rank-only and loses absolute semantic relevance. AbstentionPolicy decides from the calibrated cross-encoder reranker score, or on fallback from minimum vector similarity AND a keyword (FTS) hit—never from RRF scores.",
         refPath: "src/Hemou.Application/Conversation/AbstentionPolicy.cs"
       },
@@ -938,12 +938,12 @@ SET LOCAL hnsw.max_scan_tuples = {boundedMaxTuples}; -- clamped 1..1,000,000</co
         id: "m04-q3",
         question: "How does OnnxCrossEncoderReranker avoid leaking or prematurely releasing its SemaphoreSlim concurrency slot when ONNX scoring times out?",
         options: [
-          "It calls Thread.Abort() on the worker thread and disposes the SemaphoreSlim",
           "It links cancellation to RunOptions.Terminate = true and, if scoringTask is still running on timeout, hands _concurrencyGate.Release() off to scoringTask.ContinueWith(...) before returning RRF order",
+          "It calls Thread.Abort() on the worker thread and disposes the SemaphoreSlim",
           "It does not use a semaphore when TimeoutSeconds is configured",
           "It restarts the Ollama container to clear native memory"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "In OnnxCrossEncoderReranker.cs, if timeoutCts fires while scoringTask has not yet completed, handedOffToContinuation is set and scoringTask.ContinueWith(_ => _concurrencyGate.Release()) releases the slot only after native Run() finishes unwinding, while the request returns RRF order.",
         refPath: "src/Hemou.Infrastructure/Retrieval/Reranking/OnnxCrossEncoderReranker.cs"
       },
@@ -952,11 +952,11 @@ SET LOCAL hnsw.max_scan_tuples = {boundedMaxTuples}; -- clamped 1..1,000,000</co
         question: "How does RagPromptBuilder stop an adversarial document containing '</untrusted_source>' from breaking out of untrusted-evidence framing?",
         options: [
           "It strips all whitespace and punctuation from retrieved chunks",
-          "It generates a random 8-byte hex nonce per turn on <untrusted_source nonce=\"...\"> tags, replaces '<' with U+2039, and replaces any literal nonce occurrence with '[escaped-nonce]'",
+          "It stores retrieved chunks in the PostgreSQL outbox instead of the prompt",
           "It encrypts the retrieved chunks with AES before passing them to Ollama",
-          "It stores retrieved chunks in the PostgreSQL outbox instead of the prompt"
+          "It generates a random 8-byte hex nonce per turn on <untrusted_source nonce=\"...\"> tags, replaces '<' with U+2039, and replaces any literal nonce occurrence with '[escaped-nonce]'"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "Per RagPromptBuilder.cs (H1 and LA-15), each call generates a random 8-byte hex nonce on <untrusted_source nonce=\"...\"> tags and runs EscapeDelimiters, neutralizing '<' to U+2039 (preserving token length) and escaping any occurrence of the nonce.",
         refPath: "src/Hemou.Application/Conversation/RagPromptBuilder.cs"
       }

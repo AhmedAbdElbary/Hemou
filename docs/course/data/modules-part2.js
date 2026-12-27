@@ -138,12 +138,12 @@ window.HEMOU_COURSE.modulesPart2 = [
         id: "m05-q1",
         question: "Why does Angular's ChatStreamService explicitly fetch AuthService.getValidAccessToken() and set the Authorization header on fetch() instead of relying on auth.interceptor.ts or native EventSource?",
         options: [
-          "Angular HttpInterceptor only wraps HttpClient, whereas native fetch() bypasses HttpClient interceptors, and native EventSource cannot send custom headers or POST bodies",
           "Keycloak 26.1.4 only accepts bearer tokens inside URL query parameters for SSE",
+          "Angular HttpInterceptor only wraps HttpClient, whereas native fetch() bypasses HttpClient interceptors, and native EventSource cannot send custom headers or POST bodies",
           "HttpInterceptor strips Authorization headers whenever Accept is text/event-stream",
           "Browser CORS preflight blocks fetch() from reading Authorization headers"
         ],
-        correctIndex: 0,
+        correctIndex: 1,
         explanation: "Per M004 and ADR-0008, Angular HttpInterceptor applies only to HttpClient, not native fetch(). Native EventSource cannot attach custom Authorization headers or POST payloads, and query-string tokens are forbidden to avoid proxy/log leakage.",
         refPath: "docs/adr/0008-oidc-jwt-passthrough-and-rbac.md"
       },
@@ -164,12 +164,12 @@ window.HEMOU_COURSE.modulesPart2 = [
         id: "m05-q3",
         question: "What does Hemou.MockInternalApi return on PATCH /work-orders/{id} when (a) If-Match is missing, (b) If-Match carries a stale ETag, and (c) Idempotency-Key is reused with a different request body?",
         options: [
-          "400, 409, and 403 respectively",
           "428 Precondition Required, 412 Precondition Failed, and 422 Unprocessable Entity respectively",
+          "400, 409, and 403 respectively",
           "401 Unauthorized, 404 Not Found, and 409 Conflict respectively",
           "412 Precondition Failed for all three cases"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "In src/Hemou.MockInternalApi/Program.cs and SqliteEnterpriseStore.cs, missing If-Match returns 428 Precondition Required, a stale ETag returns 412 Precondition Failed, and reusing an Idempotency-Key with a mismatched operation or canonical payload hash returns 422.",
         refPath: "src/Hemou.MockInternalApi/Program.cs"
       },
@@ -178,11 +178,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "Why was JsonSchema.Net replaced by JsonSchemaToolArgumentValidator in M4 Audit Remediation Item 1 (M4-R1)?",
         options: [
           "JsonSchema.Net did not support System.Text.Json",
-          "Transitive packages of JsonSchema.Net carried commercial OSMFEULA license terms violating Hemou's permissive-only license policy",
+          "JsonSchema.Net required PostgreSQL advisory locks at startup",
           "JsonSchema.Net bypassed per-user rate limiting in Workflow",
-          "JsonSchema.Net required PostgreSQL advisory locks at startup"
+          "Transitive packages of JsonSchema.Net carried commercial OSMFEULA license terms violating Hemou's permissive-only license policy"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "Per M4-R1 in docs/assumptions-and-decisions.md, JsonSchema.Net transitives carried OSMFEULA commercial terms. It was replaced by pure-BCL System.Text.Json JsonSchemaToolArgumentValidator + ToolSchemaStartupValidator, which fails closed on unknown schema keywords at startup.",
         refPath: "src/Hemou.Infrastructure/Workflow/JsonSchemaToolArgumentValidator.cs"
       }
@@ -312,11 +312,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "What happens if an Approver clicks Edit & Approve and modifies the target asset tag or work-order ID, or submits a confirmation using an outdated row version?",
         options: [
           "EditAndApprove silently retargets the approval and executes immediately",
-          "Retargeting is rejected with 400 workflow.target_change_forbidden; stale ExpectedRowVersion or ExpectedPayloadHash returns 409 workflow.stale_confirmation with the refreshed ApprovalDetailDto",
           "Both cases return 404 Not Found to avoid existence leaks",
+          "Retargeting is rejected with 400 workflow.target_change_forbidden; stale ExpectedRowVersion or ExpectedPayloadHash returns 409 workflow.stale_confirmation with the refreshed ApprovalDetailDto",
           "The workflow automatically resets to Pending and deletes the IdempotencyKey"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Per M5-A16 and DecideApprovalHandler, EditAndApprove forbids changing the target resource (400 workflow.target_change_forbidden) and moves valid edits to ReconfirmationRequired, while stale ExpectedRowVersion/ExpectedPayloadHash returns 409 workflow.stale_confirmation.",
         refPath: "src/Hemou.Application/Workflow/DecideApprovalHandler.cs"
       },
@@ -324,12 +324,12 @@ window.HEMOU_COURSE.modulesPart2 = [
         id: "m06-q3",
         question: "What is the exact role of the dispatch_attempted_at column on workflow.approval_requests?",
         options: [
-          "It stores the encrypted OAuth token used during HTTP dispatch",
           "It distinguishes never-dispatched AwaitingReauthorization requests (blocked once ExpiresAtUtc passes) from already-dispatched requests (still eligible for post-expiry idempotent outcome reconciliation)",
+          "It stores the encrypted OAuth token used during HTTP dispatch",
           "It triggers PostgreSQL to drop expired workflow_steps rows automatically",
           "It records the browser SSE Last-Event-ID sequence number"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Per M5-A17, dispatch_attempted_at prevents initiating a first remote mutation after ExpiresAtUtc while allowing an already-dispatched write (e.g., lost HTTP response or crash) to reconcile its idempotent outcome safely.",
         refPath: "docs/assumptions-and-decisions.md"
       },
@@ -338,11 +338,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "How does GET /api/approvals/stream prevent unauthorized data leaks or zombie streams?",
         options: [
           "It uses SignalR WebSockets with cookie-based anti-forgery tokens",
-          "It requires Authorization: Bearer (rejecting access_token query params with 401), cancels the stream at the caller's JWT exp, and re-checks caller ownership or Approver + write scope + document ACL on every live and replayed event",
+          "It streams only WorkflowRun IDs and requires Admin role for all subscribers",
           "It caches all approval diffs globally and checks RBAC only once on initial connect",
-          "It streams only WorkflowRun IDs and requires Admin role for all subscribers"
+          "It requires Authorization: Bearer (rejecting access_token query params with 401), cancels the stream at the caller's JWT exp, and re-checks caller ownership or Approver + write scope + document ACL on every live and replayed event"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "Per ADR-0009, M5-A19, and ApprovalEndpoints.cs, /api/approvals/stream enforces header-only Bearer auth, binds a CancellationTokenSource to the JWT exp claim, and re-evaluates authorization per event at both live broadcast and Last-Event-ID replay.",
         refPath: "src/Hemou.Api/Endpoints/ApprovalEndpoints.cs"
       }
@@ -494,12 +494,12 @@ window.HEMOU_COURSE.modulesPart2 = [
         id: "m07-q3",
         question: "During the deterministic CI eval-smoke gate (EvaluationSmokeIntegrationTests), how are faithfulness, relevance, and cpu_p95_ttft_seconds reported?",
         options: [
-          "As Passed with a default score of 1.00 so the CI gate stays green",
-          "As Diagnostic using a mock regex judge",
           "As Unmeasured with null value—MetricValue forbids Unmeasured metrics from ever being reported as Passed",
+          "As Diagnostic using a mock regex judge",
+          "As Passed with a default score of 1.00 so the CI gate stays green",
           "They are omitted from the EvalRun JSON payload"
         ],
-        correctIndex: 2,
+        correctIndex: 0,
         explanation: "Per ADR-0010, M6-A4, and docs/evaluation-report.md, smoke mode uses frozen embeddings without Ollama; LLM/runtime metrics are explicitly reported as Unmeasured (never Passed), and Full-mode llama3.2:3b judge scores are marked Diagnostic.",
         refPath: "docs/evaluation-report.md"
       },
@@ -508,11 +508,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "How does ExportAuditEntriesQueryHandler prevent CSV formula injection when an Admin exports audit entries?",
         options: [
           "It strips all punctuation characters from actor_principal and payload_json",
-          "It prefixes any cell beginning with '=', '+', '-', '@', '\\t', or '\\r' with a leading single quote (') and properly quotes RFC 4180 delimiters",
+          "It base64-encodes every CSV column",
           "It disables CSV export whenever CaptureGenAiContent is false",
-          "It base64-encodes every CSV column"
+          "It prefixes any cell beginning with '=', '+', '-', '@', '\\t', or '\\r' with a leading single quote (') and properly quotes RFC 4180 delimiters"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "In ExportAuditEntriesQueryHandler.cs (EscapeCsv) and docs/security.md §7, cells starting with '=', '+', '-', '@', '\\t', or '\\r' are neutralized with a leading apostrophe (') before CSV quoting.",
         refPath: "src/Hemou.Application/Audit/ExportAuditEntriesQueryHandler.cs"
       }
@@ -662,11 +662,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "Why are Outlook .msg files stored only at L0 (downloadable original, not parsed) in M7?",
         options: [
           "MimeKit cannot decode UTF-8 text attachments",
-          "The available .msg parser (MsgReader) pulled MPL-licensed transitive dependencies (OpenMcdf MPL-2.0 / UTF.Unknown MPL-1.1), violating M7's strict MIT/Apache-2.0/BSD/MS-PL active-parser policy",
           "PostgreSQL text arrays reject .msg filenames",
+          "The available .msg parser (MsgReader) pulled MPL-licensed transitive dependencies (OpenMcdf MPL-2.0 / UTF.Unknown MPL-1.1), violating M7's strict MIT/Apache-2.0/BSD/MS-PL active-parser policy",
           ".msg files always exceed MaxUploadBytes"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Per ADR-0011, M7-A1, and docs/plans/m007-license-scan.md, Hemou dropped MsgReader due to MPL transitive dependencies and retains .msg at L0 until an approved permissive exception or parser exists.",
         refPath: "docs/plans/m007-license-scan.md"
       },
@@ -674,12 +674,12 @@ window.HEMOU_COURSE.modulesPart2 = [
         id: "m08-q3",
         question: "How does AclAwareRetrievalCache prevent an in-flight search query from caching a document whose ACL was concurrently revoked?",
         options: [
-          "It clears the entire PostgreSQL database cache on every HTTP GET",
           "It captures CurrentEpoch before querying Postgres, bumps the epoch before projection writes AND after UoW commit, and rejects TrySet(key, value, expectedEpoch) under a shared lock if the epoch changed",
+          "It clears the entire PostgreSQL database cache on every HTTP GET",
           "It encrypts cached chunks with the user's JWT signature",
           "It enables RetrievalCacheEnabled=true by default across multi-instance clusters"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Per ADR-0011 §4, CacheInvalidatingRetrievalProjectionWriter bumps the epoch before writes and the UoW bumps it after commit; TrySet verifies expectedEpoch under one lock, and RetrievalCacheEnabled defaults to false because the epoch is per-instance.",
         refPath: "src/Hemou.Infrastructure/Caching/AclAwareRetrievalCache.cs"
       },
@@ -688,11 +688,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "Which M7 Admin configuration changes take effect LIVE via IAdminConfigurationSnapshotProvider, and which require a service restart?",
         options: [
           "AI providers and index profiles apply live; file formats and settings require restart",
-          "Sources, formats, document types, templates, and settings apply live; AI providers and index profiles take effect on restart (and profile embedding changes require re-indexing)",
+          "Only OCR settings apply live; all other routes are read-only",
           "Every Admin route requires a full Docker Compose rebuild",
-          "Only OCR settings apply live; all other routes are read-only"
+          "Sources, formats, document types, templates, and settings apply live; AI providers and index profiles take effect on restart (and profile embedding changes require re-indexing)"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "Per docs/plans/m007-admin-api-contract.md §3 and ADR-0011 §4a, sources, formats, document-types, templates, and settings reload live via the versioned snapshot provider, whereas ai-providers and index-profiles require restart so embedding spaces never drift silently.",
         refPath: "docs/plans/m007-admin-api-contract.md"
       }
@@ -806,11 +806,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "Why does the code index profile use PostgreSQL's 'simple' full-text configuration plus a pg_trgm index instead of 'english' FTS?",
         options: [
           "PostgreSQL 17 removed the 'english' FTS dictionary",
-          "English stemming mangles camelCase/snake_case code identifiers (e.g., FindByIdAsync), whereas 'simple' preserves exact identifier tokens and pg_trgm accelerates substring FQN lookups",
           "'simple' FTS automatically generates 768-dimensional embeddings",
+          "English stemming mangles camelCase/snake_case code identifiers (e.g., FindByIdAsync), whereas 'simple' preserves exact identifier tokens and pg_trgm accelerates substring FQN lookups",
           "'simple' FTS bypasses SQL ACL pre-filtering"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Per M008 and ADR-0012 §4, English stemming corrupts programming identifiers, so the code profile uses 'simple' FTS alongside ix_code_symbols_fqn_trgm (pg_trgm) and a partial vector(768) HNSW index.",
         refPath: "src/Hemou.Infrastructure/Persistence/Migrations/0014_software_knowledge_schema.sql"
       },
@@ -818,12 +818,12 @@ window.HEMOU_COURSE.modulesPart2 = [
         id: "m09-q3",
         question: "How does retrieval.code_repository_acls stop an out-of-order outbox retry of CodeUnitIndexedV1 from restoring a principal whose access was just revoked?",
         options: [
-          "It disables retries on OutboxDispatcherService for Track B events",
           "It tracks the monotonic repository acl_version in retrieval.code_repository_acls and stamps any delayed older-version CodeUnitIndexedV1 with the newest stored principals rather than downgrading",
+          "It disables retries on OutboxDispatcherService for Track B events",
           "It joins directly across to software_knowledge.code_repositories at query time",
           "It triggers a full repository re-embedding on every ACL change"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Per M8-A6 and ADR-0012 §5, retrieval.code_repository_acls stores the highest applied acl_version (with zero cross-schema FKs); RepositoryAclChangedV1 ignores older versions and delayed CodeUnitIndexedV1 events apply the latest stored principals.",
         refPath: "src/Hemou.Infrastructure/Retrieval/CodeKnowledgeOutboxConsumer.cs"
       }
@@ -945,11 +945,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "Why do ProtobufContractParser.cs and BundleProtoFileSystem.cs declare 'extern alias ProtobufNetReflection;'?",
         options: [
           "To enable reflection-based execution of untrusted C# scripts inside repositories",
-          "Because Google.Protobuf (transitive via Microsoft.ML.Tokenizers) defines the same Google.Protobuf.Reflection type names as protobuf-net.Reflection, causing compile-time ambiguity",
+          "Because AsyncAPI 3.0 requires protobuf-net runtime serialization",
           "To allow Protobuf imports to fetch schemas over HTTPS",
-          "Because AsyncAPI 3.0 requires protobuf-net runtime serialization"
+          "Because Google.Protobuf (transitive via Microsoft.ML.Tokenizers) defines the same Google.Protobuf.Reflection type names as protobuf-net.Reflection, causing compile-time ambiguity"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "Per M9-A9 and ProtobufContractParser.cs, Google.Protobuf (pulled in transitively by Microsoft.ML.Tokenizers) collides on Google.Protobuf.Reflection type names, so protobuf-net.Reflection is aliased via Aliases='ProtobufNetReflection' and extern alias.",
         refPath: "src/Hemou.Infrastructure/SoftwareKnowledge/Contracts/ProtobufContractParser.cs"
       },
@@ -971,11 +971,11 @@ window.HEMOU_COURSE.modulesPart2 = [
         question: "Why does HybridSearchQueryHandler fuse results across docs, code, and api_specs using rank-only RRF (k=60) rather than normalizing raw vector cosine scores or reranker logits?",
         options: [
           "PostgreSQL cannot return floating-point scores from parallel queries",
-          "Different index profiles use different embedding models/dimensions (1024-d docs vs 768-d code/api_specs) and FTS configs, so raw similarity scores and intra-branch logits are incomparable across spaces",
           "Rank-only RRF automatically enforces document ACLs without SQL filters",
+          "Different index profiles use different embedding models/dimensions (1024-d docs vs 768-d code/api_specs) and FTS configs, so raw similarity scores and intra-branch logits are incomparable across spaces",
           "Cross-profile RRF only runs when EnableLlmClassification is true"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Per ADR-0013 §6 and M9-A18/A19, raw cosine similarities and intra-profile reranker logits are uncalibrated across different embedding models and FTS configs. Each branch applies SQL ACL pre-filtering before ranking, and cross-profile fusion uses rank-only RRF (k=60).",
         refPath: "src/Hemou.Application/Retrieval/HybridSearchQueryHandler.cs"
       },
@@ -983,12 +983,12 @@ window.HEMOU_COURSE.modulesPart2 = [
         id: "m10-q4",
         question: "How does retrieval.api_contract_acls prevent a delayed ApiContractIndexedV1 retry from resurrecting a deleted contract in the api_specs index?",
         options: [
-          "It deletes the row from retrieval.api_contract_acls immediately on removal",
           "ApiContractRemovedV1 deletes the chunks and upserts a durable tombstone (is_deleted = true, acl_version = GREATEST(stored, event)); older/equal indexed retries are skipped",
+          "It deletes the row from retrieval.api_contract_acls immediately on removal",
           "It locks the entire retrieval.chunks table for 24 hours",
           "It disables the transactional outbox for api_specs"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Per M9-A22 and 0017_retrieval_api_specs_profile.sql, ApiContractsOutboxConsumer retains a durable tombstone row (is_deleted = true) with monotonic acl_version so out-of-order ApiContractIndexedV1 retries at AclVersion <= stored are ignored.",
         refPath: "src/Hemou.Infrastructure/Persistence/Migrations/0017_retrieval_api_specs_profile.sql"
       }

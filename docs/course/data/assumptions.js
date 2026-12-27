@@ -59,7 +59,7 @@ window.HEMOU_COURSE.assumptions = {
       alternativeImpact:
         "MediatR v13+ violates the permissive-only licensing policy; an in-house mediator adds maintenance burden for pipeline behaviors and streaming.",
       source: "docs/assumptions-and-decisions.md",
-      inferred: false
+      inferred: true
     },
     {
       id: "A-05",
@@ -87,7 +87,7 @@ window.HEMOU_COURSE.assumptions = {
       alternativeImpact:
         "Snapshot-only checks miss HTTP status, validation payload, and streaming SSE framing parity against M0.",
       source: "docs/assumptions-and-decisions.md",
-      inferred: false
+      inferred: true
     },
     {
       id: "A-07",
@@ -505,7 +505,7 @@ window.HEMOU_COURSE.assumptions = {
       alternativeImpact:
         "Moving IngestionWorker into Hemou.Api would scatter Infrastructure background execution concerns into the HTTP composition root.",
       source: "docs/assumptions-and-decisions.md",
-      inferred: false
+      inferred: true
     },
     {
       id: "A-37",
@@ -2152,7 +2152,7 @@ window.HEMOU_COURSE.assumptions = {
         "GET /api/contracts and GET /api/contracts/{id} (Reader policy) filter by principal overlap in SQL on both contracts and operations; unauthorized or unknown ids return 404. Responses omit allowedPrincipals.",
       rationale: "Matches the M8 /api/code 404-not-403 convention.",
       alternatives: "Return 403",
-      chosenImpact: "Prevents existence leaks on restricted API contracts.",
+      chosenImpact: "Hybrid search hits for api_specs chunks have an empty title until router/citation work (C4).",
       alternativeImpact:
         "Returning 403 discloses whether a given contract UUID exists in restricted repositories.",
       source: "docs/assumptions-and-decisions.md",

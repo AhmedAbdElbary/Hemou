@@ -129,11 +129,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "Why did ADR-0014 implement the service dependency graph with PostgreSQL WITH RECURSIVE CTEs rather than Apache AGE or Neo4j?",
         options: [
           "PostgreSQL cannot run JSONB queries alongside an external graph database",
-          "Recursive CTEs run on any managed PostgreSQL without extensions, evaluate relational GIN ACL predicates at every hop, and keep a single database operational footprint",
+          "Neo4j forbids storing commit SHAs on edge properties",
           "Apache AGE does not support directed edges between services and schemas",
-          "Neo4j forbids storing commit SHAs on edge properties"
+          "Recursive CTEs run on any managed PostgreSQL without extensions, evaluate relational GIN ACL predicates at every hop, and keep a single database operational footprint"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "Per ADR-0014, several managed Postgres services (such as Neon and RDS) do not provide Apache AGE, and Neo4j would introduce a second datastore with separate ACL sync and backups. Recursive CTEs run on standard Postgres 17 with relational GIN array overlap checks (allowed_principals && @Principals) inside every hop.",
         refPath: "docs/adr/0014-postgres-service-graph-and-graphrag.md"
       },
@@ -155,11 +155,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "In PostgresServiceGraphReadService, what happens when a caller queries upstream impact for an event whose path goes through a hidden intermediate service node?",
         options: [
           "The hidden node is replaced with '[REDACTED]' so downstream nodes beyond it still appear",
-          "The walk stops at the hidden intermediate node because edge ACL, edge-repo ACL, and target-node assertion ACL are checked at every hop—preventing transitive existence leaks",
           "The query returns 403 Forbidden naming the hidden service repository",
+          "The walk stops at the hidden intermediate node because edge ACL, edge-repo ACL, and target-node assertion ACL are checked at every hop—preventing transitive existence leaks",
           "The walk skips the hidden node and bridges directly to the next visible node"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "PostgresServiceGraphReadService enforces edge allowed_principals, live edge-repository allowed_principals, and at least one authorized assertion on the target node inside each recursive CTE step, so nothing behind an unauthorized intermediate node is ever traversed or counted.",
         refPath: "src/Hemou.Infrastructure/SoftwareKnowledge/Graph/PostgresServiceGraphReadService.cs"
       },
@@ -167,12 +167,12 @@ window.HEMOU_COURSE.modulesPart3 = [
         id: "m11-q4",
         question: "How are persisted GraphRAG citations re-verified when a user reloads a saved conversation after repository ACLs change?",
         options: [
-          "Graph citations are stored as plaintext markdown and never re-verified",
           "CompositeCitationAclVerifier checks chunk IDs first and delegates remaining IDs to IServiceGraphReadService.FilterAuthorizedEdgeIdsAsync using edge, repo, and both-endpoint ACLs",
+          "Graph citations are stored as plaintext markdown and never re-verified",
           "A nightly background worker deletes all conversations mentioning any repository",
           "Retrieval joins software_knowledge.graph_edges directly inside PostgresChunkAclVerifier"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Graph citations store the edge ID as chunk_id (and graphSeedNodeId in message_citations.locator JSONB). CompositeCitationAclVerifier checks chunks first and calls IServiceGraphReadService.FilterAuthorizedEdgeIdsAsync for remaining IDs, preserving BoundedContextIsolationTests.",
         refPath: "src/Hemou.Infrastructure/Retrieval/CompositeCitationAclVerifier.cs"
       }
@@ -339,11 +339,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "Why does docker/caddy/Dockerfile copy /usr/bin/caddy inside a derived hemou/caddy:1.0.0 image instead of running upstream caddy:2.9-alpine directly with cap_drop: [ALL]?",
         options: [
           "Upstream caddy:2.9-alpine is licensed under AGPL-3.0 until recompiled",
-          "Upstream /usr/bin/caddy carries a cap_net_bind_service file capability xattr, causing EPERM under cap_drop: [ALL] + no-new-privileges; copying via busybox cp strips the xattr so Caddy runs rootless on 8080/8443",
+          "Copying the binary embeds the ACME TLS private keys into the image layer",
           "Caddy 2.9 refuses to load Caddyfile snippets unless owned by UID 1654",
-          "Copying the binary embeds the ACME TLS private keys into the image layer"
+          "Upstream /usr/bin/caddy carries a cap_net_bind_service file capability xattr, causing EPERM under cap_drop: [ALL] + no-new-privileges; copying via busybox cp strips the xattr so Caddy runs rootless on 8080/8443"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "With cap_drop: [ALL] and no-new-privileges:true, the Linux kernel refuses to exec a binary carrying security.capability file capabilities (EPERM). docker/caddy/Dockerfile re-copies /usr/bin/caddy using busybox cp (which drops xattrs) so UID 1000:1000 listens on unprivileged 8080/8443.",
         refPath: "docker/caddy/Dockerfile"
       },
@@ -365,11 +365,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "Why did the M11 chaos scripts (scripts/ops/chaos-container-kill.sh / .ps1) SIGKILL the container's host PID instead of running `docker kill`?",
         options: [
           "docker kill cannot send signals to containers with read_only: true",
-          "docker kill sets a manual-stop state that suppresses Docker's restart: unless-stopped policy, whereas SIGKILLing the host PID simulates a real crash so auto-restart triggers",
           "docker kill deletes named Docker volumes before restarting",
+          "docker kill sets a manual-stop state that suppresses Docker's restart: unless-stopped policy, whereas SIGKILLing the host PID simulates a real crash so auto-restart triggers",
           "Only rootless Podman supports docker kill"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "As documented in CHANGELOG.md and docs/capacity-and-sizing.md, `docker kill` marks a container as manually stopped and prevents `restart: unless-stopped` from restarting it; SIGKILLing the host PID exercises true crash recovery (API 9–11s, PG 14s, Caddy 19s).",
         refPath: "docs/capacity-and-sizing.md"
       },
@@ -377,12 +377,12 @@ window.HEMOU_COURSE.modulesPart3 = [
         id: "m12-q4",
         question: "Which tool is bundled in tests/Hemou.LoadTests/ for medium-scale load testing, and why is it absent from Hemou.slnx?",
         options: [
-          "k6 (AGPLv3), excluded from Hemou.slnx because it is written in Go",
           "Apache JMeter (Apache-2.0) .jmx test plans, kept in tests/Hemou.LoadTests/ outside Hemou.slnx because it is a JMeter/container harness rather than a .NET project (and AGPL tools like k6/Grafana are never bundled)",
+          "k6 (AGPLv3), excluded from Hemou.slnx because it is written in Go",
           "NBomber (Commercial), excluded until a production license is purchased",
           "Locust (MIT), excluded because Python is not installed in CI"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Hemou bundles Apache JMeter 5.6.3 (Apache-2.0) test plans (search.jmx, chat-ttft.jmx, ingestion.jmx, mixed-500-users.jmx) in tests/Hemou.LoadTests/ outside Hemou.slnx, honoring the permissive-only licensing rule (never bundling AGPL k6 or Grafana).",
         refPath: "tests/Hemou.LoadTests/README.md"
       }
@@ -503,11 +503,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "Under ExternalAiEgressPolicy and migration 0021, when is an ingestion stage permitted to send data to an external AI provider, and how are legacy non-conforming secret_ref rows handled on upgrade?",
         options: [
           "Any source may egress if allow_external_ai_egress is true; migration 0021 automatically prefixes raw keys with env:",
-          "Only when allow_external_ai_egress = true AND data_classification is Public or Internal; migration 0021 clears (SET secret_ref = NULL) any non-conforming secret_ref before adding the CHECK constraint",
+          "All sources default to allow_external_ai_egress = true for Extraction only",
           "Confidential sources may egress if pii_redaction_before_external is true; migration 0021 encrypts raw keys with DataProtection",
-          "All sources default to allow_external_ai_egress = true for Extraction only"
+          "Only when allow_external_ai_egress = true AND data_classification is Public or Internal; migration 0021 clears (SET secret_ref = NULL) any non-conforming secret_ref before adding the CHECK constraint"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "ExternalAiEgressPolicy allows external egress only when allow_external_ai_egress = true and DataClassification is Public or Internal (Confidential/Restricted are blocked with 400). Migration 0021 sets non-conforming secret_ref values to NULL so operators must bind valid env:/file: references and rotate any previously stored keys.",
         refPath: "src/Hemou.Infrastructure/Persistence/Migrations/0021_external_ai_ingestion_providers.sql"
       },
@@ -529,11 +529,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "What specific security gap did commit 0386405 close in IngestionAiProviderRouter?",
         options: [
           "It added SHA-256 checksums to the GitHub Actions gitleaks step",
-          "It ensured permitted global external ingestion clients (when no stage provider is bound) are validated by ExternalEndpointValidator and rebuilt over the SSRF-protected HemouExternalAi HttpClient rather than using the unguarded global client",
           "It allowed HTTP redirects to follow Azure OpenAI regional failovers",
+          "It ensured permitted global external ingestion clients (when no stage provider is bound) are validated by ExternalEndpointValidator and rebuilt over the SSRF-protected HemouExternalAi HttpClient rather than using the unguarded global client",
           "It moved chat/RAG answering from the global provider to per-profile external providers"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Commit 0386405 closed the gap where an unbound stage using a global external provider (OpenAI, AzureOpenAI, or remote Ollama/OCR) bypassed the HemouExternalAi SSRF/ConnectCallback client. The router now validates the endpoint (auditing external_endpoint_invalid on failure) and rebuilds the client over HemouExternalAi.",
         refPath: "src/Hemou.Infrastructure/Ai/IngestionAiProviderRouter.cs"
       },
@@ -541,12 +541,12 @@ window.HEMOU_COURSE.modulesPart3 = [
         id: "m13-q4",
         question: "Together, what do commits 24c9149 and 0cedd35 enforce at the external HTTP response and Ollama client boundaries?",
         options: [
-          "They disable MaxResponseBytes for streaming chat responses to prevent truncation",
           "24c9149 wraps external responses in BoundedHttpContent + BoundedResponseReader (bounding chunked/OllamaSharp reads) and SanitizingOllamaClient for OllamaException; 0cedd35 also strips upstream ReasonPhrase from HttpRequestException",
+          "They disable MaxResponseBytes for streaming chat responses to prevent truncation",
           "They allow OllamaApiClient to parse raw 400 JSON error bodies into ProblemDetails",
           "They replace SocketsHttpHandler.ConnectCallback with WireMock.Net in production"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Commit 24c9149 added BoundedHttpContent in ExternalAiGuardHandler so every consumer (including OllamaApiClient) is bounded on actual bytes read, bounded error prefixes via BoundedResponseReader, and sanitized OllamaException. Commit 0cedd35 added HttpRequestException sanitization in SanitizingOllamaClient so upstream ReasonPhrase strings cannot leak.",
         refPath: "src/Hemou.Infrastructure/Ai/SanitizingOllamaClient.cs"
       }
@@ -694,11 +694,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "In web/src/app/app.routes.ts, which routes are restricted exclusively to ['Admin'], and which roles can access /review and /approvals?",
         options: [
           "Only /admin is Admin-only; Engineer can access /review and /approvals",
-          "jobs, audit, evaluation, and admin require ['Admin']; review requires ['DocumentController', 'Admin']; approvals requires ['Approver', 'Admin']",
+          "contracts, impact, and evaluation require ['Engineer', 'Admin']",
           "privacy, audit, and jobs require ['Admin']; all other routes have no roleGuard",
-          "contracts, impact, and evaluation require ['Engineer', 'Admin']"
+          "jobs, audit, evaluation, and admin require ['Admin']; review requires ['DocumentController', 'Admin']; approvals requires ['Approver', 'Admin']"
         ],
-        correctIndex: 1,
+        correctIndex: 3,
         explanation: "web/src/app/app.routes.ts guards jobs, audit, evaluation, and admin with ['Admin']; review with ['DocumentController', 'Admin']; approvals with ['Approver', 'Admin']; and the remaining 9 guarded routes (including codeSnapshotMatcher and workflows/:id) with all 5 roles, while '' is the root ChatComponent.",
         refPath: "web/src/app/app.routes.ts"
       },
@@ -720,11 +720,11 @@ window.HEMOU_COURSE.modulesPart3 = [
         question: "At verified commit 0cedd35, what is the test footprint across tests/ and web/?",
         options: [
           "10 .csproj projects in Hemou.slnx totaling 500 .NET tests and 25 Vitest tests",
-          "10 test folders (9 .csproj in Hemou.slnx + JMeter tests/Hemou.LoadTests outside it); 1,025 passed / 0 failed / 0 skipped .NET tests (Category!=Performance), 109/109 Vitest (38 files), and 11/11 Playwright E2E specs",
           "8 test folders totaling 1,025 Vitest tests and 109 Playwright tests",
+          "10 test folders (9 .csproj in Hemou.slnx + JMeter tests/Hemou.LoadTests outside it); 1,025 passed / 0 failed / 0 skipped .NET tests (Category!=Performance), 109/109 Vitest (38 files), and 11/11 Playwright E2E tests",
           "9 test folders where Hemou.LoadTests is executed during dotnet test Hemou.slnx"
         ],
-        correctIndex: 1,
+        correctIndex: 2,
         explanation: "Hemou.slnx includes 9 test .csproj projects while tests/Hemou.LoadTests holds JMeter .jmx plans outside the solution. At 0cedd35, non-performance .NET tests passed 1,025/1,025 (0 failed, 0 skipped), web Vitest passed 109/109 across 38 files, and Playwright E2E passed 11/11 (including m12-external-ai-admin.spec.ts).",
         refPath: "Hemou.slnx"
       },
@@ -732,12 +732,12 @@ window.HEMOU_COURSE.modulesPart3 = [
         id: "m14-q4",
         question: "How did the Optimized Plan A governance in docs/plans/delivery-plan.md and credit-timing-audit.md reduce projected M1–M11 turn-billed premium by ~54% (~2,015 -> ~930) without weakening quality?",
         options: [
-          "By skipping independent audits and running parallel feature branches on the 4.8 GB VM",
           "By phase-batching Opus Lead reviews to <=4 turns/milestone (delegating mechanical diff checks to 1x code-review), pinning Hydrogen self-verified evidence to HEAD SHA, pipelining prep digests, and running a single authoritative Auditor re-run",
+          "By skipping independent audits and running parallel feature branches on the 4.8 GB VM",
           "By replacing all Testcontainers integration tests with mocks",
           "By running Opus 15x on every individual commit and polling it for status"
         ],
-        correctIndex: 1,
+        correctIndex: 0,
         explanation: "Opus 15x turns drove ~88% of baseline premium. Phase-batching commits into <=4 Opus turns, delegating mechanical checks to a 1x subagent, eliminating Coordinator status pings (notify_on_idle), pipelining prep digests, and making the Auditor the single full-suite re-run cut projected premium from ~2,015 to ~930.",
         refPath: "docs/plans/credit-timing-audit.md"
       }
