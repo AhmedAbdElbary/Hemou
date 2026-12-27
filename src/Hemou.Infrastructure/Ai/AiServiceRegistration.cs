@@ -77,7 +77,8 @@ public static class AiServiceRegistration
             sp.GetService<HemouResiliencePipelines>(),
             sp.GetService<IPiiRedactor>(),
             sp.GetRequiredService<IServiceScopeFactory>(),
-            sp.GetService<ILogger<IngestionAiProviderRouter>>()));
+            sp.GetService<ILogger<IngestionAiProviderRouter>>(),
+            externalAiOptions: sp.GetService<IOptions<ExternalAiOptions>>()));
 
         services.TryAddSingleton<IAiProviderConnectionProbe, AiProviderConnectionProbe>();
 

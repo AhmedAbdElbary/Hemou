@@ -32,7 +32,8 @@ public sealed class IngestionAiProviderRouter(
     IPiiRedactor? piiRedactor = null,
     IServiceScopeFactory? scopeFactory = null,
     ILogger<IngestionAiProviderRouter>? logger = null,
-    Action<ExternalAiIngestionAuditedV1>? auditObserver = null) : IIngestionAiProviderRouter
+    Action<ExternalAiIngestionAuditedV1>? auditObserver = null,
+    IOptions<ExternalAiOptions>? externalAiOptions = null) : IIngestionAiProviderRouter
 {
     private readonly ExternalProviderPipelineCache _pipelineCache = new();
 
@@ -43,18 +44,18 @@ public sealed class IngestionAiProviderRouter(
         CancellationToken cancellationToken = default)
     {
         if (snapshotProvider is null || string.IsNullOrWhiteSpace(profileName) || string.IsNullOrWhiteSpace(sourceName))
-            return globalEmbeddingGenerator;
+            return await ResolveGlobalEmbeddingGeneratorAsync(null, sourceName, documentId, contextMissing: true, cancellationToken);
 
         var snapshot = snapshotProvider.Current;
         var profile = FindProfile(snapshot, profileName);
         var providerId = profile?.EmbeddingProviderId;
         if (string.IsNullOrWhiteSpace(providerId))
-            return globalEmbeddingGenerator;
+            return await ResolveGlobalEmbeddingGeneratorAsync(FindSource(snapshot, sourceName), sourceName, documentId, contextMissing: false, cancellationToken);
 
         var provider = FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Embedding);
         var source = FindSource(snapshot, sourceName);
         var globalOpts = globalAiOptions.Value;
-        var hasLocalFallback = string.Equals(globalOpts.Provider, "Ollama", StringComparison.OrdinalIgnoreCase);
+        var hasLocalFallback = IsGlobalEmbeddingVerifiedLocal();
         var dimsMatch = profile is not null && globalOpts.EmbeddingDimensions == profile.EmbeddingDimensions;
 
         var decision = egressPolicy.Evaluate(
@@ -97,18 +98,17 @@ public sealed class IngestionAiProviderRouter(
         CancellationToken cancellationToken = default)
     {
         if (snapshotProvider is null || string.IsNullOrWhiteSpace(profileName) || string.IsNullOrWhiteSpace(sourceName))
-            return globalChatClient;
+            return await ResolveGlobalChatClientAsync(null, sourceName, documentId, contextMissing: true, cancellationToken);
 
         var snapshot = snapshotProvider.Current;
         var profile = FindProfile(snapshot, profileName);
         var providerId = profile?.ExtractionProviderId;
         if (string.IsNullOrWhiteSpace(providerId))
-            return globalChatClient;
+            return await ResolveGlobalChatClientAsync(FindSource(snapshot, sourceName), sourceName, documentId, contextMissing: false, cancellationToken);
 
         var provider = FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Extraction);
         var source = FindSource(snapshot, sourceName);
-        var hasLocalFallback = globalChatClient is not null &&
-            string.Equals(globalAiOptions.Value.ChatProvider, "Ollama", StringComparison.OrdinalIgnoreCase);
+        var hasLocalFallback = IsGlobalChatVerifiedLocal();
 
         var decision = egressPolicy.Evaluate(
             source,
@@ -150,17 +150,17 @@ public sealed class IngestionAiProviderRouter(
         CancellationToken cancellationToken = default)
     {
         if (snapshotProvider is null || string.IsNullOrWhiteSpace(profileName) || string.IsNullOrWhiteSpace(sourceName))
-            return globalOcrService ?? throw new InvalidOperationException("No OCR service is registered.");
+            return await ResolveGlobalOcrServiceAsync(null, sourceName, documentId, contextMissing: true, cancellationToken);
 
         var snapshot = snapshotProvider.Current;
         var profile = FindProfile(snapshot, profileName);
         var providerId = profile?.OcrProviderId;
         if (string.IsNullOrWhiteSpace(providerId))
-            return globalOcrService ?? throw new InvalidOperationException("No OCR service is registered.");
+            return await ResolveGlobalOcrServiceAsync(FindSource(snapshot, sourceName), sourceName, documentId, contextMissing: false, cancellationToken);
 
         var provider = FindActiveProvider(snapshot, providerId, profileName, IngestionAiStage.Ocr);
         var source = FindSource(snapshot, sourceName);
-        var hasLocalFallback = globalOcrService is not null && globalOcrService.IsEnabled;
+        var hasLocalFallback = IsGlobalOcrVerifiedLocal();
 
         var decision = egressPolicy.Evaluate(
             source,
@@ -304,6 +304,132 @@ public sealed class IngestionAiProviderRouter(
         }
     }
 
+    // Unbound stages use the global client. Only a verified local destination (Ollama/TesseractHttp on a
+    // loopback or Hemou:ExternalAi:TrustedLocalHosts endpoint) bypasses the source egress policy.
+    private async ValueTask<IEmbeddingGenerator<string, Embedding<float>>> ResolveGlobalEmbeddingGeneratorAsync(
+        AdminSourceDto? source,
+        string? sourceName,
+        Guid? documentId,
+        bool contextMissing,
+        CancellationToken cancellationToken)
+    {
+        if (IsGlobalEmbeddingVerifiedLocal())
+            return globalEmbeddingGenerator;
+
+        var opts = globalAiOptions.Value;
+        var provider = CreateGlobalProviderDescriptor(IngestionAiStage.Embedding, opts.Provider, opts.Endpoint, opts.EmbeddingModel);
+        await EnsureGlobalEgressAllowedAsync(source, provider, IngestionAiStage.Embedding, sourceName, documentId, contextMissing, cancellationToken);
+
+        return new RoutedEmbeddingGenerator(
+            () => globalEmbeddingGenerator,
+            provider,
+            sourceName!,
+            documentId,
+            ResiliencePipeline.Empty,
+            EmitAuditAsync);
+    }
+
+    private async ValueTask<IChatClient?> ResolveGlobalChatClientAsync(
+        AdminSourceDto? source,
+        string? sourceName,
+        Guid? documentId,
+        bool contextMissing,
+        CancellationToken cancellationToken)
+    {
+        if (globalChatClient is null || IsGlobalChatVerifiedLocal())
+            return globalChatClient;
+
+        var opts = globalAiOptions.Value;
+        var provider = CreateGlobalProviderDescriptor(IngestionAiStage.Extraction, EffectiveGlobalChatProvider(), opts.Endpoint, opts.ChatModel);
+        await EnsureGlobalEgressAllowedAsync(source, provider, IngestionAiStage.Extraction, sourceName, documentId, contextMissing, cancellationToken);
+
+        return new RoutedChatClient(
+            () => globalChatClient,
+            provider,
+            sourceName!,
+            documentId,
+            ResiliencePipeline.Empty,
+            null,
+            EmitAuditAsync);
+    }
+
+    private async ValueTask<IOcrService> ResolveGlobalOcrServiceAsync(
+        AdminSourceDto? source,
+        string? sourceName,
+        Guid? documentId,
+        bool contextMissing,
+        CancellationToken cancellationToken)
+    {
+        var ocr = globalOcrService ?? throw new InvalidOperationException("No OCR service is registered.");
+        if (!ocr.IsEnabled || IsGlobalOcrVerifiedLocal())
+            return ocr;
+
+        var opts = ocrOptions.Value;
+        var provider = CreateGlobalProviderDescriptor(IngestionAiStage.Ocr, opts.Provider, opts.Endpoint, opts.Provider);
+        await EnsureGlobalEgressAllowedAsync(source, provider, IngestionAiStage.Ocr, sourceName, documentId, contextMissing, cancellationToken);
+
+        return new RoutedOcrService(
+            ocr,
+            provider,
+            sourceName!,
+            documentId,
+            ResiliencePipeline.Empty,
+            EmitAuditAsync);
+    }
+
+    private async Task EnsureGlobalEgressAllowedAsync(
+        AdminSourceDto? source,
+        AdminAiProviderDto provider,
+        IngestionAiStage stage,
+        string? sourceName,
+        Guid? documentId,
+        bool contextMissing,
+        CancellationToken cancellationToken)
+    {
+        var decision = contextMissing
+            ? new ExternalAiEgressDecision(ExternalAiEgressDecisionKind.Deny, "ingestion_context_missing")
+            : egressPolicy.Evaluate(source, provider, stage, hasLocalFallback: false);
+        if (decision.Kind == ExternalAiEgressDecisionKind.Allow)
+            return;
+
+        await EmitAuditAsync(CreateDecisionAudit(provider, stage, sourceName ?? string.Empty, documentId, "Denied", decision.Reason), cancellationToken);
+        throw new InvalidOperationException(
+            $"External AI egress denied for source '{sourceName}' at stage '{stage}' (global provider is not a verified local endpoint): {decision.Reason}");
+    }
+
+    private bool IsGlobalEmbeddingVerifiedLocal()
+    {
+        var opts = globalAiOptions.Value;
+        return string.Equals(opts.Provider, "Ollama", StringComparison.OrdinalIgnoreCase) &&
+            TrustedLocalAiEndpoint.IsTrusted(opts.Endpoint, TrustedLocalHosts());
+    }
+
+    private bool IsGlobalChatVerifiedLocal() =>
+        globalChatClient is not null &&
+        string.Equals(EffectiveGlobalChatProvider(), "Ollama", StringComparison.OrdinalIgnoreCase) &&
+        TrustedLocalAiEndpoint.IsTrusted(globalAiOptions.Value.Endpoint, TrustedLocalHosts());
+
+    private bool IsGlobalOcrVerifiedLocal()
+    {
+        var opts = ocrOptions.Value;
+        return globalOcrService is not null &&
+            globalOcrService.IsEnabled &&
+            string.Equals(opts.Provider, "TesseractHttp", StringComparison.OrdinalIgnoreCase) &&
+            TrustedLocalAiEndpoint.IsTrusted(opts.Endpoint, TrustedLocalHosts());
+    }
+
+    // Mirrors AiServiceRegistration: ChatProvider selects the chat client unless it is "Ollama", in which case Provider does.
+    private string EffectiveGlobalChatProvider()
+    {
+        var opts = globalAiOptions.Value;
+        return opts.ChatProvider is "GitHubCopilot" or "CopilotSdk" or "OpenAI" or "AzureOpenAI"
+            ? opts.ChatProvider
+            : opts.Provider;
+    }
+
+    private IEnumerable<string> TrustedLocalHosts() =>
+        externalAiOptions?.Value.TrustedLocalHosts ?? new ExternalAiOptions().TrustedLocalHosts;
+
     private static AdminIndexProfileDto? FindProfile(AdminConfigurationSnapshot snapshot, string profileName) =>
         snapshot.IndexProfiles?.FirstOrDefault(p => string.Equals(p.Name, profileName, StringComparison.OrdinalIgnoreCase));
 
@@ -348,4 +474,24 @@ public sealed class IngestionAiProviderRouter(
             0,
             outcome,
             reason);
+
+    private static AdminAiProviderDto CreateGlobalProviderDescriptor(
+        IngestionAiStage stage,
+        string providerKind,
+        string endpoint,
+        string model) =>
+        new(
+            $"global:{stage.ToString().ToLowerInvariant()}",
+            stage.ToString(),
+            providerKind,
+            endpoint,
+            model,
+            null,
+            null,
+            false,
+            true,
+            SupportsEmbeddings: stage == IngestionAiStage.Embedding,
+            SupportsExtraction: stage == IngestionAiStage.Extraction,
+            SupportsOcr: stage == IngestionAiStage.Ocr,
+            IsExternal: true);
 }

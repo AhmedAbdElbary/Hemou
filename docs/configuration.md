@@ -220,5 +220,6 @@ Every variable in `docker-compose.yml` uses `:?` fail-fast interpolation.
 | `Hemou:ExternalAi:TimeoutSeconds` | `ExternalAiOptions` | `60` | `1..600` | HTTP request timeout for `"HemouExternalAi"` client |
 | `Hemou:ExternalAi:MaxResponseBytes` | `ExternalAiOptions` | `16777216` (16 MiB) | `long > 0` | Max buffered response size for external AI responses |
 | `Hemou:ExternalAi:UseProxy` | `ExternalAiOptions` | `true` | `bool` | Whether `"HemouExternalAi"` honors system HTTP proxy settings |
+| `Hemou:ExternalAi:TrustedLocalHosts` | `ExternalAiOptions` | `["ollama", "hemou-ollama", "ocr", "hemou-ocr"]` | `string[]` | Host names (in addition to `localhost` and loopback IPs) whose global Ollama/Tesseract endpoints count as verified local for unbound ingestion stages and denied-egress fallback |
 
 Provider rows in `hemou_meta.admin_ai_providers` (migration `0021`) store reference-only `secret_ref` values such as `env:HEMOU_OPENAI_API_KEY` or `file:openai_key.txt`, capability flags (`supports_embeddings`, `supports_extraction`, `supports_ocr`), `auth_scheme` (`none` \| `bearer` \| `api-key` \| `custom-header`), `auth_header_name`, `is_external`, `embedding_dimensions`, `max_requests_per_minute`, and `max_tokens_per_day`.

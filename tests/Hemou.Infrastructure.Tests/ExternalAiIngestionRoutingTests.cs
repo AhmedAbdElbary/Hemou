@@ -465,6 +465,140 @@ public sealed class ExternalAiIngestionRoutingTests
         }
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:11434", true)]
+    [InlineData("http://localhost:11434", true)]
+    [InlineData("http://[::1]:11434", true)]
+    [InlineData("http://ollama:11434", true)]
+    [InlineData("http://ocr:8884", true)]
+    [InlineData("http://10.0.0.5:11434", false)]
+    [InlineData("http://gpu-box.corp:11434", false)]
+    [InlineData("https://api.openai.com", false)]
+    [InlineData("http://user:pw@localhost:11434", false)]
+    [InlineData("file:///etc/passwd", false)]
+    public void TrustedLocalAiEndpoint_OnlyLoopbackOrConfiguredLocalHostsAreTrusted(string endpoint, bool expected) =>
+        Assert.Equal(expected, TrustedLocalAiEndpoint.IsTrusted(endpoint, new ExternalAiOptions().TrustedLocalHosts));
+
+    [Fact]
+    public async Task UnboundStage_GlobalExternalEmbedding_DeniedForNonOptedInSource_WithZeroProviderCalls()
+    {
+        var snapshot = CreateUnboundSnapshot(allowEgress: false, DataClassification.Internal);
+        var audits = new List<ExternalAiIngestionAuditedV1>();
+        var globalEmbedder = new CountingLocalEmbeddingGenerator(4);
+        var router = CreateRouter(snapshot, new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)), globalEmbedder, 4, audits, globalOptions: ExternalGlobalOptions());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
+        Assert.Contains("source_egress_not_opted_in", ex.Message);
+        Assert.Equal(0, globalEmbedder.CallCount);
+        var denied = Assert.Single(audits);
+        Assert.Equal(("Denied", "global:embedding", "OpenAI"), (denied.Outcome, denied.ProviderId, denied.ProviderKind));
+
+        var globalChat = new CountingChatClient();
+        var chatRouter = CreateRouter(snapshot, new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)), globalEmbedder, 4, audits, globalOptions: ExternalGlobalOptions(), globalChat: globalChat);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await chatRouter.ResolveExtractionChatClientAsync("prof-1", "src-1"));
+        Assert.Equal(0, globalChat.CallCount);
+        Assert.Contains(audits, a => a.Stage == "Extraction" && a.Outcome == "Denied");
+    }
+
+    [Fact]
+    public async Task UnboundStage_GlobalExternalEmbedding_AllowedForOptedInSource_IsAudited()
+    {
+        var snapshot = CreateUnboundSnapshot(allowEgress: true, DataClassification.Public);
+        var audits = new List<ExternalAiIngestionAuditedV1>();
+        var globalEmbedder = new CountingLocalEmbeddingGenerator(4);
+        var router = CreateRouter(snapshot, new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)), globalEmbedder, 4, audits, globalOptions: ExternalGlobalOptions());
+
+        var gen = await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1");
+        Assert.NotSame(globalEmbedder, gen);
+        await gen.GenerateAsync(["hello"]);
+
+        Assert.Equal(1, globalEmbedder.CallCount);
+        Assert.Equal(["Allowed", "Succeeded"], audits.Select(a => a.Outcome));
+    }
+
+    [Fact]
+    public async Task MissingIngestionContext_GlobalExternalDenied_GlobalVerifiedLocalUnchanged()
+    {
+        var snapshot = CreateUnboundSnapshot(allowEgress: true, DataClassification.Public);
+        var audits = new List<ExternalAiIngestionAuditedV1>();
+        var globalEmbedder = new CountingLocalEmbeddingGenerator(4);
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+
+        var externalRouter = CreateRouter(snapshot, handler, globalEmbedder, 4, audits, globalOptions: ExternalGlobalOptions(), withoutSnapshotProvider: true);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await externalRouter.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
+        Assert.Contains("ingestion_context_missing", ex.Message);
+        Assert.Equal(0, globalEmbedder.CallCount);
+
+        var localRouter = CreateRouter(snapshot, handler, globalEmbedder, 4, audits, withoutSnapshotProvider: true);
+        Assert.Same(globalEmbedder, await localRouter.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
+        Assert.Same(globalEmbedder, await localRouter.ResolveEmbeddingGeneratorAsync(null, null));
+    }
+
+    [Fact]
+    public async Task BoundExternalDenied_GlobalOllamaOnUntrustedHost_IsNotTreatedAsLocalFallback()
+    {
+        const string envVar = "HEMOU_TEST_UNTRUSTED_FALLBACK";
+        Environment.SetEnvironmentVariable(envVar, "sk-untrusted-fallback");
+        try
+        {
+            var snapshot = CreateSnapshot(false, DataClassification.Internal, 4, 4, $"env:{envVar}");
+            var audits = new List<ExternalAiIngestionAuditedV1>();
+            var globalEmbedder = new CountingLocalEmbeddingGenerator(4);
+            var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+            var remoteOllama = new AiProviderOptions { Provider = "Ollama", ChatProvider = "Ollama", Endpoint = "http://gpu-box.corp:11434", EmbeddingDimensions = 4 };
+            var router = CreateRouter(snapshot, handler, globalEmbedder, 4, audits, globalOptions: remoteOllama);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1"));
+            Assert.Equal(0, handler.CallCount);
+            Assert.Equal(0, globalEmbedder.CallCount);
+            Assert.DoesNotContain(audits, a => a.Outcome == "FallbackLocal");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task UnboundOcr_GlobalRemoteHttpOcr_DeniedForNonOptedInSource()
+    {
+        var snapshot = CreateUnboundSnapshot(allowEgress: false, DataClassification.Internal);
+        var audits = new List<ExternalAiIngestionAuditedV1>();
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var remoteOcrOptions = new OcrOptions { Enabled = true, Endpoint = "https://ocr.remote.example" };
+        var globalOcr = new HttpOcrService(new HttpClient(handler), Options.Create(remoteOcrOptions));
+        var router = CreateRouter(snapshot, handler, new CountingLocalEmbeddingGenerator(4), 4, audits, globalOcr: globalOcr, ocrOptions: remoteOcrOptions);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await router.ResolveOcrServiceAsync("prof-1", "src-1"));
+        Assert.Equal(0, handler.CallCount);
+        Assert.Contains(audits, a => a.Stage == "Ocr" && a.Outcome == "Denied");
+
+        var localOcr = new HttpOcrService(new HttpClient(handler), Options.Create(new OcrOptions { Enabled = true }));
+        var localRouter = CreateRouter(snapshot, handler, new CountingLocalEmbeddingGenerator(4), 4, audits, globalOcr: localOcr);
+        Assert.Same(localOcr, await localRouter.ResolveOcrServiceAsync("prof-1", "src-1"));
+    }
+
+    private static AdminConfigurationSnapshot CreateUnboundSnapshot(bool allowEgress, DataClassification classification) =>
+        new(
+            1,
+            [new AdminSourceDto("src-1", "Document", ".", "prof-1", ["group:eng"], true, DateTimeOffset.UtcNow, allowEgress, classification, true)],
+            [],
+            [],
+            [],
+            null,
+            [],
+            [new AdminIndexProfileDto("prof-1", "embed-1", 4, "english", 400, 600, 50)]);
+
+    private static AiProviderOptions ExternalGlobalOptions() => new()
+    {
+        Provider = "OpenAI",
+        ChatProvider = "OpenAI",
+        Endpoint = "https://api.openai.example",
+        ChatModel = "gpt-4o-mini",
+        EmbeddingModel = "text-embedding-3-small",
+        EmbeddingDimensions = 4
+    };
+
     private static AdminConfigurationSnapshot WithProviders(long version, params AdminAiProviderDto[] providers) =>
         new(version, [], [], [], [], null, providers, []);
 
@@ -497,15 +631,20 @@ public sealed class ExternalAiIngestionRoutingTests
         int globalDims,
         List<ExternalAiIngestionAuditedV1>? audits = null,
         HemouResiliencePipelines? pipelines = null,
-        IServiceScopeFactory? scopeFactory = null)
+        IServiceScopeFactory? scopeFactory = null,
+        AiProviderOptions? globalOptions = null,
+        IOcrService? globalOcr = null,
+        OcrOptions? ocrOptions = null,
+        bool withoutSnapshotProvider = false,
+        IChatClient? globalChat = null)
     {
         return new IngestionAiProviderRouter(
-            new StaticSnapshotProvider(snapshot),
+            withoutSnapshotProvider ? null : new StaticSnapshotProvider(snapshot),
             new ExternalAiEgressPolicy(),
             new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
             new SecretReferenceResolver(Options.Create(new SecretOptions())),
             new SingleHttpClientFactory(new HttpClient(handler)),
-            Options.Create(new AiProviderOptions
+            Options.Create(globalOptions ?? new AiProviderOptions
             {
                 Provider = "Ollama",
                 ChatProvider = "Ollama",
@@ -513,8 +652,10 @@ public sealed class ExternalAiIngestionRoutingTests
                 EmbeddingDimensions = globalDims,
                 RequestTimeoutSeconds = 30
             }),
-            Options.Create(new OcrOptions { Enabled = true }),
+            Options.Create(ocrOptions ?? new OcrOptions { Enabled = true }),
             localEmbedder,
+            globalChatClient: globalChat,
+            globalOcrService: globalOcr,
             resiliencePipelines: pipelines,
             scopeFactory: scopeFactory,
             auditObserver: audits is null ? null : a => audits.Add(a));
@@ -575,6 +716,25 @@ public sealed class ExternalAiIngestionRoutingTests
             }
             return Task.FromResult(res);
         }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private sealed class CountingChatClient : IChatClient
+    {
+        public int CallCount { get; private set; }
+        public List<string> ReceivedTexts { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            ReceivedTexts.AddRange(messages.Select(m => m.Text));
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() { }
