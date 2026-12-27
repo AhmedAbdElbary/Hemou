@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Hemou.Application.Admin;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Knowledge.Contracts;
+using Hemou.Infrastructure.Security;
 using Microsoft.Extensions.AI;
 using Polly;
 
@@ -13,14 +14,17 @@ internal sealed class RoutedEmbeddingGenerator(
     string sourceName,
     Guid? documentId,
     ResiliencePipeline pipeline,
-    Func<ExternalAiIngestionAuditedV1, CancellationToken, Task> auditSink) : IEmbeddingGenerator<string, Embedding<float>>
+    Func<ExternalAiIngestionAuditedV1, CancellationToken, Task> auditSink,
+    ExternalEgressPiiRedactor? piiRedactor = null) : IEmbeddingGenerator<string, Embedding<float>>
 {
     public async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
         IEnumerable<string> values,
         EmbeddingGenerationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        var inputs = values.ToArray();
+        var inputs = piiRedactor is null
+            ? values.ToArray()
+            : values.Select(piiRedactor.Redact).ToArray();
 
         // Durable pre-egress audit: if it cannot be persisted, no external request is made.
         await auditSink(

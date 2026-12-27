@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Hemou.Application.Admin;
 using Hemou.Application.Audit.Contracts;
 using Hemou.Application.Knowledge.Contracts;
+using Hemou.Infrastructure.Security;
 using Microsoft.Extensions.AI;
 using Polly;
 
@@ -14,7 +15,7 @@ internal sealed class RoutedChatClient(
     string sourceName,
     Guid? documentId,
     ResiliencePipeline pipeline,
-    IPiiRedactor? piiRedactor,
+    ExternalEgressPiiRedactor? piiRedactor,
     Func<ExternalAiIngestionAuditedV1, CancellationToken, Task> auditSink) : IChatClient
 {
     public async Task<ChatResponse> GetResponseAsync(
@@ -111,10 +112,22 @@ internal sealed class RoutedChatClient(
     {
     }
 
-    private IEnumerable<ChatMessage> RedactMessages(IEnumerable<ChatMessage> messages) =>
-        piiRedactor is null
-            ? messages
-            : messages.Select(m => new ChatMessage(m.Role, piiRedactor.RedactText(m.Text ?? string.Empty))).ToArray();
+    // Every text part is redacted; content that cannot be redacted (images, files, tool payloads) is refused.
+    private IEnumerable<ChatMessage> RedactMessages(IEnumerable<ChatMessage> messages)
+    {
+        if (piiRedactor is null)
+            return messages;
+
+        return messages.Select(m =>
+        {
+            var contents = m.Contents.Select(c => c is TextContent text
+                    ? (AIContent)new TextContent(piiRedactor.Redact(text.Text ?? string.Empty))
+                    : throw new InvalidOperationException(
+                        $"External AI egress requires PII redaction, but message content of type '{c.GetType().Name}' cannot be redacted."))
+                .ToList();
+            return new ChatMessage(m.Role, contents) { AuthorName = m.AuthorName };
+        }).ToArray();
+    }
 
     private Task AuditFailureAsync(Exception ex, long latencyMs) =>
         auditSink(

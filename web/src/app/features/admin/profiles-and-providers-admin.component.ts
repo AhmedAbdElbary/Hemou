@@ -99,6 +99,9 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
                   <option [value]="p.id">{{ p.id }} ({{ p.model }})</option>
                 }
               </select>
+              <small class="hint" data-testid="profile-ocr-pii-hint">
+                External OCR is refused for sources with PII pre-redaction enabled (page images cannot be redacted).
+              </small>
             </label>
           </div>
           <div class="action-row">

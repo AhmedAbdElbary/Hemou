@@ -131,6 +131,12 @@ describe('SourcesAdminComponent', () => {
       piiRedactionBeforeExternal: true,
     });
     fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="source-pii-ocr-banner"]').textContent).toContain('disables external OCR');
+    const piiToggle: HTMLInputElement = fixture.nativeElement.querySelector('[data-testid="source-pii-redaction-input"]');
+    piiToggle.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="source-pii-ocr-banner"]')).toBeNull();
     httpMock.verify();
   });
 });

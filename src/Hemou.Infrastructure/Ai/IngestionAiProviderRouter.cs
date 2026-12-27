@@ -29,13 +29,16 @@ public sealed class IngestionAiProviderRouter(
     IChatClient? globalChatClient = null,
     IOcrService? globalOcrService = null,
     HemouResiliencePipelines? resiliencePipelines = null,
-    IPiiRedactor? piiRedactor = null,
+    ExternalEgressPiiRedactor? egressPiiRedactor = null,
     IServiceScopeFactory? scopeFactory = null,
     ILogger<IngestionAiProviderRouter>? logger = null,
     Action<ExternalAiIngestionAuditedV1>? auditObserver = null,
     IOptions<ExternalAiOptions>? externalAiOptions = null) : IIngestionAiProviderRouter
 {
+    private const string PiiRedactionRequiresLocalOcr = "pii_redaction_requires_local_ocr";
+
     private readonly ExternalProviderPipelineCache _pipelineCache = new();
+    private readonly ExternalEgressPiiRedactor _egressPiiRedactor = egressPiiRedactor ?? new ExternalEgressPiiRedactor();
 
     public async ValueTask<IEmbeddingGenerator<string, Embedding<float>>> ResolveEmbeddingGeneratorAsync(
         string? profileName,
@@ -88,7 +91,8 @@ public sealed class IngestionAiProviderRouter(
             sourceName,
             documentId,
             pipeline,
-            EmitAuditAsync);
+            EmitAuditAsync,
+            RedactorFor(source, provider));
     }
 
     public async ValueTask<IChatClient?> ResolveExtractionChatClientAsync(
@@ -131,15 +135,13 @@ public sealed class IngestionAiProviderRouter(
 
         ValidateExternalEndpointIfNeeded(provider);
         var pipeline = GetOrCreatePipeline(provider, snapshot);
-        var redactor = provider.IsExternal && (source?.PiiRedactionBeforeExternal ?? true) ? piiRedactor : null;
-
         return new RoutedChatClient(
             () => CreateChatClient(provider),
             provider,
             sourceName,
             documentId,
             pipeline,
-            redactor,
+            RedactorFor(source, provider),
             EmitAuditAsync);
     }
 
@@ -179,6 +181,20 @@ public sealed class IngestionAiProviderRouter(
         {
             await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName, documentId, "FallbackLocal", decision.Reason), cancellationToken);
             return globalOcrService!;
+        }
+
+        if (provider.IsExternal && RequiresPiiRedaction(source))
+        {
+            // Raw image/PDF bytes cannot be redacted, so PII pre-redaction forbids external OCR egress.
+            if (hasLocalFallback)
+            {
+                await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName, documentId, "FallbackLocal", PiiRedactionRequiresLocalOcr), cancellationToken);
+                return globalOcrService!;
+            }
+
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName, documentId, "Denied", PiiRedactionRequiresLocalOcr), cancellationToken);
+            throw new InvalidOperationException(
+                $"External AI egress denied for source '{sourceName}' at stage 'Ocr': {PiiRedactionRequiresLocalOcr}");
         }
 
         ValidateExternalEndpointIfNeeded(provider);
@@ -326,7 +342,8 @@ public sealed class IngestionAiProviderRouter(
             sourceName!,
             documentId,
             ResiliencePipeline.Empty,
-            EmitAuditAsync);
+            EmitAuditAsync,
+            RedactorFor(source, provider));
     }
 
     private async ValueTask<IChatClient?> ResolveGlobalChatClientAsync(
@@ -349,7 +366,7 @@ public sealed class IngestionAiProviderRouter(
             sourceName!,
             documentId,
             ResiliencePipeline.Empty,
-            null,
+            RedactorFor(source, provider),
             EmitAuditAsync);
     }
 
@@ -367,6 +384,12 @@ public sealed class IngestionAiProviderRouter(
         var opts = ocrOptions.Value;
         var provider = CreateGlobalProviderDescriptor(IngestionAiStage.Ocr, opts.Provider, opts.Endpoint, opts.Provider);
         await EnsureGlobalEgressAllowedAsync(source, provider, IngestionAiStage.Ocr, sourceName, documentId, contextMissing, cancellationToken);
+        if (RequiresPiiRedaction(source))
+        {
+            await EmitAuditAsync(CreateDecisionAudit(provider, IngestionAiStage.Ocr, sourceName!, documentId, "Denied", PiiRedactionRequiresLocalOcr), cancellationToken);
+            throw new InvalidOperationException(
+                $"External AI egress denied for source '{sourceName}' at stage 'Ocr': {PiiRedactionRequiresLocalOcr}");
+        }
 
         return new RoutedOcrService(
             ocr,
@@ -429,6 +452,11 @@ public sealed class IngestionAiProviderRouter(
 
     private IEnumerable<string> TrustedLocalHosts() =>
         externalAiOptions?.Value.TrustedLocalHosts ?? new ExternalAiOptions().TrustedLocalHosts;
+
+    private ExternalEgressPiiRedactor? RedactorFor(AdminSourceDto? source, AdminAiProviderDto provider) =>
+        provider.IsExternal && RequiresPiiRedaction(source) ? _egressPiiRedactor : null;
+
+    private static bool RequiresPiiRedaction(AdminSourceDto? source) => source?.PiiRedactionBeforeExternal ?? true;
 
     private static AdminIndexProfileDto? FindProfile(AdminConfigurationSnapshot snapshot, string profileName) =>
         snapshot.IndexProfiles?.FirstOrDefault(p => string.Equals(p.Name, profileName, StringComparison.OrdinalIgnoreCase));

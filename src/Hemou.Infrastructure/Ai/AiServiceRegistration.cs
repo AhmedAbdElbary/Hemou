@@ -1,5 +1,6 @@
 using Hemou.Application.Admin;
 using Hemou.Application.Audit.Contracts;
+using Hemou.Infrastructure.Audit;
 using Hemou.Application.Knowledge.Ocr;
 using Hemou.Application.Security;
 using Hemou.Infrastructure.Knowledge.Ocr;
@@ -63,6 +64,8 @@ public static class AiServiceRegistration
         services.AddHemouSecrets(configuration);
         services.AddHemouExternalAiSecurity(configuration);
 
+        services.TryAddSingleton(sp => new ExternalEgressPiiRedactor(
+            sp.GetService<IOptions<AuditOptions>>()?.Value.PiiPatterns));
         services.TryAddSingleton<IIngestionAiProviderRouter>(sp => new IngestionAiProviderRouter(
             sp.GetService<IAdminConfigurationSnapshotProvider>(),
             sp.GetRequiredService<ExternalAiEgressPolicy>(),
@@ -75,7 +78,7 @@ public static class AiServiceRegistration
             sp.GetService<IChatClient>(),
             sp.GetService<IOcrService>(),
             sp.GetService<HemouResiliencePipelines>(),
-            sp.GetService<IPiiRedactor>(),
+            sp.GetRequiredService<ExternalEgressPiiRedactor>(),
             sp.GetRequiredService<IServiceScopeFactory>(),
             sp.GetService<ILogger<IngestionAiProviderRouter>>(),
             externalAiOptions: sp.GetService<IOptions<ExternalAiOptions>>()));

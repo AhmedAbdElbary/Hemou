@@ -79,9 +79,17 @@ import { AdminSourceDto, DataClassification, extractAdminApiError } from './admi
               [(ngModel)]="piiRedactionBeforeExternal"
               name="piiRedactionBeforeExternal"
               data-testid="source-pii-redaction-input" />
-            PII Pre-Redaction
+            <span title="Masks PII and secrets before any external embedding or extraction call. Scanned page images cannot be redacted, so external OCR is disabled for this source while enabled.">
+              PII Pre-Redaction
+            </span>
           </label>
         </div>
+        @if (piiRedactionBeforeExternal) {
+          <p class="hint" data-testid="source-pii-ocr-banner">
+            PII pre-redaction disables external OCR for this source: scanned pages are processed by the local OCR
+            service only (or fail if none is available).
+          </p>
+        }
         <div class="action-row">
           <button type="submit" [disabled]="saving()" data-testid="source-save-btn">
             {{ saving() ? 'Saving...' : 'Save Source' }}
@@ -141,6 +149,7 @@ import { AdminSourceDto, DataClassification, extractAdminApiError } from './admi
     .form-row label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 500; }
     .checkbox-label { flex-direction: row !important; align-items: center; align-self: end; }
     .action-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .hint { font-size: 0.85rem; color: #475569; margin: 0.5rem 0; }
     .admin-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
     .admin-table th, .admin-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
     .error-banner { padding: 0.5rem 0.75rem; background: #fee2e2; color: #991b1b; border-radius: 4px; }

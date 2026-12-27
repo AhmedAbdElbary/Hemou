@@ -172,7 +172,7 @@ public sealed class ExternalAiIngestionRoutingTests
 
             var snapshot = new AdminConfigurationSnapshot(
                 1,
-                [new AdminSourceDto("src-1", "Document", ".", "prof-1", ["group:eng"], true, DateTimeOffset.UtcNow, true, DataClassification.Internal, true)],
+                [new AdminSourceDto("src-1", "Document", ".", "prof-1", ["group:eng"], true, DateTimeOffset.UtcNow, true, DataClassification.Internal, PiiRedactionBeforeExternal: false)],
                 [],
                 [],
                 [],
@@ -578,6 +578,75 @@ public sealed class ExternalAiIngestionRoutingTests
         Assert.Same(localOcr, await localRouter.ResolveOcrServiceAsync("prof-1", "src-1"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExternalEmbeddingAndExtraction_PiiRedactionBeforeExternal_RedactsEveryOutboundPayload(bool redact)
+    {
+        const string envVar = "HEMOU_TEST_PII_KEY";
+        Environment.SetEnvironmentVariable(envVar, "sk-test-pii-provider");
+        try
+        {
+            var fakeHandler = new RecordingHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    req.RequestUri!.AbsolutePath.EndsWith("/embeddings", StringComparison.Ordinal)
+                        ? JsonSerializer.Serialize(new { model = "embed-1", data = new[] { new { index = 0, embedding = new[] { 1f, 0f, 0f, 0f } } } })
+                        : JsonSerializer.Serialize(new { model = "gpt-4o-mini", choices = new[] { new { index = 0, message = new { role = "assistant", content = "ok" }, finish_reason = "stop" } } }),
+                    Encoding.UTF8,
+                    "application/json")
+            });
+            var baseSnapshot = CreateSnapshot(true, DataClassification.Internal, 4, 4, $"env:{envVar}");
+            var snapshot = baseSnapshot with { Sources = [baseSnapshot.Sources[0] with { PiiRedactionBeforeExternal = redact }] };
+            var router = CreateRouter(snapshot, fakeHandler, new CountingLocalEmbeddingGenerator(4), 4);
+            const string text = "Pump P-101 owner alice@example.com phone +1 415 555 0100 key sk-live-abcdef123456";
+
+            await (await router.ResolveEmbeddingGeneratorAsync("prof-1", "src-1")).GenerateAsync([text]);
+            var chat = (await router.ResolveExtractionChatClientAsync("prof-1", "src-1"))!;
+            await chat.GetResponseAsync([new ChatMessage(ChatRole.System, "Classify"), new ChatMessage(ChatRole.User, text)]);
+
+            Assert.Equal(2, fakeHandler.Bodies.Count);
+            foreach (var body in fakeHandler.Bodies)
+            {
+                Assert.Contains("P-101", body);
+                Assert.Equal(!redact, body.Contains("alice@example.com", StringComparison.Ordinal));
+                Assert.Equal(!redact, body.Contains("sk-live-abcdef123456", StringComparison.Ordinal));
+                Assert.Equal(!redact, body.Contains("555 0100", StringComparison.Ordinal));
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalOcr_WithPiiRedactionBeforeExternal_IsRefused_FallsBackOnlyToVerifiedLocalOcr()
+    {
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var snapshot = new AdminConfigurationSnapshot(
+            1,
+            [new AdminSourceDto("src-1", "Document", ".", "prof-1", ["group:eng"], true, DateTimeOffset.UtcNow, true, DataClassification.Public, PiiRedactionBeforeExternal: true)],
+            [],
+            [],
+            [],
+            null,
+            [new AdminAiProviderDto("ocr-ext", "Ocr", "ExternalOcrHttp", "https://ocr.example.com/v1/recognize", "ocr-v1", null, null, false, true, SupportsOcr: true, AuthScheme: "none", IsExternal: true)],
+            [new AdminIndexProfileDto("prof-1", "embed", 4, "english", 400, 600, 50, OcrProviderId: "ocr-ext")]);
+        var audits = new List<ExternalAiIngestionAuditedV1>();
+
+        var noLocal = CreateRouter(snapshot, handler, new CountingLocalEmbeddingGenerator(4), 4, audits);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await noLocal.ResolveOcrServiceAsync("prof-1", "src-1"));
+        Assert.Contains("pii_redaction_requires_local_ocr", ex.Message);
+        Assert.Contains(audits, a => a.Outcome == "Denied" && a.DenialReason == "pii_redaction_requires_local_ocr");
+
+        var localOcr = new HttpOcrService(new HttpClient(handler), Options.Create(new OcrOptions { Enabled = true }));
+        var withLocal = CreateRouter(snapshot, handler, new CountingLocalEmbeddingGenerator(4), 4, audits, globalOcr: localOcr);
+        Assert.Same(localOcr, await withLocal.ResolveOcrServiceAsync("prof-1", "src-1"));
+        Assert.Contains(audits, a => a.Outcome == "FallbackLocal" && a.DenialReason == "pii_redaction_requires_local_ocr");
+        Assert.Equal(0, handler.CallCount);
+    }
+
     private static AdminConfigurationSnapshot CreateUnboundSnapshot(bool allowEgress, DataClassification classification) =>
         new(
             1,
@@ -665,12 +734,14 @@ public sealed class ExternalAiIngestionRoutingTests
     {
         public int CallCount { get; private set; }
         public List<HttpRequestMessage> Requests { get; } = [];
+        public List<string> Bodies { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             CallCount++;
             Requests.Add(request);
-            return Task.FromResult(responder(request));
+            Bodies.Add(request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken));
+            return responder(request);
         }
     }
 

@@ -280,6 +280,52 @@ public sealed class ExternalAiSecurityTests
         }
     }
 
+    [Fact]
+    public void ExternalEgressPiiRedactor_IsAlwaysActive_AndRedactsBuiltInCategoriesWithoutAuditPatterns()
+    {
+        var redactor = new ExternalEgressPiiRedactor();
+        const string jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        var input = string.Join(" | ",
+            "mail alice.smith@contoso.com",
+            "call +44 20 7946 0958 or (415) 555-0100 or 415-555-0199",
+            "ssn 123-45-6789",
+            "passport no X1234567",
+            "card 4111 1111 1111 1111",
+            "key sk-proj-AbCdEf0123456789",
+            "github ghp_0123456789abcdefABCDEF0123456789",
+            "aws AKIAIOSFODNN7EXAMPLE",
+            "Authorization: Bearer abc.def-ghi_jkl0123",
+            $"jwt {jwt}",
+            "password=Hunter2Secret",
+            "host 10.20.30.40 and fe80::1ff:fe23:4567:890a",
+            "Pump P-101 rev 3 at 12:30:45 drawing DWG-2024-0042 order 1234567890123");
+
+        var output = redactor.Redact(input);
+
+        foreach (var secret in new[]
+        {
+            "alice.smith@contoso.com", "7946 0958", "555-0100", "555-0199", "123-45-6789", "X1234567",
+            "4111 1111 1111 1111", "sk-proj-AbCdEf0123456789", "ghp_0123456789abcdefABCDEF0123456789",
+            "AKIAIOSFODNN7EXAMPLE", "abc.def-ghi_jkl0123", jwt, "Hunter2Secret", "10.20.30.40", "fe80::1ff:fe23:4567:890a"
+        })
+        {
+            Assert.DoesNotContain(secret, output, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("Pump P-101 rev 3 at 12:30:45 drawing DWG-2024-0042 order 1234567890123", output, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED:EMAIL]", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ExternalEgressPiiRedactor_AppliesConfiguredPatternsInAddition()
+    {
+        var redactor = new ExternalEgressPiiRedactor([@"EMP-\d{6}"]);
+
+        var output = redactor.Redact("Inspector EMP-123456 signed off alice@contoso.com");
+
+        Assert.Equal("Inspector [REDACTED] signed off [REDACTED:EMAIL]", output);
+    }
+
     private sealed class TestHostEnvironment(string envName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = envName;
