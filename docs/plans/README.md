@@ -5,6 +5,7 @@ Index of cross-milestone planning documents, assumptions, credit/timing audit, a
 ## Core Planning Documents
 
 - [`delivery-plan.md`](delivery-plan.md) — Sequential delivery plan (M1 → M11), credit & timing controls, kickoff clauses, and milestone tracker.
+- [`next-phases.md`](next-phases.md) — Proposed EvalGate baseline, distributed ingestion, revision-aware visual retrieval and optional Azure operations.
 - [`assumptions-register.md`](assumptions-register.md) — Cross-milestone assumptions, architectural decisions, and trade-off register.
 - [`credit-timing-audit.md`](credit-timing-audit.md) — Credit and timing audit report for the delivery workflow.
 
