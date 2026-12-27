@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hemou Architecture &amp; Engineering Course (M0–M12)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to course content</a>
+
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <div class="brand">
+        <button id="sidebar-toggle" class="icon-btn mobile-only" type="button" aria-expanded="false" aria-controls="sidebar-nav" title="Toggle modules sidebar">&#9776;</button>
+        <div class="brand-mark" aria-hidden="true">H</div>
+        <div>
+          <h1 class="brand-title">Hemou Engineering Course</h1>
+          <p class="brand-sub">DDD Modular Monolith · M0–M12 (15 Modules)</p>
+        </div>
+      </div>
+
+      <nav class="view-tabs" role="tablist" aria-label="Course views">
+        <button class="tab-btn is-active" role="tab" aria-selected="true" data-view="modules" id="tab-modules" type="button">Modules</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="decisions" id="tab-decisions" type="button">Decisions &amp; Alternatives</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="assumptions" id="tab-assumptions" type="button">Assumptions &amp; Audit Lessons</button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-view="map" id="tab-map" type="button">Architecture &amp; Schema Map</button>
+      </nav>
+
+      <div class="toolbar">
+        <label class="sr-only" for="milestone-filter">Filter by milestone</label>
+        <select id="milestone-filter" aria-label="Milestone filter">
+          <option value="All">All Milestones</option>
+          <option value="M0">M0</option>
+          <option value="M1">M1</option>
+          <option value="M2">M2</option>
+          <option value="M3">M3</option>
+          <option value="M4">M4</option>
+          <option value="M5">M5</option>
+          <option value="M6">M6</option>
+          <option value="M7">M7</option>
+          <option value="M8">M8</option>
+          <option value="M9">M9</option>
+          <option value="M10">M10</option>
+          <option value="M11">M11</option>
+          <option value="M12">M12</option>
+          <option value="Process">Process</option>
+        </select>
+
+        <label class="sr-only" for="keyword-search">Search course</label>
+        <input id="keyword-search" type="search" placeholder="Search symbols, ADRs, SQL..." aria-label="Keyword search">
+
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">&#9680; Theme</button>
+        <button id="print-btn" class="icon-btn" type="button" aria-label="Print current view" title="Print">&#128424; Print</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside id="sidebar-nav" class="sidebar" aria-label="Module navigation">
+      <section class="progress-panel" aria-label="Course progress">
+        <div class="progress-row">
+          <span id="progress-modules-text">0 / 15 Modules</span>
+          <span id="progress-pct-text">0%</span>
+        </div>
+        <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0" id="progress-bar">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <div class="progress-quiz" id="progress-quizzes-text">0 / 58 Quiz Questions Mastered</div>
+        <button id="reset-progress-btn" class="reset-btn" type="button">Reset Progress</button>
+      </section>
+
+      <div class="sidebar-heading">Modules (<span id="module-count-label">15</span>)</div>
+      <ul id="module-nav-list" class="module-nav-list"></ul>
+    </aside>
+
+    <main id="main-content" class="main-content" tabindex="-1" aria-live="polite"></main>
+  </div>
+
+  <footer class="footer" role="contentinfo">
+    <div class="footer-inner">
+      <span>Verified HEAD: <code id="footer-sha">0cedd35</code></span>
+      <span>Scope: <strong id="footer-version">v0.1.0–v1.1.0 (M0–M12)</strong></span>
+      <span>100% Offline Bundle (<code>file://</code>-safe · zero external network calls)</span>
+    </div>
+  </footer>
+
+  <script>window.HEMOU_COURSE = window.HEMOU_COURSE || {};</script>
+  <script src="data/diagrams.js"></script>
+  <script src="data/modules-part1.js"></script>
+  <script src="data/modules-part2.js"></script>
+  <script src="data/modules-part3.js"></script>
+  <script src="data/decisions.js"></script>
+  <script src="data/assumptions.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
