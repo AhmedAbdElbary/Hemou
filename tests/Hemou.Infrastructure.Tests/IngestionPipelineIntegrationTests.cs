@@ -1,12 +1,19 @@
 using System.Diagnostics.Metrics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
 using Dapper;
 using Hemou.Application;
+using Hemou.Application.Admin;
 using Hemou.Application.Common;
 using Hemou.Application.Common.Behaviors;
 using Hemou.Application.Knowledge;
+using Hemou.Application.Knowledge.Contracts;
 using Hemou.Application.Retrieval.Contracts;
 using Hemou.Domain.Knowledge;
+using Hemou.SharedKernel;
 using Hemou.Infrastructure.Ai;
+using Hemou.Infrastructure.Outbox;
 using Hemou.Infrastructure.Knowledge.Chunking;
 using Hemou.Infrastructure.Knowledge.Classification;
 using Hemou.Infrastructure.Knowledge.Extraction;
@@ -693,6 +700,154 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
             provider.GetRequiredService<IOptions<IngestionOptions>>().Value);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReprocessFromBlobAsync_SetsIngestionAiContext_AndEnforcesSourceEgressPolicy(bool allowEgress)
+    {
+        var sourceName = $"reproc-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("reproc-ctx");
+        var externalCalls = 0;
+        var localGenerator = new CountingEmbeddingGenerator(dims: 4);
+
+        var snapshot = CreateExternalRoutingSnapshot(sourceName, allowEgress);
+        await using var provider = BuildProvider(
+            sourceName,
+            sourceDir,
+            generator: localGenerator,
+            configureServices: services =>
+            {
+                services.AddScoped<ScopedIntegrationEventOutbox>();
+                services.RemoveAll<IAdminConfigurationSnapshotProvider>();
+                services.AddSingleton<IAdminConfigurationSnapshotProvider>(new FixedRoutingSnapshotProvider(snapshot));
+                services.RemoveAll<IHttpClientFactory>();
+                services.AddSingleton<IHttpClientFactory>(new FakeOpenAiEmbeddingHttpClientFactory(() => Interlocked.Increment(ref externalCalls)));
+            });
+
+        using var scope = provider.CreateScope();
+        var blobStore = scope.ServiceProvider.GetRequiredService<IBlobStore>();
+        var docRepo = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+        var ingestService = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        await using var content = new MemoryStream(Encoding.UTF8.GetBytes("# Reprocess Doc\nExternal routing check."));
+        var blob = await blobStore.PutAsync(content, CancellationToken.None);
+        var doc = Document.StoreAtL0(
+            Guid.NewGuid(),
+            sourceName,
+            "reproc-ext-1",
+            "Reprocess Doc",
+            "reproc.md",
+            ".md",
+            "text/markdown",
+            MimeType.Parse("text/markdown"),
+            blob.Size,
+            blob.Hash,
+            ContentHash.Parse(blob.Hash.Value),
+            AccessControlList.Create([Principal.Parse("group:engineering")]),
+            []);
+
+        await unitOfWork.BeginAsync(CancellationToken.None);
+        docRepo.Add(doc);
+        await unitOfWork.CommitAsync(CancellationToken.None);
+
+        var descriptor = new IngestionSourceDescriptor(sourceName, KnowledgeSourceKind.Document, sourceDir, "docs", ["group:engineering"]);
+        await unitOfWork.BeginAsync(CancellationToken.None);
+        var result = await ingestService.ReprocessFromBlobAsync(doc, descriptor, CancellationToken.None);
+        await unitOfWork.CommitAsync(CancellationToken.None);
+
+        Assert.Equal(FileIngestionOutcome.Processed, result.Outcome);
+        if (allowEgress)
+        {
+            Assert.True(externalCalls > 0, "Expected bound external embedding provider to be called when source is opted in.");
+            Assert.Equal(0, localGenerator.CallCount);
+        }
+        else
+        {
+            Assert.Equal(0, externalCalls);
+            Assert.True(localGenerator.CallCount > 0, "Expected local fallback embedding generator when source egress is denied.");
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessUploadedDocumentAsync_SetsIngestionAiContext_AndEnforcesSourceEgressPolicy(bool allowEgress)
+    {
+        var sourceName = $"upload-{Guid.NewGuid():N}";
+        var sourceDir = CreateTempSubdir("upload-ctx");
+        var externalCalls = 0;
+        var localGenerator = new CountingEmbeddingGenerator(dims: 4);
+
+        var snapshot = CreateExternalRoutingSnapshot(sourceName, allowEgress);
+        await using var provider = BuildProvider(
+            sourceName,
+            sourceDir,
+            generator: localGenerator,
+            configureServices: services =>
+            {
+                services.AddScoped<ScopedIntegrationEventOutbox>();
+                services.RemoveAll<IAdminConfigurationSnapshotProvider>();
+                services.AddSingleton<IAdminConfigurationSnapshotProvider>(new FixedRoutingSnapshotProvider(snapshot));
+                services.RemoveAll<IHttpClientFactory>();
+                services.AddSingleton<IHttpClientFactory>(new FakeOpenAiEmbeddingHttpClientFactory(() => Interlocked.Increment(ref externalCalls)));
+            });
+
+        using var scope = provider.CreateScope();
+        var blobStore = scope.ServiceProvider.GetRequiredService<IBlobStore>();
+        var docRepo = scope.ServiceProvider.GetRequiredService<IDocumentRepository>();
+        var ingestService = scope.ServiceProvider.GetRequiredService<IngestDocumentService>();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        await using var content = new MemoryStream(Encoding.UTF8.GetBytes("# Uploaded Doc\nExternal routing check."));
+        var blob = await blobStore.PutAsync(content, CancellationToken.None);
+        var doc = Document.StoreAtL0(
+            Guid.NewGuid(),
+            sourceName,
+            $"upload:{Guid.NewGuid():N}",
+            "Uploaded Doc",
+            "uploaded.md",
+            ".md",
+            "text/markdown",
+            MimeType.Parse("text/markdown"),
+            blob.Size,
+            blob.Hash,
+            ContentHash.Parse(blob.Hash.Value),
+            AccessControlList.Create([Principal.Parse("group:engineering")]),
+            []);
+
+        await unitOfWork.BeginAsync(CancellationToken.None);
+        docRepo.Add(doc);
+        await unitOfWork.CommitAsync(CancellationToken.None);
+
+        await unitOfWork.BeginAsync(CancellationToken.None);
+        var result = await ingestService.ProcessUploadedDocumentAsync(doc, "docs", CancellationToken.None);
+        await unitOfWork.CommitAsync(CancellationToken.None);
+
+        Assert.Equal(FileIngestionOutcome.Processed, result.Outcome);
+        if (allowEgress)
+        {
+            Assert.True(externalCalls > 0, "Expected bound external embedding provider to be called for uploaded document.");
+            Assert.Equal(0, localGenerator.CallCount);
+        }
+        else
+        {
+            Assert.Equal(0, externalCalls);
+            Assert.True(localGenerator.CallCount > 0, "Expected local fallback embedding generator when upload source egress is denied.");
+        }
+    }
+
+    private static AdminConfigurationSnapshot CreateExternalRoutingSnapshot(string sourceName, bool allowEgress) =>
+        new(
+            1,
+            [new AdminSourceDto(sourceName, "LocalFolder", ".", "docs", ["group:engineering"], true, DateTimeOffset.UtcNow, allowEgress, DataClassification.Public, false)],
+            [],
+            [],
+            [],
+            null,
+            [new AdminAiProviderDto("ext-emb", "Embedding", "OpenAI", "https://api.openai.com", "text-embedding-3-small", null, null, false, true, SupportsEmbeddings: true, AuthScheme: "none", IsExternal: true, EmbeddingDimensions: 4)],
+            [new AdminIndexProfileDto("docs", "text-embedding-3-small", 4, "english", 400, 512, 50, EmbeddingProviderId: "ext-emb")]);
+
     private string CreateTempSubdir(string name)
     {
         var path = Path.Combine(_tempRoot, name);
@@ -730,7 +885,8 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         bool throwOnProjectionWrite = false,
         int leaseRenewalSeconds = 60,
         IEmbeddingGenerator<string, Embedding<float>>? customGenerator = null,
-        IndexingEventRecorder? eventRecorder = null)
+        IndexingEventRecorder? eventRecorder = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         _createdSources.Add(sourceName);
         var blobDir = Path.Combine(_tempRoot, "blobs");
@@ -827,6 +983,8 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
             services.RemoveAll<IRetrievalProjectionWriter>();
             services.AddScoped<IRetrievalProjectionWriter, ThrowingRetrievalProjectionWriter>();
         }
+
+        configureServices?.Invoke(services);
 
         var provider = services.BuildServiceProvider();
         provider.GetRequiredService<DbMigrationRunner>().RunMigrations();
@@ -943,6 +1101,35 @@ public sealed class IngestionPipelineIntegrationTests(PostgresContainerFixture p
         {
             recorder.Events.Add(notification);
             return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class FixedRoutingSnapshotProvider(AdminConfigurationSnapshot snapshot) : IAdminConfigurationSnapshotProvider
+    {
+        public AdminConfigurationSnapshot Current => snapshot;
+        public Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeOpenAiEmbeddingHttpClientFactory(Action onCall) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) =>
+            new(new FakeEmbeddingHandler(onCall), disposeHandler: false);
+
+        private sealed class FakeEmbeddingHandler(Action onCall) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                onCall();
+                var body = JsonSerializer.Serialize(new
+                {
+                    model = "text-embedding-3-small",
+                    data = new[] { new { index = 0, embedding = new[] { 0.1f, 0.2f, 0.3f, 0.4f } } }
+                });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                });
+            }
         }
     }
 }

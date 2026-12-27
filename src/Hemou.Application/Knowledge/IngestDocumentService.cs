@@ -160,6 +160,7 @@ public sealed class IngestDocumentService(
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
 
         var profile = indexProfileProvider.Get(source.IndexProfile);
+        using var aiScope = IngestionAiContext.BeginScope(source.Name, profile.Name, doc.Id);
 
         Domain.Knowledge.Formats.SniffResult sniff;
         await using (var sniffStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
@@ -189,6 +190,7 @@ public sealed class IngestDocumentService(
         var acl = doc.Acl;
         var aclStrings = acl.AllowedPrincipals.Select(p => p.ToString()).ToArray();
         var profile = indexProfileProvider.Get(indexProfile);
+        using var aiScope = IngestionAiContext.BeginScope(doc.Source, profile.Name, doc.Id);
 
         Domain.Knowledge.Formats.SniffResult sniff;
         await using (var sniffStream = await blobStore.OpenReadAsync(doc.BlobHash, cancellationToken))
