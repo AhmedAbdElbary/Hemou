@@ -4,7 +4,7 @@
 
 Hemou is a self-hostable enterprise AI application, not a second evaluation platform. Use one public drawing change to demonstrate three outcomes: retries leave one correct revision indexed, an answer points to the right region, and an operator can detect and recover stalled work. Measure the change independently through EvalGate **before** enabling visual retrieval.
 
-**Execution guide:** [Phase I](#phase-i-evalgate-integration-first) · [Phase A](#phase-a-distributed-delivery-and-caching) · [Phase B](#phase-b-multimodal-engineering-evidence) · [Phase C](#phase-c-optional-azure-and-service-objectives) · [Developer lanes and issue links](#four-developer-schedule) · [Owner decisions](#open-decisions)
+**Execution guide:** [Phase I](#phase-i-evalgate-integration-first) · [Phase A](#phase-a-distributed-delivery-and-caching) · [Phase B](#phase-b-multimodal-engineering-evidence) · [Phase C](#phase-c-optional-azure-and-service-objectives) · [Developer orchestration](#developer-orchestration) · [Schedule](#four-developer-schedule) · [Owner decisions](#open-decisions)
 
 ## Who needs what
 
@@ -325,6 +325,55 @@ flowchart LR
 | 6 | PA-S04, PB-S04, PC-S04, PC-S05 | Separate recovery, projection, transport and runtime proof. |
 | 7 | PB-S05, PC-S06 | Quality decision and isolated cloud drill. |
 
+### Developer orchestration
+
+Each developer coordinates one lane. Choose **four developers by default** or agree on the five-developer transfer below before assigning issues. Open the lane plan and paste its kickoff into a coordinator session in this repository. The issue is the unit of work, not the whole lane.
+
+| Coordinator | Start here | First input | Deliver to |
+|---|---|---|---|
+| [D1: evaluation and visual evidence](developers/d1-evidence.md) | #69 | Q2 approved draft, policy and corpus | D3 gets HTTP fixtures; all lanes get the baseline; UI gets RegionV1 |
+| [D2: delivery and recovery](developers/d2-delivery.md) | #77 | D1 baseline | D4 gets cache contracts; D3 gets receipts, recovery and alert evidence |
+| [D3: ingress and Azure](developers/d3-cloud.md) | #67 | D1 replay kit | D1 gets ingress; D4 gets protected environment references |
+| [D4: integration](developers/d4-integration.md) | #92 | D1 baseline | D2/D3 get metrics; D2 gets leases; D1 gets UI; D3 gets runtime proof |
+| [D5: optional Angular preview](developers/d5-preview.md) | #84 | Explicit transfer from D4 and D1's RegionV1 examples | D1 gets UI proof instead of receiving it from D4 |
+
+**Five-developer transfer:** D5 takes #84 and #85 from D4. D4 takes #95 from D2, using D2's issue brief. No other ticket changes hands. Confirm both transfers with the affected developers before dispatch; never start duplicate sessions. If only the schema overlap is unsafe, keep the transferred owners but use the later intake and rehearsal slots.
+
+#### Dispatch one ticket
+
+1. **Read live state.** From the repository root, substitute the selected number in the example. Read the issue's acceptance criteria, scope, verification instructions, comments and every direct blocker. Check for an existing assignee, linked work or active session before opening another worktree.
+
+   ```powershell
+   $ticket = 69
+   gh issue view $ticket --repo AhmedAbdElbary/Hemou --json number,title,state,assignees,body,comments,blockedBy,blocking
+   gh pr list --repo AhmedAbdElbary/Hemou --state open --search "in:body #$ticket" --json number,title,headRefName
+   git rev-parse HEAD
+   ```
+
+2. **Check readiness.** Compare `blockedBy.nodes` with the plan, checking `totalCount` for omitted items. Require a completed outcome, not just a closed issue: verify merged code on the agreed base, approved artifacts and decision evidence. Missing access, changed blockers, rejected decisions, missing evidence or competing ownership mean **stop and report**, not permission to improvise. A decision owner can prepare evidence in parallel; a worker cannot approve Q1-Q5. Pick another independently ready ticket in the same lane if available.
+3. **Choose one worker.** Use **Helium** (`gemini-helium`) for bounded fixture, presentation, rule or documentation work with a frozen interface. Use **Hydrogen** (`gemini-4-hydrogen`) for cross-layer logic, concurrency, authorization, numerical transforms or deployment planning. The lane table recommends a starting model. If unavailable or the task outgrows Helium, stop the first writer and transfer its diff, evidence and remaining criteria to the approved replacement. Do not run competing implementations.
+4. **Isolate and review.** Use a fresh issue worktree from the confirmed integration base, not an unrelated developer's branch. Confirm [shared-file ownership](#paths-and-merge-ownership) and the [engineering rules](#technology-and-engineering-rules). Have the worker propose its file list and tests before edits. The developer reviews scope and obtains required owner approvals. This guide does not authorize publishing, merging, owner decisions, credential access or cloud changes.
+
+**Worker prompt** — fill every placeholder before sending. Supply the exact issue text and relevant approved decisions, not just a link or a reference to another session.
+
+```text
+Work only on AhmedAbdElbary/Hemou issue <number and stable ID> for <developer>.
+Base: <branch and verified SHA>. Worktree: <isolated path>. Model: <selected model>.
+Outcome and issue requirements: <goal, solution, all acceptance and Verify sections>.
+Inputs: <completed blocker IDs, merged SHAs, approved fixtures/policy and digests>.
+Scope: <lane row, allowed paths, exclusions, shared-file steward and downstream consumer>.
+Read CONTRIBUTING.md and <relevant ADRs>. Compare assumptions with this checkout.
+Return a minimal file/test plan first. Stop on scope conflicts or missing approvals.
+Once authorized, implement only this slice with its regression tests and relevant docs.
+Run <issue checks> once per affected revision. Report matched test counts, failures,
+negative/recovery evidence, rollback and any unverified live criteria. Use public data.
+Do not start the next issue, change the baseline, publish or perform live operations.
+```
+
+**Accept or return.** One designated worker runs the issue checks; reviewers reuse the same SHA-bound evidence instead of rerunning identical suites. Required CI and planned benchmark repeats still apply. A filter matching no tests is not proof. Compare the diff with every criterion, including recovery, then send defects back to the same worker. Do not declare a mock, local commit or unapproved deployment ready for dependent work.
+
+**Handoff format:** `issue + owner | ready / blocked / needs review | base and result SHA | paths and artifact IDs | criterion -> command, count, result | rollback | remaining decision and owner | next recipient`. Include only sanitized evidence. On resume, refresh GitHub and the integration base rather than trusting a previous handoff.
+
 ### Four-developer schedule
 
 **Start with [Q2](https://github.com/AhmedAbdElbary/Hemou/issues/62).** All [five owner decisions](#open-decisions) can proceed in parallel. Only Q2 blocks the first implementation ticket. Q1 must clear before the trusted comparison, Q4 before region work, Q3 before the delivery adapters and Q5 before any live apply.
@@ -348,7 +397,7 @@ flowchart LR
 | 13 | [#86 Paired runs](https://github.com/AhmedAbdElbary/Hemou/issues/86) | - | [#98 Cloud drill](https://github.com/AhmedAbdElbary/Hemou/issues/98) | - |
 | 14 | [#88 Decision](https://github.com/AhmedAbdElbary/Hemou/issues/88) | - | [#99 Teardown](https://github.com/AhmedAbdElbary/Hemou/issues/99) | - |
 
-**With a fifth developer:** assign the Angular pair (#84, #85) to D5 in slots 7-8. Move #95 to slot 9, #100 and #97 to 10-11, then #98 and #99 to 12-13. This frees the Azure environment one slot earlier without shortening the visual chain. Only overlap #81 and #100 if the schema steward reserves separate suffixes and serializes the ERD merge; otherwise retain the four-lane ordering. If Q5 stalls, continue local delivery, alerts and the full visual comparison without claiming cloud completion.
+**With a fifth developer:** assign the Angular pair (#84, #85) to D5 in slots 7-8. D4 takes #95 in slot 9, then #100 and #97 in 10-11. D3 moves #98 and #99 to 12-13. This frees the Azure environment one slot earlier without shortening the visual chain. Only overlap #81 and #100 if the schema steward reserves separate suffixes and serializes the ERD merge; otherwise retain the later intake and rehearsal slots. If Q5 stalls, continue local delivery, alerts and the full visual comparison without claiming cloud completion.
 
 ### Paths and merge ownership
 

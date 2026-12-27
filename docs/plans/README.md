@@ -6,6 +6,7 @@ Index of cross-milestone planning documents, assumptions, credit/timing audit, a
 
 - [`delivery-plan.md`](delivery-plan.md) — Sequential delivery plan (M1 → M11), credit & timing controls, kickoff clauses, and milestone tracker.
 - [`next-phases.md`](next-phases.md) — Proposed EvalGate baseline, distributed ingestion, revision-aware visual retrieval and optional Azure operations.
+- [Developer orchestration](next-phases.md#developer-orchestration) — Helium/Hydrogen dispatch instructions and individual plans: [D1 evidence](developers/d1-evidence.md), [D2 delivery](developers/d2-delivery.md), [D3 cloud](developers/d3-cloud.md), [D4 integration](developers/d4-integration.md), [optional D5 preview](developers/d5-preview.md).
 - [`assumptions-register.md`](assumptions-register.md) — Cross-milestone assumptions, architectural decisions, and trade-off register.
 - [`credit-timing-audit.md`](credit-timing-audit.md) — Credit and timing audit report for the delivery workflow.
 
