@@ -264,6 +264,94 @@ public sealed class AdminExternalAiEndpointsTests(ApiPostgresFixture postgres)
     }
 
     [Fact]
+    public async Task UpsertIndexProfile_ValidatesProviderExistence_Activity_Capabilities_AndDimensions()
+    {
+        using var baseFactory = new HemouApiFactory();
+        using var factory = ConfigureFactory(baseFactory);
+        using var client = factory.CreateClient();
+
+        var token = TestJwtTokenIssuer.IssueToken("admin-m12", ["Admin"]);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var profileName = $"m12-gen-{Guid.NewGuid():N}"[..20];
+        var inactiveId = $"inact-{Guid.NewGuid():N}"[..16];
+        var badDimEmbId = $"emb768-{Guid.NewGuid():N}"[..16];
+        var goodEmbId = $"emb1024-{Guid.NewGuid():N}"[..16];
+        var extId = $"ext-{Guid.NewGuid():N}"[..16];
+        var ocrId = $"ocr-{Guid.NewGuid():N}"[..16];
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/{inactiveId}",
+            new AdminAiProviderUpsertRequest(
+                "Embedding", "OpenAICompatible", "https://api.example.com", "embed-1024", null, null, IsActive: false,
+                SupportsEmbeddings: true, AuthScheme: "none", IsExternal: true, EmbeddingDimensions: 1024))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/{badDimEmbId}",
+            new AdminAiProviderUpsertRequest(
+                "Embedding", "OpenAICompatible", "https://api.example.com", "embed-768", null, null, IsActive: true,
+                SupportsEmbeddings: true, AuthScheme: "none", IsExternal: true, EmbeddingDimensions: 768))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/{goodEmbId}",
+            new AdminAiProviderUpsertRequest(
+                "Embedding", "OpenAICompatible", "https://api.example.com", "embed-1024", null, null, IsActive: true,
+                SupportsEmbeddings: true, AuthScheme: "none", IsExternal: true, EmbeddingDimensions: 1024))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/{extId}",
+            new AdminAiProviderUpsertRequest(
+                "Chat", "OpenAICompatible", "https://api.example.com", "gpt-4o-mini", null, null, IsActive: true,
+                SupportsExtraction: true, AuthScheme: "none", IsExternal: true))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(
+            $"/api/admin/ai-providers/{ocrId}",
+            new AdminAiProviderUpsertRequest(
+                "Ocr", "ExternalOcrHttp", "https://ocr.example.com/recognize", "ocr-v1", null, null, IsActive: true,
+                SupportsOcr: true, AuthScheme: "none", IsExternal: true))).StatusCode);
+
+        // Missing provider ID -> 400 admin.invalid_ai_provider (never 500 FK 23503)
+        using var missingResp = await client.PutAsJsonAsync(
+            $"/api/admin/index-profiles/{profileName}",
+            new AdminIndexProfileDto(profileName, "embed-1024", 1024, "english", 400, 600, 50, EmbeddingProviderId: "missing-provider"));
+        Assert.Equal(HttpStatusCode.BadRequest, missingResp.StatusCode);
+        Assert.Contains("admin.invalid_ai_provider", await missingResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Inactive provider ID -> 400 admin.ai_provider_inactive
+        using var inactiveResp = await client.PutAsJsonAsync(
+            $"/api/admin/index-profiles/{profileName}",
+            new AdminIndexProfileDto(profileName, "embed-1024", 1024, "english", 400, 600, 50, EmbeddingProviderId: inactiveId));
+        Assert.Equal(HttpStatusCode.BadRequest, inactiveResp.StatusCode);
+        Assert.Contains("admin.ai_provider_inactive", await inactiveResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Wrong capability on extraction / ocr / embedding -> 400 admin.ai_provider_capability_mismatch
+        using var wrongCapExtResp = await client.PutAsJsonAsync(
+            $"/api/admin/index-profiles/{profileName}",
+            new AdminIndexProfileDto(profileName, "embed-1024", 1024, "english", 400, 600, 50, ExtractionProviderId: goodEmbId));
+        Assert.Equal(HttpStatusCode.BadRequest, wrongCapExtResp.StatusCode);
+        Assert.Contains("admin.ai_provider_capability_mismatch", await wrongCapExtResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        using var wrongCapOcrResp = await client.PutAsJsonAsync(
+            $"/api/admin/index-profiles/{profileName}",
+            new AdminIndexProfileDto(profileName, "embed-1024", 1024, "english", 400, 600, 50, OcrProviderId: extId));
+        Assert.Equal(HttpStatusCode.BadRequest, wrongCapOcrResp.StatusCode);
+        Assert.Contains("admin.ai_provider_capability_mismatch", await wrongCapOcrResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Dimension mismatch -> 400 admin.embedding_dimension_mismatch
+        using var dimMismatchResp = await client.PutAsJsonAsync(
+            $"/api/admin/index-profiles/{profileName}",
+            new AdminIndexProfileDto(profileName, "embed-1024", 1024, "english", 400, 600, 50, EmbeddingProviderId: badDimEmbId));
+        Assert.Equal(HttpStatusCode.BadRequest, dimMismatchResp.StatusCode);
+        Assert.Contains("admin.embedding_dimension_mismatch", await dimMismatchResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Valid general PUT with all three stage providers -> 200
+        using var okResp = await client.PutAsJsonAsync(
+            $"/api/admin/index-profiles/{profileName}",
+            new AdminIndexProfileDto(profileName, "embed-1024", 1024, "english", 400, 600, 50, goodEmbId, extId, ocrId));
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+    }
+
+    [Fact]
     public async Task UpdateSourceExternalEgress_RejectsConfidentialAndRestricted_AllowsInternal()
     {
         using var baseFactory = new HemouApiFactory();

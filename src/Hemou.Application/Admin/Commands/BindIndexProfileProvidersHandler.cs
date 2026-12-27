@@ -35,42 +35,17 @@ public sealed class BindIndexProfileProvidersHandler(
                 $"Index profile '{trimmedName}' was not found."));
         }
 
-        var providers = await readStore.ListAiProvidersAsync(cancellationToken);
-        var providerMap = providers.ToDictionary(p => p.Id, StringComparer.Ordinal);
-
-        var embeddingId = NormalizeId(command.Request.EmbeddingProviderId);
-        var extractionId = NormalizeId(command.Request.ExtractionProviderId);
-        var ocrId = NormalizeId(command.Request.OcrProviderId);
-
-        if (embeddingId is not null)
-        {
-            var err = ValidateStageProvider(providerMap, embeddingId, "embedding", p => p.SupportsEmbeddings);
-            if (err is not null)
-                return Result.Failure<AdminIndexProfileDto>(err);
-
-            var embProvider = providerMap[embeddingId];
-            if (embProvider.EmbeddingDimensions.HasValue &&
-                embProvider.EmbeddingDimensions.Value != profile.EmbeddingDimensions)
-            {
-                return Result.Failure<AdminIndexProfileDto>(new DomainError(
-                    "admin.embedding_dimension_mismatch",
-                    $"Embedding provider '{embProvider.Id}' declares {embProvider.EmbeddingDimensions.Value} dimensions, but profile '{profile.Name}' requires {profile.EmbeddingDimensions}."));
-            }
-        }
-
-        if (extractionId is not null)
-        {
-            var err = ValidateStageProvider(providerMap, extractionId, "extraction", p => p.SupportsExtraction);
-            if (err is not null)
-                return Result.Failure<AdminIndexProfileDto>(err);
-        }
-
-        if (ocrId is not null)
-        {
-            var err = ValidateStageProvider(providerMap, ocrId, "ocr", p => p.SupportsOcr);
-            if (err is not null)
-                return Result.Failure<AdminIndexProfileDto>(err);
-        }
+        var (embeddingId, extractionId, ocrId, validationError) =
+            await AdminIndexProfileProviderBindingValidator.ValidateAsync(
+                readStore,
+                profile.Name,
+                profile.EmbeddingDimensions,
+                command.Request.EmbeddingProviderId,
+                command.Request.ExtractionProviderId,
+                command.Request.OcrProviderId,
+                cancellationToken);
+        if (validationError is not null)
+            return Result.Failure<AdminIndexProfileDto>(validationError);
 
         var updated = profile with
         {
@@ -104,38 +79,5 @@ public sealed class BindIndexProfileProvidersHandler(
             await unitOfWork.RollbackAsync(CancellationToken.None);
             throw;
         }
-    }
-
-    private static string? NormalizeId(string? id) =>
-        string.IsNullOrWhiteSpace(id) ? null : id.Trim();
-
-    private static DomainError? ValidateStageProvider(
-        Dictionary<string, AdminAiProviderDto> providerMap,
-        string providerId,
-        string stageName,
-        Func<AdminAiProviderDto, bool> hasCapability)
-    {
-        if (!providerMap.TryGetValue(providerId, out var provider))
-        {
-            return new DomainError(
-                "admin.invalid_ai_provider",
-                $"AI provider '{providerId}' does not exist.");
-        }
-
-        if (!provider.IsActive)
-        {
-            return new DomainError(
-                "admin.ai_provider_inactive",
-                $"AI provider '{providerId}' is not active.");
-        }
-
-        if (!hasCapability(provider))
-        {
-            return new DomainError(
-                "admin.ai_provider_capability_mismatch",
-                $"AI provider '{providerId}' does not support stage '{stageName}'.");
-        }
-
-        return null;
     }
 }

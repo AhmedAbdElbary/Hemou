@@ -41,22 +41,29 @@ public sealed class UpsertAdminIndexProfileHandler(
                 $"Embedding model '{req.EmbeddingModel}' requires {expectedDims.Value} dimensions, got {req.EmbeddingDimensions}."));
         }
 
-        if (!string.IsNullOrWhiteSpace(req.EmbeddingProviderId) && readStore is not null)
+        var trimmedName = command.Name.Trim();
+        if (readStore is not null)
         {
-            var providers = await readStore.ListAiProvidersAsync(cancellationToken);
-            var boundProvider = providers.FirstOrDefault(p =>
-                string.Equals(p.Id, req.EmbeddingProviderId, StringComparison.Ordinal));
-            if (boundProvider is not null &&
-                boundProvider.EmbeddingDimensions.HasValue &&
-                boundProvider.EmbeddingDimensions.Value != req.EmbeddingDimensions)
+            var (embeddingId, extractionId, ocrId, validationError) =
+                await AdminIndexProfileProviderBindingValidator.ValidateAsync(
+                    readStore,
+                    trimmedName,
+                    req.EmbeddingDimensions,
+                    req.EmbeddingProviderId,
+                    req.ExtractionProviderId,
+                    req.OcrProviderId,
+                    cancellationToken);
+            if (validationError is not null)
+                return Result.Failure<AdminIndexProfileDto>(validationError);
+
+            req = req with
             {
-                return Result.Failure<AdminIndexProfileDto>(new DomainError(
-                    "admin.embedding_dimension_mismatch",
-                    $"Embedding provider '{boundProvider.Id}' declares {boundProvider.EmbeddingDimensions.Value} dimensions, but profile requires {req.EmbeddingDimensions}."));
-            }
+                EmbeddingProviderId = embeddingId,
+                ExtractionProviderId = extractionId,
+                OcrProviderId = ocrId
+            };
         }
 
-        var trimmedName = command.Name.Trim();
         await unitOfWork.BeginAsync(cancellationToken);
         try
         {
