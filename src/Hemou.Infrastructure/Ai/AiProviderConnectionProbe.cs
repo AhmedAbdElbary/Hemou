@@ -211,14 +211,14 @@ public sealed class AiProviderConnectionProbe(
         };
         ApplyAuth(req, provider, apiKey);
 
-        using var resp = await httpClient.SendAsync(req, ct);
+        using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!resp.IsSuccessStatusCode)
         {
             return new AdminAiProviderTestConnectionResult(
                 "failed", sw.ElapsedMilliseconds, provider.Model, ErrorCode: ClassifyStatusCode(resp.StatusCode));
         }
 
-        var body = await resp.Content.ReadAsStringAsync(ct);
+        var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, ct);
         var dims = TryExtractEmbeddingDimensions(body, isOllama);
         if (dims is null)
         {
@@ -275,7 +275,7 @@ public sealed class AiProviderConnectionProbe(
         using (req)
         {
             ApplyAuth(req, provider, apiKey);
-            using var resp = await httpClient.SendAsync(req, ct);
+            using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!resp.IsSuccessStatusCode)
             {
                 return new AdminAiProviderTestConnectionResult(
@@ -308,13 +308,13 @@ public sealed class AiProviderConnectionProbe(
 
         using var req = new HttpRequestMessage(method, probeUri);
         ApplyAuth(req, provider, apiKey);
-        using var resp = await httpClient.SendAsync(req, ct);
+        using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
 
         if (method == HttpMethod.Head && resp.StatusCode == HttpStatusCode.MethodNotAllowed)
         {
             using var getReq = new HttpRequestMessage(HttpMethod.Get, probeUri);
             ApplyAuth(getReq, provider, apiKey);
-            using var getResp = await httpClient.SendAsync(getReq, ct);
+            using var getResp = await httpClient.SendAsync(getReq, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!getResp.IsSuccessStatusCode)
             {
                 return new AdminAiProviderTestConnectionResult(

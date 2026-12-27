@@ -69,18 +69,20 @@ public sealed class ExternalHttpOcrService(
             Content = new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json")
         };
 
-        ApplyAuth(httpReq);
+        var secret = ApplyAuth(httpReq);
 
-        using var resp = await httpClient.SendAsync(httpReq, timeoutCts.Token);
+        using var resp = await httpClient.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
         if (!resp.IsSuccessStatusCode)
         {
-            throw new HttpRequestException(
-                $"External OCR endpoint '{sanitizedUri}' returned HTTP {(int)resp.StatusCode}.",
-                null,
-                resp.StatusCode);
+            var errorBody = await BoundedResponseReader.ReadErrorPrefixAsync(resp.Content, timeoutCts.Token);
+            throw UpstreamErrorSanitizer.CreateException(
+                $"External OCR endpoint '{sanitizedUri}'",
+                resp.StatusCode,
+                errorBody,
+                secret);
         }
 
-        var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
+        var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, timeoutCts.Token);
         var parsed = JsonSerializer.Deserialize<OcrHttpResponse>(body, JsonOptions);
         var pages = parsed?.Pages ?? (string.IsNullOrWhiteSpace(parsed?.Text)
             ? []
@@ -89,12 +91,12 @@ public sealed class ExternalHttpOcrService(
         return OcrResult.Success(pages);
     }
 
-    private void ApplyAuth(HttpRequestMessage req)
+    private string? ApplyAuth(HttpRequestMessage req)
     {
         if (string.Equals(provider.AuthScheme, "none", StringComparison.Ordinal) ||
             string.IsNullOrWhiteSpace(provider.SecretRef))
         {
-            return;
+            return null;
         }
 
         var secret = secretResolver.Resolve(provider.SecretRef).Reveal();
@@ -110,5 +112,7 @@ public sealed class ExternalHttpOcrService(
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
                 break;
         }
+
+        return secret;
     }
 }

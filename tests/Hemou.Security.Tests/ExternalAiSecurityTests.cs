@@ -326,6 +326,146 @@ public sealed class ExternalAiSecurityTests
         Assert.Equal("Inspector [REDACTED] signed off [REDACTED:EMAIL]", output);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    public async Task UpstreamErrorEchoingCustomKey_NeverAppearsInExceptionsOrLogs(HttpStatusCode status)
+    {
+        const string customKey = "CUSTOM-KEY-7d1e9a";
+        const string envVar = "HEMOU_TEST_CUSTOM_KEY";
+        Environment.SetEnvironmentVariable(envVar, customKey);
+        try
+        {
+            var echoBody = JsonSerializer.Serialize(new { error = new { message = $"Invalid key {customKey}", code = customKey, type = "invalid_request_error" } });
+            var handler = new StubHandler(_ => new HttpResponseMessage(status) { Content = new StringContent(echoBody, Encoding.UTF8, "application/json") });
+            var logProvider = new CapturingLoggerProvider();
+            using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logProvider).SetMinimumLevel(LogLevel.Trace));
+            var router = CreateCustomKeyRouter(handler, $"env:{envVar}", loggerFactory.CreateLogger<IngestionAiProviderRouter>());
+
+            var embedding = await router.ResolveEmbeddingGeneratorAsync("p1", "pub-src", Guid.NewGuid());
+            var embEx = await Assert.ThrowsAsync<HttpRequestException>(() => embedding.GenerateAsync(["hello"]));
+            var chat = (await router.ResolveExtractionChatClientAsync("p1", "pub-src", Guid.NewGuid()))!;
+            var chatEx = await Assert.ThrowsAsync<HttpRequestException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
+            var ocr = new ExternalHttpOcrService(
+                new HttpClient(handler),
+                new AdminAiProviderDto("ocr-1", "Ocr", "ExternalOcrHttp", "https://ocr.example.com/recognize", "ocr", null, $"env:{envVar}", false, true, SupportsOcr: true, AuthScheme: "custom-header", AuthHeaderName: "X-Api-Key", IsExternal: true),
+                new SecretReferenceResolver(Options.Create(new SecretOptions())),
+                Options.Create(new OcrOptions { Enabled = true }));
+            var ocrEx = await Assert.ThrowsAsync<HttpRequestException>(() => ocr.RecognizeAsync(new MemoryStream([1, 2, 3]), new OcrRequest("a.png", "image/png", 1)));
+
+            foreach (var ex in new Exception[] { embEx, chatEx, ocrEx })
+            {
+                Assert.Equal(status, ((HttpRequestException)ex).StatusCode);
+                Assert.Contains(((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture), ex.Message, StringComparison.Ordinal);
+                Assert.DoesNotContain(customKey, ex.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain("Invalid key", ex.ToString(), StringComparison.Ordinal);
+            }
+
+            foreach (var entry in logProvider.Entries)
+                Assert.DoesNotContain(customKey, entry, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    [Fact]
+    public void UpstreamErrorSanitizer_KeepsOnlySafeErrorCodes()
+    {
+        Assert.Equal("invalid_api_key", UpstreamErrorSanitizer.TryGetSafeErrorCode("{\"error\":{\"code\":\"invalid_api_key\"}}", "sk-abcdef123456"));
+        Assert.Equal("rate_limit_exceeded", UpstreamErrorSanitizer.TryGetSafeErrorCode("{\"error\":{\"code\":null,\"type\":\"rate_limit_exceeded\"}}", null));
+        Assert.Null(UpstreamErrorSanitizer.TryGetSafeErrorCode("{\"error\":{\"code\":\"Bearer abc def\"}}", null));
+        Assert.Null(UpstreamErrorSanitizer.TryGetSafeErrorCode("not json sk-123", null));
+    }
+
+    [Fact]
+    public async Task ChunkedOversizedResponses_WithoutContentLength_FailBounded()
+    {
+        const string envVar = "HEMOU_TEST_BOUNDED_KEY";
+        Environment.SetEnvironmentVariable(envVar, "bounded-key");
+        try
+        {
+            var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnknownLengthContent(64 * 1024) });
+            var client = new HttpClient(handler) { MaxResponseContentBufferSize = 1024 };
+            var router = CreateCustomKeyRouter(handler, $"env:{envVar}", null, client);
+
+            var embedding = await router.ResolveEmbeddingGeneratorAsync("p1", "pub-src", Guid.NewGuid());
+            var embEx = await Assert.ThrowsAsync<InvalidOperationException>(() => embedding.GenerateAsync(["hello"]));
+            var chat = (await router.ResolveExtractionChatClientAsync("p1", "pub-src", Guid.NewGuid()))!;
+            var chatEx = await Assert.ThrowsAsync<InvalidOperationException>(() => chat.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]));
+            var streamEx = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                await foreach (var _ in chat.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+                {
+                }
+            });
+            var ocr = new ExternalHttpOcrService(
+                client,
+                new AdminAiProviderDto("ocr-1", "Ocr", "ExternalOcrHttp", "https://ocr.example.com/recognize", "ocr", null, null, false, true, SupportsOcr: true, AuthScheme: "none", IsExternal: true),
+                new SecretReferenceResolver(Options.Create(new SecretOptions())),
+                Options.Create(new OcrOptions { Enabled = true }));
+            var ocrEx = await Assert.ThrowsAsync<InvalidOperationException>(() => ocr.RecognizeAsync(new MemoryStream([1]), new OcrRequest("a.png", "image/png", 1)));
+
+            foreach (var ex in new[] { embEx, chatEx, streamEx, ocrEx })
+                Assert.Contains("1024 bytes", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVar, null);
+        }
+    }
+
+    private static IngestionAiProviderRouter CreateCustomKeyRouter(
+        HttpMessageHandler handler,
+        string secretRef,
+        ILogger<IngestionAiProviderRouter>? logger,
+        HttpClient? client = null)
+    {
+        var snapshot = new AdminConfigurationSnapshot(
+            1,
+            [new AdminSourceDto("pub-src", "Document", ".", "p1", ["group:eng"], true, DateTimeOffset.UtcNow, true, DataClassification.Public, false)],
+            [],
+            [],
+            [],
+            null,
+            [new AdminAiProviderDto("ext-1", "Embedding", "OpenAICompatible", "https://api.example.com", "m1", null, secretRef, true, true, SupportsEmbeddings: true, SupportsExtraction: true, AuthScheme: "custom-header", AuthHeaderName: "X-Api-Key", IsExternal: true, EmbeddingDimensions: 4)],
+            [new AdminIndexProfileDto("p1", "m1", 4, "english", 400, 600, 50, EmbeddingProviderId: "ext-1", ExtractionProviderId: "ext-1")]);
+
+        return new IngestionAiProviderRouter(
+            new StaticSnapshotProvider(snapshot),
+            new ExternalAiEgressPolicy(),
+            new ExternalEndpointValidator(Options.Create(new ExternalAiOptions()), new TestHostEnvironment(Environments.Production)),
+            new SecretReferenceResolver(Options.Create(new SecretOptions())),
+            new SingleHttpClientFactory(client ?? new HttpClient(handler)),
+            Options.Create(new AiProviderOptions { Provider = "Ollama", Endpoint = "http://127.0.0.1:11434", EmbeddingDimensions = 4 }),
+            Options.Create(new OcrOptions()),
+            new DummyEmbeddingGenerator(),
+            logger: logger);
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+
+    private sealed class UnknownLengthContent(int totalBytes) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            var chunk = Encoding.ASCII.GetBytes(new string('a', 512));
+            for (var written = 0; written < totalBytes; written += chunk.Length)
+                await stream.WriteAsync(chunk);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = -1;
+            return false;
+        }
+    }
+
     private sealed class TestHostEnvironment(string envName) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = envName;

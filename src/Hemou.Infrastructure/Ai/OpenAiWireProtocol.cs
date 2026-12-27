@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Hemou.Infrastructure.Security;
 using Microsoft.Extensions.AI;
 
 namespace Hemou.Infrastructure.Ai;
@@ -32,9 +33,8 @@ internal static class OpenAiWireProtocol
 
         using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: false, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        var body = await resp.Content.ReadAsStringAsync(cts.Token);
-        if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"Chat provider returned HTTP {(int)resp.StatusCode}: {body}", null, resp.StatusCode);
+        await ThrowIfUpstreamErrorAsync(resp, "Chat provider", apiKey, cts.Token);
+        var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
 
         var parsed = JsonSerializer.Deserialize<ChatCompletionDto>(body, JsonOptions)
             ?? throw new InvalidOperationException("Chat provider returned empty JSON.");
@@ -94,13 +94,9 @@ internal static class OpenAiWireProtocol
 
         using var req = BuildChatRequest(requestUri, apiKey, isAzure, model, messages, options, stream: true, authScheme, authHeaderName);
         using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        if (!resp.IsSuccessStatusCode)
-        {
-            var errBody = await resp.Content.ReadAsStringAsync(cts.Token);
-            throw new HttpRequestException($"Chat provider stream returned HTTP {(int)resp.StatusCode}: {errBody}", null, resp.StatusCode);
-        }
+        await ThrowIfUpstreamErrorAsync(resp, "Chat provider stream", apiKey, cts.Token);
 
-        await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
+        await using var stream = await BoundedResponseReader.OpenReadStreamAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         string? line;
@@ -183,10 +179,9 @@ internal static class OpenAiWireProtocol
         };
         ApplyAuth(req, apiKey, isAzure, authScheme, authHeaderName);
 
-        using var resp = await httpClient.SendAsync(req, cts.Token);
-        var body = await resp.Content.ReadAsStringAsync(cts.Token);
-        if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"Embedding provider returned HTTP {(int)resp.StatusCode}: {body}", null, resp.StatusCode);
+        using var resp = await httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        await ThrowIfUpstreamErrorAsync(resp, "Embedding provider", apiKey, cts.Token);
+        var body = await BoundedResponseReader.ReadAsStringAsync(resp.Content, httpClient.MaxResponseContentBufferSize, cts.Token);
 
         var parsed = JsonSerializer.Deserialize<EmbeddingResponseDto>(body, JsonOptions)
             ?? throw new InvalidOperationException("Embedding provider returned empty JSON.");
@@ -204,6 +199,19 @@ internal static class OpenAiWireProtocol
         }
 
         return embeddings;
+    }
+
+    private static async Task ThrowIfUpstreamErrorAsync(
+        HttpResponseMessage response,
+        string operation,
+        string? apiKey,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        var errorBody = await BoundedResponseReader.ReadErrorPrefixAsync(response.Content, cancellationToken);
+        throw UpstreamErrorSanitizer.CreateException(operation, response.StatusCode, errorBody, apiKey);
     }
 
     private static HttpRequestMessage BuildChatRequest(
