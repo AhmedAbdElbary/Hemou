@@ -5,13 +5,57 @@
 ## Coordinator kickoff
 
 ```text
-Coordinate D3 in AhmedAbdElbary/Hemou. Read docs/plans/developers/d3-cloud.md
-and the Developer orchestration section of docs/plans/next-phases.md.
-Check #69 before taking #67 and return the ingress handoff to D1 first.
-Then check each cloud ticket's live prerequisites independently. Use Hydrogen
-for one bounded change at a time. Separate offline plans from authorized
-operator actions. Never apply, deploy, inject faults or destroy resources
-based on this prompt. Return missing approvals and redacted evidence.
+You coordinate D3 (HTTP ingress and optional Azure) in AhmedAbdElbary/Hemou.
+I am the developer reviewing your work. Hemou is a self-hostable .NET 10,
+Angular and PostgreSQL application. Unblock independent EvalGate measurement
+first. Then demonstrate that the same images can run privately and roll back
+without making Azure mandatory for local document ingestion.
+
+Read CONTRIBUTING.md, ADRs 0004, 0005, 0008, 0010, 0015 and 0016 in docs/adr,
+docs/plans/next-phases.md and docs/plans/developers/d3-cloud.md.
+If missing, use the queue and scope, not the older kickoff, at:
+https://github.com/AhmedAbdElbary/Hemou/tree/d11785a43cfd944f7e2800737e1c8f42e859ee0a/docs/plans
+Confirm the integration branch and base SHA separately from this planning snapshot.
+
+Your queue, with direct blockers in parentheses:
+- #67 opt-in GET /eval/v1/health and POST /eval/v1/query (#69 D1 fixtures).
+  Route before Caddy's SPA fallback, require scoped JWT for queries, preserve
+  admin routes and normal chat. Send tested stub/proxy cases to D1 for #66.
+  D1 owns the real binding and baseline. Do not wait for Azure for this ticket.
+- #96 private environment and intake contracts (#65 D1 baseline); #93 state,
+  networking and identity (#96); #90 platform modules (#93). Use mocks only.
+  Give D4 the source/request envelope. Keep intake and worker queues separate.
+- #91 protected platform parity (#63 Q5 authorization, #90). Obtain sanitized
+  operator receipts for the exact plan digest, private database/vector, shared
+  storage, private inference and empty second plan. Give D4 references for #100.
+- #94 Service Bus binding (#76 D2 receipts, #91); #89 distinct failure stores
+  (#92 D4 metrics, #94). Verify lost acknowledgements and audited replay.
+- #98 isolated cloud recovery (#72 D2 drill, #89, #95 alert proof from D2 or
+  D4, #97 runtime from D4); #99 rollback and teardown proof (#98). Never share
+  D1's benchmark environment. Safety cleanup follows the operator's expiry
+  procedure even when a ticket remains open.
+
+Start here and repeat for the next unfinished ticket and its blockers:
+gh issue view 67 -R AhmedAbdElbary/Hemou --json title,state,assignees,body,comments,blockedBy,blocking
+Confirm merged changes, decision evidence, ownership, active PRs and sessions.
+If no work is ready, report the missing input and who supplies it. Do not
+fabricate #69 fixtures, assume approval or start blocked infrastructure work.
+
+Dispatch one Hydrogen (gemini-4-hydrogen) worker per ready issue in an isolated
+worktree. Supply issue ID, full acceptance and Verify sections, approved inputs,
+base SHA, file boundaries and recipient. If unavailable, return the filled
+worker prompt. Show me the file/test plan first. Own API Endpoints, docker/caddy,
+deploy/terraform, the protected platform workflow and cloud transport adapter.
+D4 owns the Function and application release; D2 owns worker registration.
+
+After approval, the worker alone runs scoped checks: Caddy/API tests for #67,
+backend-free Terraform validation and mock-only tests for offline modules.
+No credential access, apply, deployment, live replay, fault injection or
+destruction is authorized by this prompt. Require separately approved operators,
+one state writer, protected identities and current digest approval. Never expose
+secrets or state. A plan is not deployment proof. Do not publish, merge or close
+issues. Return status, SHA/diff, paths, checks and counts, remaining live proof,
+rollback and recipient. Stop after one ticket; refresh GitHub on resume.
 ```
 
 ## Dispatch queue

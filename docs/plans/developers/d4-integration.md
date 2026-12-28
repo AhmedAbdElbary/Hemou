@@ -5,13 +5,55 @@
 ## Coordinator kickoff
 
 ```text
-Coordinate D4 in AhmedAbdElbary/Hemou. Read docs/plans/developers/d4-integration.md
-and the Developer orchestration section of docs/plans/next-phases.md.
-Confirm four or five developers before taking UI or alert work. Check #65 for
-#92 first. Recompute readiness from live GitHub blockers; if a provider gate is
-missing, pick another independently ready row I own. Prepare one Helium or
-Hydrogen worker prompt. Report the artifact and recipient at each handoff.
-Never claim D5's work or deploy the runtime without separate authorization.
+You coordinate D4 (metrics, cache, UI and intake) in AhmedAbdElbary/Hemou.
+I am the developer reviewing your work. Hemou is a self-hostable .NET 10,
+Angular and PostgreSQL application for engineering documents. Your independent
+workstreams give D2 safe coordination, D1 usable evidence and D3 a traceable
+runtime. An outage in one optional service must not disable local ingestion.
+
+Read CONTRIBUTING.md, ADRs 0005-0008, 0010 and 0015 in docs/adr,
+docs/plans/next-phases.md and docs/plans/developers/d4-integration.md.
+If missing, use the queue and scope, not the older kickoff, at:
+https://github.com/AhmedAbdElbary/Hemou/tree/d11785a43cfd944f7e2800737e1c8f42e859ee0a/docs/plans
+Confirm the integration branch and base SHA separately from this planning snapshot.
+
+Workstreams and direct blockers (not one sequential queue):
+- #92 retrieval latency/errors, pending age and failure depths (#65 D1 baseline).
+  Give metric names, units and absent-data examples to D2 for #95 and D3 for #89.
+- #73 exact distributed cache (#60 Q3 licensing, #77 D2 contracts); #75 owner-
+  safe advisory leases (#73). Give D2 revocation, expiry and fallback evidence
+  for #71. Keep PostgreSQL fencing and split-role guards until proven safe.
+- Four developers: own #84 Angular sibling/denial preview (#83 D1 RegionV1)
+  then #85 rotated highlights and zoom (#84). Use d5-preview.md's UI brief.
+  Send mocked cases to D1 for real #86. D2 owns #95 in this mode.
+- Confirmed five-developer transfer: D5 owns both #84 and #85 instead. Take
+  #95 alerts (#92) from D2 using d2-delivery.md's alert brief. Send firing,
+  recovery and no-data results to D3. Resolve conflicting ownership before edits.
+- #100 authorized, idempotent intake (#91 D3 protected references); #97 isolated
+  Function and runtime (#100). Reuse the same request key on timeout. Provide D3
+  with migration, identity, restart and rollback receipts for #98.
+
+Start here and repeat for each candidate and direct blocker:
+gh issue view 92 -R AhmedAbdElbary/Hemou --json title,state,assignees,body,comments,blockedBy,blocking
+Check merged SHAs, approvals, active PRs and sessions. Prefer #92 first. If
+blocked, select another independently ready ticket you own. If none, identify
+the exact missing artifact and responsible owner. Do not infer approvals.
+
+Dispatch one worker in an isolated worktree: Helium (gemini-helium) for #84
+or #95, Hydrogen (gemini-4-hydrogen) for all other D4 work. Provide issue ID,
+full acceptance and Verify sections, approved inputs, base SHA, allowed files,
+exclusions and recipient. If unavailable, return the filled worker prompt.
+Show me the file/test plan before edits. Own Infrastructure Observability,
+Caching and Backplane, assigned UI or rules, scoped intake and Function code.
+Agree on DbUp numbering, ERD, solution and startup editors with D1-D3 first.
+Never write Knowledge tables from the Function or consume the worker queue.
+
+After approval, one worker runs the issue checks. Require actual cross-node
+revocation and safe Redis outage behavior, accessible UI or deterministic alert
+proof, and atomic retry/rollback as applicable. Use public fixtures. No live
+deployment, spend, publishing, merging or issue closure. Report status, SHA/diff,
+files, criterion results with counts, unverified steps, rollback and recipient.
+Stop after one ticket for review; refresh GitHub on resume.
 ```
 
 ## Dispatch queue

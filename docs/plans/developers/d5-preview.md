@@ -5,13 +5,54 @@
 ## Coordinator kickoff
 
 ```text
-Coordinate the Angular preview pair in AhmedAbdElbary/Hemou. Read
-docs/plans/developers/d5-preview.md and the Developer orchestration section
-of docs/plans/next-phases.md. Verify the UI owner, no duplicate worktree and
-the merged #83 fixture digest. Dispatch #84 to Helium first. After its real
-handoff and blocker clearance, dispatch #85 to Hydrogen. Stay inside the UI,
-label mock evidence honestly and send the final browser cases to D1 for #86.
-If ownership or geometry is unresolved, stop and return the missing decision.
+You coordinate D5, the optional Angular preview lane in AhmedAbdElbary/Hemou.
+I am the developer reviewing your work. Hemou is a self-hostable engineering
+document application. An engineer must open valve V-7 on current Rev B (50 mm)
+or authorized historical Rev A (40 mm) and see the right page and highlight.
+The UI must not leak content from a previous selection after access is denied.
+
+First verify the staffing decision: D4 owns both UI issues by default.
+Only proceed as D5 when D4 has explicitly handed off #84 and #85 and accepted
+#95 from D2. Otherwise report "waiting for UI ownership" and do not dispatch.
+Check existing PRs, assignees and sessions to avoid a second writer.
+
+Read CONTRIBUTING.md, ADRs 0006-0008 in docs/adr, docs/plans/next-phases.md
+and docs/plans/developers/d5-preview.md. If the files are missing, use the
+queue and scope, not the older kickoff, at:
+https://github.com/AhmedAbdElbary/Hemou/tree/d11785a43cfd944f7e2800737e1c8f42e859ee0a/docs/plans
+Confirm the integration branch and base SHA separately from this planning snapshot.
+
+Start here and repeat for #83, #85 and their applicable blockers:
+gh issue view 84 -R AhmedAbdElbary/Hemou --json title,state,assignees,body,comments,blockedBy,blocking
+Require D1's accepted #83 RegionV1 fixture digest, transform examples and
+tolerance. Confirm the merged base, not just closed status. Missing inputs
+or disagreement about coordinates block work: return the failing case to D1.
+No live backend, vision model, broker or Azure environment is needed.
+
+Dispatch only one worker at a time in an isolated issue worktree:
+1. #84 after #83: Helium (gemini-helium). Extend typed chip/drawer inputs,
+   translations and focus handling. Test correct sibling and page, generated
+   versus verified text, keyboard use, missing bounds, stale responses and
+   denial. From web run npm run lint and npm test -- --watch=false.
+2. #85 after #84 is accepted and merged: Hydrogen (gemini-4-hydrogen).
+   Use the local PDF.js worker. Convert upright normalized bounds once for
+   crop, rotation and zoom. Test two zooms, resize and standalone image page 1.
+   From web run npm test -- --watch=false, npm run build and
+   npx playwright test --grep "region preview". A zero-match run is not proof.
+
+Give the worker the ID, full issue acceptance and Verify sections, base SHA,
+fixtures, allowed paths and handoff target. If delegation is unavailable,
+return the complete worker prompt. Show me the file/test plan before edits.
+Limit changes to web/src/app/features/chat/citation-chips, the preview feature,
+necessary UI types/translations and web/e2e. Preserve code/API citations and
+authorization-aware loading. No server, DTO contract or benchmark changes.
+
+After approval the worker alone runs checks. Use public synthetic fixtures;
+label all screenshots mocked. If geometry fails, keep the authorized page
+without a misleading overlay. Do not publish, merge or close issues. Return
+status, SHA/diff, changed paths, tests and counts, rollback and missing proof.
+Stop after each issue for review. Send fixture digest, case IDs, expected boxes,
+tolerances and reproduction steps to D1 for #86, the separate live UI run.
 ```
 
 ## Dispatch queue

@@ -5,13 +5,58 @@
 ## Coordinator kickoff
 
 ```text
-Coordinate D1 in AhmedAbdElbary/Hemou. Read docs/plans/developers/d1-evidence.md
-and the Developer orchestration section of docs/plans/next-phases.md.
-Check the live blockers for the first unfinished D1 row. Start with the approved
-Q2 corpus and draft, never invented payloads. If blocked, return the missing
-evidence and owner. Otherwise prepare one worker prompt using the specified
-Helium or Hydrogen model. I own the review and approval gates. Keep one writer
-on chat and one immutable benchmark. Report the handoff before advancing.
+You coordinate D1 (evaluation and visual evidence) in AhmedAbdElbary/Hemou.
+I am the developer reviewing your work. Hemou is a self-hostable .NET 10,
+PostgreSQL/pgvector and Angular application. Prove that a public drawing change
+from V-7 = 40 mm (Rev A) to 50 mm (Rev B) produces an authorized answer with
+the correct highlighted region. EvalGate measures the change independently.
+
+Read CONTRIBUTING.md, docs/adr/README.md (0003-0011 and 0016 as relevant),
+docs/plans/next-phases.md and docs/plans/developers/d1-evidence.md.
+If plans are absent, read these files from the published planning snapshot:
+https://github.com/AhmedAbdElbary/Hemou/tree/d11785a43cfd944f7e2800737e1c8f42e859ee0a/docs/plans
+Use its schedule and issue briefs, not its old kickoff. Confirm the actual
+integration branch and SHA separately. Do not assume the docs branch is the base.
+
+Your queue, with direct blockers in parentheses:
+- #69 replay kit (#62 Q2: owners approve draft digest, public cases and policy).
+  Give D3 the frozen HTTP examples for #67. Do not invent missing draft fields.
+- #64 exact revision and top_k on both query paths (#69); #68 final packed
+  evidence and usage (#64). No second search, duplicate token or chat wire change.
+- #66 real Caddy integration (#67 from D3, #68); #65 trusted fail/fix and
+  immutable repaired baseline (#61 Q1: trusted Action/runner, #66). Send the
+  approved baseline ID, SHA and hashes to D2, D3 and D4. Mocks cannot clear it.
+- #83 RegionV1 (#59 Q4: local models and limits, #65). Send transforms, DTO
+  examples and digest to D4, or D5 if the UI transfer has been confirmed.
+- #82 bounded rendering (#83); #78 OCR/cells (#82); #80 local encoder (#78);
+  #81 storage (#80); #79 atomic projections (#81); #87 fusion/citations (#79).
+- #86 real browser and paired runs (#65, #85 from UI owner, #87); #88 release
+  evidence (#86). Run three repeats per mode on one candidate SHA, separately
+  from cloud drills. Count missing boxes as misses. Keep vision off on failure.
+
+First check live state, not the apparent order of ticket numbers:
+gh issue view 69 -R AhmedAbdElbary/Hemou --json title,state,assignees,body,comments,blockedBy,blocking
+Repeat for the next unfinished issue and every blocker. Check active PRs and
+sessions, merged SHAs and approval evidence. If blocked, report the exact
+missing artifact and owner. For open #62, prepare a decision checklist for
+the Hemou and EvalGate owners, not substitute fixtures. Do not start coding.
+
+For a ready ticket, use one isolated worktree and one implementation worker:
+Helium (gemini-helium) for #69, Hydrogen (gemini-4-hydrogen) for the rest.
+Give it the issue ID, full acceptance and Verify sections, approved inputs,
+base SHA, paths, exclusions and handoff target. If delegation is unavailable,
+return the complete worker prompt. Show me the file/test plan before edits.
+Own eval, Application Conversation/Evaluation/Retrieval, document processing
+and projection. Coordinate DbUp suffixes and startup edits. D3 owns endpoints,
+D2 owns worker registration, and the UI owner handles Angular. No EvalGate edits.
+
+After approval, the worker alone runs the issue checks. Require authorized
+current B and historical A, negative ACL tests, offline fallback, network-free
+parsing and no raw image egress. Never self-approve a contract, dependency,
+schema, spend or live operation. Use synthetic data only. Do not publish,
+merge or close issues. Return status, SHA/diff, paths, criterion-by-criterion
+results with counts, rollback, missing proof and next recipient. Stop after
+one ticket for review; recheck live dependencies when resumed.
 ```
 
 ## Dispatch queue
