@@ -46,13 +46,14 @@ ng test
 
 ## Running end-to-end tests
 
-For end-to-end (e2e) testing, run:
+From `web/`, after `npm ci`, install the Chromium browser once and run Playwright:
 
 ```bash
-ng e2e
+npx playwright install chromium
+npx playwright test
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
+Playwright starts its own Angular development server on port 4201. The desktop and mobile viewport journeys use mocked OIDC, API and streaming responses, so they do not need Docker or live credentials. They exercise the browser UI, not the live backend.
 
 ## Additional Resources
 

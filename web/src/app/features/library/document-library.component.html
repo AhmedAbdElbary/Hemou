@@ -20,7 +20,11 @@
       (input)="onSearchInput($event)"
       aria-label="Search documents" />
 
-    <div class="filter-grid">
+    <button type="button" class="btn" aria-controls="library-filters"
+      [attr.aria-expanded]="filtersOpen()" (click)="filtersOpen.set(!filtersOpen())">
+      Filters @if (activeFilterCount()) { ({{ activeFilterCount() }}) }
+    </button>
+    <div id="library-filters" class="filter-grid" [hidden]="!filtersOpen()">
       <input
         type="text"
         class="source-input"
@@ -59,7 +63,7 @@
       <input
         type="text"
         class="meta-key-input"
-        placeholder="Metadata key (e.g. equipment_tag)"
+        placeholder="Metadata key"
         [value]="metadataKeyFilter()"
         (change)="onMetadataKeyChange($event)"
         aria-label="Filter by metadata key" />
@@ -67,7 +71,7 @@
       <input
         type="text"
         class="meta-val-input"
-        placeholder="Metadata value (e.g. P-101)"
+        placeholder="Metadata value"
         [value]="metadataValueFilter()"
         (change)="onMetadataValueChange($event)"
         aria-label="Filter by metadata value" />

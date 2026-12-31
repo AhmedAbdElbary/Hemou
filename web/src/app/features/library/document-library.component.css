@@ -1,5 +1,6 @@
 .filters {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   padding: 16px;
   margin-bottom: 16px;
@@ -11,10 +12,17 @@
   font-size: 1rem;
 }
 
-.filter-grid {
+.filter-grid:not([hidden]) {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 8px;
+}
+
+.filters .btn[aria-expanded='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+  background: var(--tint);
 }
 
 .filter-grid > * {

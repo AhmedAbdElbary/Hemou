@@ -30,8 +30,10 @@ export interface UploadJobProgress {
       (dragover)="onDragOver($event)"
       (dragleave)="onDragLeave($event)"
       (drop)="onDrop($event)">
-      <h2>{{ i18n.t('upload.heading') }}</h2>
-      <p>{{ i18n.t('upload.dropHint') }}</p>
+      <div>
+        <h2>{{ i18n.t('upload.heading') }}</h2>
+        <p>{{ i18n.t('upload.dropHint') }}</p>
+      </div>
       <label class="upload-btn">
         {{ i18n.t('upload.chooseFile') }}
         <input type="file" class="file-input" (change)="onFileSelected($event)" />
@@ -55,6 +57,11 @@ export interface UploadJobProgress {
   `,
   styles: `
     .upload-dropzone {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       border: 2px dashed #8fa3c4;
       border-radius: var(--radius);
       padding: 16px 20px;
@@ -67,7 +74,7 @@ export interface UploadJobProgress {
       font-size: 1rem;
     }
     .upload-dropzone p {
-      margin: 4px 0 10px;
+      margin: 4px 0 0;
       color: var(--muted);
     }
     .upload-dropzone.drag-over {
@@ -95,7 +102,7 @@ export interface UploadJobProgress {
       opacity: 0;
     }
     .upload-feedback {
-      margin-top: 12px;
+      flex-basis: 100%;
       display: flex;
       flex-wrap: wrap;
       gap: 4px 24px;

@@ -63,7 +63,13 @@ test('M4: authenticated OIDC login, upload smoke, and SSE Bearer header', async 
   await page.locator('nav a[href="/library"]').click();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('app-document-upload')).toBeVisible();
-  await page.locator('app-document-upload input[type="file"]').setInputFiles({
+  const fileInput = page.locator('app-document-upload input[type="file"]');
+  await page.getByRole('button', { name: 'Refresh' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(fileInput).toBeFocused();
+  const chooser = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  await (await chooser).setFiles({
     name: 'spec.md',
     mimeType: 'text/markdown',
     buffer: Buffer.from('# Pump P-101\nSpec body.'),

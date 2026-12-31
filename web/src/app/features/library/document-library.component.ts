@@ -41,6 +41,11 @@ export class DocumentLibraryComponent implements OnInit {
   protected readonly revisionFilter = signal<'current' | 'superseded' | 'all'>('current');
   protected readonly metadataKeyFilter = signal('');
   protected readonly metadataValueFilter = signal('');
+  protected readonly filtersOpen = signal(false);
+  protected readonly activeFilterCount = computed(() => [
+    this.sourceFilter().trim(), this.statusFilter(), this.levelFilter(), this.documentTypeFilter(),
+    this.revisionFilter() !== 'current', this.metadataKeyFilter().trim(), this.metadataValueFilter().trim(),
+  ].filter(Boolean).length);
 
   protected readonly isLoading = signal(false);
   protected readonly errorMessage = signal<string | null>(null);
