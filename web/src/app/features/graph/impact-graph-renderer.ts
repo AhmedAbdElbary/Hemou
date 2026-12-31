@@ -83,6 +83,26 @@ export class ImpactGraphRenderer {
       layout: { name: 'breadthfirst', directed: true, padding: 16, spacingFactor: 1.1 },
     });
     cy.on('tap', 'edge', (evt) => onEdgeSelected(evt.target.id()));
+    // Cytoscape resizes the canvas but leaves its origin at the old screen coordinates.
+    let width = cy.width();
+    let height = cy.height();
+    let fittedZoom = cy.zoom();
+    let fittedPan = { ...cy.pan() };
+    cy.on('resize', () => {
+      const nextWidth = cy.width();
+      const nextHeight = cy.height();
+      if (!nextWidth || !nextHeight || (nextWidth === width && nextHeight === height)) return;
+      const pan = cy.pan();
+      if (cy.zoom() === fittedZoom && pan.x === fittedPan.x && pan.y === fittedPan.y) {
+        cy.fit(undefined, 16);
+        fittedZoom = cy.zoom();
+        fittedPan = { ...cy.pan() };
+      } else {
+        cy.panBy({ x: (nextWidth - width) / 2, y: (nextHeight - height) / 2 });
+      }
+      width = nextWidth;
+      height = nextHeight;
+    });
     return { destroy: () => cy.destroy() };
   }
 }
