@@ -28,7 +28,7 @@ import {
 
       <div class="sub-block">
         <h2>File Formats</h2>
-        <form class="admin-form" (ngSubmit)="saveFormat()" data-testid="format-form">
+        <form class="surface admin-form" (ngSubmit)="saveFormat()" data-testid="format-form">
           <div class="form-row">
             <label>
               Format Name
@@ -55,11 +55,12 @@ import {
               Enabled
             </label>
           </div>
-          <button type="submit" [disabled]="savingFormat()" data-testid="format-save-btn">
+          <button type="submit" class="btn primary" [disabled]="savingFormat()" data-testid="format-save-btn">
             {{ savingFormat() ? 'Saving...' : 'Save Format' }}
           </button>
         </form>
 
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="File formats table">
         <table class="admin-table" data-testid="formats-table">
           <thead>
             <tr>
@@ -81,16 +82,17 @@ import {
                 <td>{{ fmt.parserName || '-' }}</td>
                 <td>{{ fmt.maxBytes ?? '-' }}</td>
                 <td>{{ fmt.enabled ? 'Yes' : 'No' }}</td>
-                <td><button type="button" (click)="editFormat(fmt)">Edit</button></td>
+                <td><button type="button" class="btn" (click)="editFormat(fmt)">Edit</button></td>
               </tr>
             }
           </tbody>
         </table>
+        </div>
       </div>
 
       <div class="sub-block">
         <h2>Document Types & Field Schemas</h2>
-        <form class="admin-form" (ngSubmit)="saveDocumentType()" data-testid="doctype-form">
+        <form class="surface admin-form" (ngSubmit)="saveDocumentType()" data-testid="doctype-form">
           <div class="form-row">
             <label>
               Type Name (<= 64)
@@ -136,11 +138,12 @@ import {
               Personal Data (PII)
             </label>
           </div>
-          <button type="submit" [disabled]="savingDocType()" data-testid="doctype-save-btn">
+          <button type="submit" class="btn primary" [disabled]="savingDocType()" data-testid="doctype-save-btn">
             {{ savingDocType() ? 'Saving...' : 'Save Document Type' }}
           </button>
         </form>
 
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="Document types table">
         <table class="admin-table" data-testid="doctypes-table">
           <thead>
             <tr>
@@ -158,16 +161,17 @@ import {
                 <td>{{ dt.description || '-' }}</td>
                 <td>{{ dt.classifierRules.length }}</td>
                 <td>{{ formatFieldsSummary(dt.fields) }}</td>
-                <td><button type="button" (click)="editDocumentType(dt)">Edit</button></td>
+                <td><button type="button" class="btn" (click)="editDocumentType(dt)">Edit</button></td>
               </tr>
             }
           </tbody>
         </table>
+        </div>
       </div>
 
       <div class="sub-block">
         <h2>Extraction / Title-Block Templates</h2>
-        <form class="admin-form" (ngSubmit)="saveTemplate()" data-testid="template-form">
+        <form class="surface admin-form" (ngSubmit)="saveTemplate()" data-testid="template-form">
           <div class="form-row">
             <label>
               Template ID
@@ -204,11 +208,12 @@ import {
               <input type="number" [(ngModel)]="zoneTop" name="zoneTop" step="0.01" min="0" max="1" data-testid="template-zone-top-input" />
             </label>
           </div>
-          <button type="submit" [disabled]="savingTemplate()" data-testid="template-save-btn">
+          <button type="submit" class="btn primary" [disabled]="savingTemplate()" data-testid="template-save-btn">
             {{ savingTemplate() ? 'Saving...' : 'Save Template' }}
           </button>
         </form>
 
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="Templates table">
         <table class="admin-table" data-testid="templates-table">
           <thead>
             <tr>
@@ -226,26 +231,16 @@ import {
                 <td>{{ tpl.documentType }}</td>
                 <td>{{ tpl.signatureRules.join(', ') }}</td>
                 <td>{{ tpl.zones.length }}</td>
-                <td><button type="button" (click)="editTemplate(tpl)">Edit</button></td>
+                <td><button type="button" class="btn" (click)="editTemplate(tpl)">Edit</button></td>
               </tr>
             }
           </tbody>
         </table>
+        </div>
       </div>
     </section>
   `,
-  styles: [`
-    .admin-section { display: flex; flex-direction: column; gap: 1.5rem; }
-    .sub-block { display: flex; flex-direction: column; gap: 0.75rem; }
-    .admin-form { border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; background: #f8fafc; }
-    .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
-    .form-row label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 500; }
-    .checkbox-label { flex-direction: row !important; align-items: center; align-self: end; }
-    .admin-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    .admin-table th, .admin-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
-    .error-banner { padding: 0.5rem 0.75rem; background: #fee2e2; color: #991b1b; border-radius: 4px; }
-    .success-banner { padding: 0.5rem 0.75rem; background: #dcfce7; color: #166534; border-radius: 4px; }
-  `],
+  styleUrls: ['./admin-section.css'],
 })
 export class FormatsAndTypesAdminComponent implements OnInit {
   private readonly adminApi = inject(AdminApiService);

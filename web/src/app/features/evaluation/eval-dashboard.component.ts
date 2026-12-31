@@ -8,14 +8,18 @@ import { EvalComparisonDto, EvalRunSummaryDto, EvaluationService } from '../../c
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <section class="eval-page">
-      <header class="eval-header">
-        <h1>Evaluation Dashboard</h1>
-        <button type="button" [disabled]="running()" (click)="runSmoke()" data-testid="eval-run-smoke-btn">
+    <section class="workspace">
+      <header class="page-heading">
+        <div>
+          <h1>Evaluation Dashboard</h1>
+          <p>Track quality metrics across runs and compare for regressions.</p>
+        </div>
+        <button type="button" class="btn primary" [disabled]="running()" (click)="runSmoke()" data-testid="eval-run-smoke-btn">
           {{ running() ? 'Running...' : 'Run Smoke Eval' }}
         </button>
       </header>
 
+      <div class="surface table-scroll" tabindex="0" role="region" aria-label="Evaluation runs">
       <table class="eval-table" data-testid="eval-runs-table">
         <thead>
           <tr>
@@ -52,9 +56,10 @@ import { EvalComparisonDto, EvalRunSummaryDto, EvaluationService } from '../../c
           }
         </tbody>
       </table>
+      </div>
 
       @if (runs().length >= 2) {
-        <div class="compare-controls">
+        <div class="surface compare-controls">
           <select [(ngModel)]="baselineId" aria-label="Baseline run" data-testid="eval-baseline-select">
             @for (r of runs(); track r.id) {
               <option [value]="r.id">{{ r.mode }} - {{ r.runAtUtc }}</option>
@@ -65,13 +70,14 @@ import { EvalComparisonDto, EvalRunSummaryDto, EvaluationService } from '../../c
               <option [value]="r.id">{{ r.mode }} - {{ r.runAtUtc }}</option>
             }
           </select>
-          <button type="button" (click)="compareSelected()" data-testid="eval-compare-btn">Compare</button>
+          <button type="button" class="btn" (click)="compareSelected()" data-testid="eval-compare-btn">Compare</button>
         </div>
       }
 
       @if (comparison()) {
         <div class="comparison-panel" data-testid="eval-comparison-panel">
           <h2>Run Comparison</h2>
+          <div class="surface table-scroll" tabindex="0" role="region" aria-label="Run comparison">
           <table class="eval-table">
             <thead>
               <tr>
@@ -92,23 +98,23 @@ import { EvalComparisonDto, EvalRunSummaryDto, EvaluationService } from '../../c
               }
             </tbody>
           </table>
+          </div>
         </div>
       }
     </section>
   `,
   styles: [`
-    .eval-page { padding: 1.5rem; }
-    .eval-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
-    .eval-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-bottom: 1rem; }
-    .eval-table th, .eval-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
-    .regressed { background: #fef2f2; }
-    .metric-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-    .metric-chip { padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.75rem; }
-    .metric-chip.passed { background: #dcfce7; color: #166534; }
-    .metric-chip.failed { background: #fee2e2; color: #991b1b; }
-    .metric-chip.unmeasured { background: #f1f5f9; color: #475569; }
-    .metric-chip.diagnostic { background: #fef9c3; color: #854d0e; }
-    .compare-controls { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    .regressed { background: #fff4f5; }
+    .metric-chips { min-width: 260px; }
+    .metric-chip { display: inline-block; margin: 0 4px 4px 0; padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
+    .metric-chip.passed { background: #e1f5e8; color: #12602f; }
+    .metric-chip.failed { background: #fde8ea; color: #8b1522; }
+    .metric-chip.unmeasured { background: var(--tint); color: var(--muted); }
+    .metric-chip.diagnostic { background: #fff3d1; color: #744500; }
+    .compare-controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; margin-top: 16px; }
+    .compare-controls select { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+    .comparison-panel { margin-top: 20px; }
+    h2 { padding-left: 10px; border-left: 4px solid var(--accent); font-size: 1.05rem; }
   `],
 })
 export class EvalDashboardComponent implements OnInit {

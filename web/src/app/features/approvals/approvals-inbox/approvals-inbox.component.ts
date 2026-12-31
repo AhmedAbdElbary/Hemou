@@ -10,8 +10,8 @@ import { ApprovalCardComponent } from '../approval-card/approval-card.component'
   standalone: true,
   imports: [ApprovalCardComponent],
   template: `
-    <div class="inbox-page">
-      <header class="inbox-header">
+    <div class="workspace">
+      <header class="page-heading">
         <h1>{{ i18n.t('approvals.inboxTitle') }}</h1>
         <div class="tabs" role="tablist">
           <button
@@ -41,17 +41,19 @@ import { ApprovalCardComponent } from '../approval-card/approval-card.component'
         <p class="empty">{{ i18n.t('approvals.empty') }}</p>
       } @else {
         <div class="inbox-layout">
-          <ul class="approval-list">
+          <ul class="surface approval-list">
             @for (item of visibleItems(); track item.id) {
               <li
                 [class.selected]="selectedId() === item.id"
                 (click)="selectItem(item.id)"
               >
-                <div class="row-top">
-                  <strong>{{ item.toolName }}</strong>
-                  <span class="status">{{ item.status }}</span>
-                </div>
-                <div class="row-sub">{{ item.targetResource }} · {{ item.requesterPrincipal }}</div>
+                <button type="button" [attr.aria-current]="selectedId() === item.id ? 'true' : null">
+                  <span class="row-top">
+                    <strong>{{ item.toolName }}</strong>
+                    <span class="badge">{{ item.status }}</span>
+                  </span>
+                  <span class="row-sub">{{ item.targetResource }} · {{ item.requesterPrincipal }}</span>
+                </button>
               </li>
             }
           </ul>
@@ -65,17 +67,21 @@ import { ApprovalCardComponent } from '../approval-card/approval-card.component'
     </div>
   `,
   styles: `
-    .inbox-page { padding: 16px; max-width: 1100px; margin: 0 auto; }
-    .inbox-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-    .tabs { display: flex; gap: 8px; }
-    .tabs button { padding: 6px 12px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; cursor: pointer; }
-    .tabs button.active { background: #0969da; color: #fff; border-color: #0969da; }
-    .inbox-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; }
-    .approval-list { list-style: none; padding: 0; margin: 0; border: 1px solid #d0d7de; border-radius: 8px; }
-    .approval-list li { padding: 10px 12px; border-bottom: 1px solid #eaeef2; cursor: pointer; }
-    .approval-list li.selected { background: #ddf4ff; }
-    .row-top { display: flex; justify-content: space-between; }
-    .row-sub { font-size: 0.82rem; color: #57606a; margin-top: 4px; }
+    .page-heading h1 { margin: 0; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--line); }
+    .tabs button { padding: 10px 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+    .tabs button.active { border-bottom-color: var(--accent); color: var(--ink); }
+    .inbox-layout { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .approval-list { list-style: none; padding: 0; margin: 0; overflow: hidden; }
+    .approval-list li { border-bottom: 1px solid var(--line); cursor: pointer; }
+    .approval-list button { display: block; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+    .approval-list button:focus-visible { outline-offset: -3px; }
+    .approval-list li.selected { background: var(--tint); box-shadow: inset 4px 0 0 var(--accent); }
+    .row-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+    .row-sub { display: block; font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+    .detail-pane { min-width: 0; }
+    .empty { padding: 32px; border: 2px dashed var(--line); border-radius: var(--radius); color: var(--muted); text-align: center; }
+    @media (max-width: 900px) { .inbox-layout { grid-template-columns: minmax(0, 1fr); } }
   `,
 })
 export class ApprovalsInboxComponent implements OnInit, OnDestroy {

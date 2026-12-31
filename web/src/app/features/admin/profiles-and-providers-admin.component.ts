@@ -33,7 +33,7 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
             Changing the embedding provider requires re-index; dimensions must match {{ embeddingDimensions }}.
           </p>
         }
-        <form class="admin-form" (ngSubmit)="saveProfile()" data-testid="profile-form">
+        <form class="surface admin-form" (ngSubmit)="saveProfile()" data-testid="profile-form">
           <div class="form-row">
             <label>
               Profile Name
@@ -105,11 +105,12 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
             </label>
           </div>
           <div class="action-row">
-            <button type="submit" [disabled]="savingProfile()" data-testid="profile-save-btn">
+            <button type="submit" class="btn primary" [disabled]="savingProfile()" data-testid="profile-save-btn">
               {{ savingProfile() ? 'Saving...' : 'Save Index Profile' }}
             </button>
             <button
               type="button"
+              class="btn"
               [disabled]="bindingProviders() || !profileName.trim()"
               (click)="bindStageProviders()"
               data-testid="profile-bind-providers-btn">
@@ -118,6 +119,7 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
           </div>
         </form>
 
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="Index profiles table">
         <table class="admin-table" data-testid="profiles-table">
           <thead>
             <tr>
@@ -139,17 +141,18 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
                 <td>{{ p.fullTextConfig }}</td>
                 <td>{{ p.targetTokens }} / {{ p.maxTokens }} / {{ p.overlapTokens }}</td>
                 <td>{{ p.embeddingProviderId || '-' }} / {{ p.extractionProviderId || '-' }} / {{ p.ocrProviderId || '-' }}</td>
-                <td><button type="button" (click)="editProfile(p)">Edit</button></td>
+                <td><button type="button" class="btn" (click)="editProfile(p)">Edit</button></td>
               </tr>
             }
           </tbody>
         </table>
+        </div>
       </div>
 
       <div class="sub-block">
         <h2>AI Providers &amp; Models</h2>
         <p class="hint">Secret references point to environment or file names only (reference only: env:NAME or file:NAME). Raw API keys are never stored or returned.</p>
-        <form class="admin-form" (ngSubmit)="saveProvider()" data-testid="provider-form">
+        <form class="surface admin-form" (ngSubmit)="saveProvider()" data-testid="provider-form">
           <div class="form-row">
             <label>
               Provider ID
@@ -245,11 +248,12 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
               Active
             </label>
           </div>
-          <button type="submit" [disabled]="savingProvider()" data-testid="provider-save-btn">
+          <button type="submit" class="btn primary" [disabled]="savingProvider()" data-testid="provider-save-btn">
             {{ savingProvider() ? 'Saving...' : 'Save AI Provider' }}
           </button>
         </form>
 
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="AI providers table">
         <table class="admin-table" data-testid="providers-table">
           <thead>
             <tr>
@@ -292,9 +296,10 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
                 <td>{{ prov.isActive ? 'Yes' : 'No' }}</td>
                 <td>
                   <div class="action-row">
-                    <button type="button" (click)="editProvider(prov)">Edit</button>
+                    <button type="button" class="btn" (click)="editProvider(prov)">Edit</button>
                     <button
                       type="button"
+                      class="btn"
                       [disabled]="testingProviderId() === prov.id"
                       (click)="testConnection(prov.id)"
                       [attr.data-testid]="'provider-test-btn-' + prov.id">
@@ -317,30 +322,11 @@ const SECRET_REF_PATTERN = /^(env|file):[A-Za-z0-9_.\-/]{1,120}$/;
             }
           </tbody>
         </table>
+        </div>
       </div>
     </section>
   `,
-  styles: [`
-    .admin-section { display: flex; flex-direction: column; gap: 1.5rem; }
-    .sub-block { display: flex; flex-direction: column; gap: 0.75rem; }
-    .hint { font-size: 0.85rem; color: #475569; margin: 0; }
-    .admin-form { border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; background: #f8fafc; }
-    .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
-    .form-row label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 500; }
-    .checkbox-label { flex-direction: row !important; align-items: center; align-self: end; }
-    .action-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-    .badge-group { display: flex; gap: 0.25rem; flex-wrap: wrap; }
-    .badge { padding: 0.125rem 0.4rem; border-radius: 4px; background: #e2e8f0; color: #1e293b; font-size: 0.75rem; }
-    .badge-ext { background: #fef3c7; color: #92400e; }
-    .test-result { font-size: 0.78rem; margin-top: 0.25rem; }
-    .test-ok { color: #166534; }
-    .test-failed { color: #991b1b; }
-    .admin-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    .admin-table th, .admin-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
-    .error-banner { padding: 0.5rem 0.75rem; background: #fee2e2; color: #991b1b; border-radius: 4px; }
-    .success-banner { padding: 0.5rem 0.75rem; background: #dcfce7; color: #166534; border-radius: 4px; }
-    .warning-banner { padding: 0.5rem 0.75rem; background: #fef3c7; color: #92400e; border-radius: 4px; }
-  `],
+  styleUrls: ['./admin-section.css'],
 })
 export class ProfilesAndProvidersAdminComponent implements OnInit {
   private readonly adminApi = inject(AdminApiService);

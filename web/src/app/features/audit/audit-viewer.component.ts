@@ -8,9 +8,12 @@ import { AuditEntryDto, AuditService, AuditVerificationDto } from '../../core/au
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <section class="audit-page">
-      <header class="audit-header">
-        <h1>Audit Log</h1>
+    <section class="workspace">
+      <header class="page-heading">
+        <div>
+          <h1>Audit Log</h1>
+          <p>Tamper-evident record of actions, linked by a hash chain.</p>
+        </div>
         @if (verification()) {
           <span
             class="chain-badge"
@@ -23,19 +26,20 @@ import { AuditEntryDto, AuditService, AuditVerificationDto } from '../../core/au
         }
       </header>
 
-      <form class="filters" (ngSubmit)="load()">
-        <input type="text" [(ngModel)]="actor" name="actor" placeholder="Actor principal" data-testid="audit-filter-actor" />
-        <input type="text" [(ngModel)]="actionType" name="actionType" placeholder="Action type" data-testid="audit-filter-action" />
-        <input type="text" [(ngModel)]="tool" name="tool" placeholder="Tool name" data-testid="audit-filter-tool" />
-        <button type="submit" data-testid="audit-filter-apply">Filter</button>
-        <button type="button" (click)="verifyChain()" data-testid="audit-verify-btn">Verify Chain</button>
-        <button type="button" (click)="downloadExport('csv')" data-testid="audit-export-csv">Export CSV</button>
-        <button type="button" (click)="downloadExport('json')" data-testid="audit-export-json">Export JSON</button>
+      <form class="surface filters" (ngSubmit)="load()">
+        <input type="text" [(ngModel)]="actor" name="actor" placeholder="Actor principal" aria-label="Actor principal" data-testid="audit-filter-actor" />
+        <input type="text" [(ngModel)]="actionType" name="actionType" placeholder="Action type" aria-label="Action type" data-testid="audit-filter-action" />
+        <input type="text" [(ngModel)]="tool" name="tool" placeholder="Tool name" aria-label="Tool name" data-testid="audit-filter-tool" />
+        <button type="submit" class="btn primary" data-testid="audit-filter-apply">Filter</button>
+        <button type="button" class="btn" (click)="verifyChain()" data-testid="audit-verify-btn">Verify Chain</button>
+        <button type="button" class="btn" (click)="downloadExport('csv')" data-testid="audit-export-csv">Export CSV</button>
+        <button type="button" class="btn" (click)="downloadExport('json')" data-testid="audit-export-json">Export JSON</button>
       </form>
 
       @if (loading()) {
         <p>Loading audit entries...</p>
       } @else {
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="Audit entries">
         <table class="audit-table" data-testid="audit-table">
           <thead>
             <tr>
@@ -60,20 +64,19 @@ import { AuditEntryDto, AuditService, AuditVerificationDto } from '../../core/au
             }
           </tbody>
         </table>
+        </div>
       }
     </section>
   `,
   styles: [`
-    .audit-page { padding: 1.5rem; }
-    .audit-header { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
-    .chain-badge { padding: 0.25rem 0.6rem; border-radius: 4px; font-size: 0.85rem; font-weight: 600; }
-    .chain-badge.valid { background: #dcfce7; color: #166534; }
-    .chain-badge.expired { background: #fef9c3; color: #854d0e; }
-    .chain-badge.broken { background: #fee2e2; color: #991b1b; }
-    .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
-    .audit-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    .audit-table th, .audit-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
-    .hash-cell { font-family: monospace; }
+    .chain-badge { padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; }
+    .chain-badge.valid { background: #e1f5e8; color: #12602f; }
+    .chain-badge.expired { background: #fff3d1; color: #744500; }
+    .chain-badge.broken { background: #fde8ea; color: #8b1522; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; margin-bottom: 16px; }
+    .filters input { flex: 1 1 170px; min-width: 0; }
+    td { min-width: 100px; overflow-wrap: anywhere; }
+    .hash-cell { font-family: ui-monospace, monospace; white-space: nowrap; }
   `],
 })
 export class AuditViewerComponent implements OnInit {

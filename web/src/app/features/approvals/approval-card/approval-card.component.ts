@@ -81,10 +81,10 @@ import { I18nService } from '../../../core/i18n/i18n.service';
               <input type="text" [(ngModel)]="decisionNoteDraft" />
             </label>
             <div class="actions">
-              <button type="button" [disabled]="busy()" (click)="submitEditAndApprove()">
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="submitEditAndApprove()">
                 {{ i18n.t('approvals.submitEdit') }}
               </button>
-              <button type="button" class="secondary" [disabled]="busy()" (click)="editing.set(false)">
+              <button type="button" class="btn secondary" [disabled]="busy()" (click)="editing.set(false)">
                 {{ i18n.t('chat.cancel') }}
               </button>
             </div>
@@ -99,24 +99,24 @@ import { I18nService } from '../../../core/i18n/i18n.service';
           </div>
           <div class="actions">
             @if (status() === 'Pending') {
-              <button type="button" [disabled]="busy()" (click)="approve()">
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="approve()">
                 {{ i18n.t('approvals.approve') }}
               </button>
-              <button type="button" class="secondary" [disabled]="busy()" (click)="startEdit()">
+              <button type="button" class="btn secondary" [disabled]="busy()" (click)="startEdit()">
                 {{ i18n.t('approvals.editAndApprove') }}
               </button>
-              <button type="button" class="danger" [disabled]="busy()" (click)="reject()">
+              <button type="button" class="btn danger" [disabled]="busy()" (click)="reject()">
                 {{ i18n.t('approvals.reject') }}
               </button>
             } @else if (status() === 'ReconfirmationRequired') {
-              <button type="button" [disabled]="busy()" (click)="confirm()">
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="confirm()">
                 {{ i18n.t('approvals.confirm') }}
               </button>
-              <button type="button" class="danger" [disabled]="busy()" (click)="reject()">
+              <button type="button" class="btn danger" [disabled]="busy()" (click)="reject()">
                 {{ i18n.t('approvals.reject') }}
               </button>
             } @else if (status() === 'AwaitingReauthorization') {
-              <button type="button" [disabled]="busy()" (click)="reauthorizeAndRetry()">
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="reauthorizeAndRetry()">
                 {{ i18n.t('approvals.reauthorizeAndRetry') }}
               </button>
             }
@@ -129,95 +129,80 @@ import { I18nService } from '../../../core/i18n/i18n.service';
   `,
   styles: `
     .approval-card {
-      border: 1px solid #d0d7de;
-      border-radius: 8px;
-      padding: 12px;
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--accent);
+      border-radius: var(--radius);
+      padding: 16px;
       margin: 8px 0;
-      background: #f6f8fa;
+      background: var(--paper);
+      box-shadow: var(--shadow);
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .approval-header {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      margin-bottom: 6px;
+      margin-bottom: 8px;
     }
     .target-badge, .etag-badge, .status-pill {
       display: inline-block;
-      padding: 2px 8px;
-      border-radius: 12px;
-      font-size: 0.78rem;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
       margin-left: 6px;
-      background: #eaeef2;
+      background: var(--tint);
     }
-    .status-pill[data-status='Executed'] { background: #dafbe1; color: #116329; }
+    .status-pill { font-weight: 700; }
+    .status-pill[data-status='Executed'] { background: #e1f5e8; color: #12602f; }
     .status-pill[data-status='Rejected'],
     .status-pill[data-status='Expired'],
-    .status-pill[data-status='Failed'] { background: #ffebe9; color: #82071e; }
+    .status-pill[data-status='Failed'] { background: #fde8ea; color: #8b1522; }
     .status-pill[data-status='ReconfirmationRequired'],
-    .status-pill[data-status='AwaitingReauthorization'] { background: #fff8c5; color: #6f4e00; }
+    .status-pill[data-status='AwaitingReauthorization'] { background: #fff3d1; color: #744500; }
     .meta-row {
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
       font-size: 0.82rem;
-      color: #57606a;
-      margin-bottom: 8px;
+      color: var(--muted);
+      margin-bottom: 10px;
     }
     .diff-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-      margin-bottom: 8px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
     }
+    .diff-pane { min-width: 0; }
     .diff-pane pre, .execution-result pre {
-      background: #ffffff;
-      border: 1px solid #d0d7de;
-      border-radius: 6px;
-      padding: 8px;
+      background: var(--wash);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
       font-size: 0.78rem;
-      overflow-x: auto;
+      max-height: 320px;
+      overflow: auto;
       margin: 4px 0 0;
     }
-    .diff-label { font-size: 0.75rem; font-weight: 600; color: #57606a; }
-    .notice-banner {
-      background: #fff8c5;
-      border: 1px solid #d4a72c;
-      padding: 8px;
-      border-radius: 6px;
-      margin-bottom: 8px;
+    .diff-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+    .notice-banner, .error-banner {
+      padding: 10px 14px;
+      border-left: 4px solid;
+      border-radius: 8px;
+      margin-bottom: 10px;
       font-size: 0.85rem;
     }
-    .error-banner {
-      background: #ffebe9;
-      border: 1px solid #cf222e;
-      color: #82071e;
-      padding: 8px;
-      border-radius: 6px;
-      margin-bottom: 8px;
-      font-size: 0.85rem;
-    }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-    .actions button {
-      padding: 6px 12px;
-      border-radius: 6px;
-      border: 1px solid #1f883d;
-      background: #1f883d;
-      color: #fff;
-      cursor: pointer;
-    }
-    .actions button.secondary { background: #ffffff; color: #24292f; border-color: #d0d7de; }
-    .actions button.danger { background: #cf222e; border-color: #cf222e; }
-    .actions button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .notice-banner { background: #fff3d1; color: #744500; }
+    .error-banner { background: #fde8ea; color: #8b1522; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .edit-box textarea, .edit-box input, .note-row input {
       width: 100%;
-      box-sizing: border-box;
-      padding: 6px;
-      border: 1px solid #d0d7de;
-      border-radius: 6px;
       margin-top: 4px;
     }
-    .sod-hint { font-size: 0.8rem; color: #57606a; font-style: italic; }
+    .sod-hint { font-size: 0.8rem; color: var(--muted); font-style: italic; }
   `,
 })
 export class ApprovalCardComponent implements OnInit, OnDestroy {
