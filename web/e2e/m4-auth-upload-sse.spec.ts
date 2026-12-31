@@ -62,6 +62,8 @@ test('M4: authenticated OIDC login, upload smoke, and SSE Bearer header', async 
   await menu.press('Enter');
   await page.locator('nav a[href="/library"]').click();
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await expect(menu).toBeFocused();
+  await expect(page.locator('.current-page')).toHaveText('Library');
   await expect(page.locator('app-document-upload')).toBeVisible();
   const fileInput = page.locator('app-document-upload input[type="file"]');
   await page.getByRole('button', { name: 'Refresh' }).focus();

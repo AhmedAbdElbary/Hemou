@@ -1,5 +1,5 @@
 <div class="chat-shell" [class.history-open]="historyOpen()">
-  <button class="history-toggle" type="button" aria-controls="history"
+  <button #historyToggle class="history-toggle" type="button" aria-controls="history"
     [attr.aria-expanded]="historyOpen()" (click)="historyOpen.set(!historyOpen())">
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
       <rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/>
@@ -11,8 +11,8 @@
     [attr.inert]="activeCitation() ? '' : null"
     [conversations]="conversations()"
     [activeId]="conversationId()"
-    (newChat)="newChat()"
-    (selectConversation)="selectConversation($event)"
+    (newChat)="newChat(); historyToggle.focus()"
+    (selectConversation)="selectConversation($event); historyToggle.focus()"
     (renameConversation)="renameConversation($event)"
     (deleteConversation)="deleteConversation($event)" />
 

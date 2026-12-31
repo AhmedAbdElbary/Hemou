@@ -17,7 +17,8 @@
         <path d="M29 29h-8V17l-10 5v-8l18-9Z" fill="#60907b"/>
         <path d="M11 14l10-5v8l-10 5Z" fill="var(--ink)"/>
       </svg>
-      {{ i18n.t('app.title') }}
+      <span class="brand-name">{{ i18n.t('app.title') }}</span>
+      <span class="current-page">{{ currentPage() }}</span>
     </span>
     <nav #nav aria-label="Primary navigation" [class.expanded]="menuOpen()"
       (keydown.escape)="closeMenu(menu, more)"
@@ -29,15 +30,15 @@
         @if (auth.isAuthenticated()) {
           <span class="mobile-user">{{ i18n.t('auth.signedInAs') }} {{ auth.displayName() }}</span>
         }
-        <a routerLink="/" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: true }" (click)="menuOpen.set(false)">{{ i18n.t('nav.chat') }}</a>
+        <a routerLink="/" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: true }" (click)="closeMenu(menu, more)">{{ i18n.t('nav.chat') }}</a>
         @for (link of primaryLinks; track link) {
-          <a [routerLink]="'/' + link" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="menuOpen.set(false)">{{ i18n.t('nav.' + link) }}</a>
+          <a [routerLink]="'/' + link" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="closeMenu(menu, more)">{{ i18n.t('nav.' + link) }}</a>
         }
         <button #more type="button" class="more" aria-controls="secondary"
           [attr.aria-expanded]="menuOpen()" (click)="menuOpen.set(!menuOpen())">{{ i18n.t('nav.more') }}</button>
         <div id="secondary">
           @for (link of secondaryLinks(); track link) {
-            <a [routerLink]="'/' + link" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="menuOpen.set(false)">{{ i18n.t('nav.' + link) }}</a>
+            <a [routerLink]="'/' + link" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="closeMenu(menu, more)">{{ i18n.t('nav.' + link) }}</a>
           }
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { environment } from '../environments/environment';
 import { AuthService } from './core/auth/auth.service';
 import { I18nService } from './core/i18n/i18n.service';
@@ -19,6 +19,12 @@ export class App {
   protected readonly nightMode = signal(false);
   private readonly themeKey = 'hemou.theme';
   private stopFollowing?: () => void;
+  private readonly router = inject(Router);
+
+  protected readonly currentPage = computed(() => {
+    const path = this.router.lastSuccessfulNavigation()?.finalUrl?.root.children['primary']?.segments[0]?.path;
+    return this.i18n.t(path === 'workflows' ? 'approvals.workflowTitle' : `nav.${path || 'chat'}`);
+  });
 
   protected readonly primaryLinks = ['library', 'code', 'contracts', 'impact'];
   protected readonly secondaryLinks = computed(() => {

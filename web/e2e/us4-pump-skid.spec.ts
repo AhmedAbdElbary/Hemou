@@ -44,6 +44,9 @@ test('US-4: filters document library by Drawing type and pump skid P-101', async
 
   await page.route('**/api/knowledge/documents**', async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/doc-p101-1/preview')) {
+      return route.fulfill({ json: { ...allDocs[0], previewKind: 'text', textContent: 'Drawing revision C' } });
+    }
     if (url.pathname.endsWith('/doc-p101-1')) {
       return route.fulfill({ json: {
         ...allDocs[0], isCurrentRevision: true, extractedFields: [], revisionHistory: [],
@@ -94,5 +97,10 @@ test('US-4: filters document library by Drawing type and pump skid P-101', async
   await title.press('Enter');
   await expect(title).toHaveAttribute('aria-current', 'true');
   await expect(page.getByRole('heading', { name: allDocs[0].title })).toBeVisible();
+  const preview = page.getByRole('button', { name: 'Preview', exact: true });
+  await preview.press('Enter');
+  await expect(page.getByRole('dialog')).toContainText('Drawing revision C');
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeFocused();
   expect(await page.locator('.shell-main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

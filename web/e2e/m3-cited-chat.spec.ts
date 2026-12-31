@@ -216,6 +216,9 @@ test('phone: edit a starter question, retain filters and draft across history, t
   }));
   await page.goto('/');
   const composer = page.getByLabel('Message', { exact: true });
+  await page.getByRole('button', { name: 'History' }).click();
+  await page.getByRole('button', { name: 'New chat' }).press('Enter');
+  await expect(page.getByRole('button', { name: 'History' })).toBeFocused();
   await page.getByRole('button', { name: /What changed in drawing/ }).click();
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue(/1234-ME-DWG-001/);

@@ -69,7 +69,7 @@ nav button::after {
   margin-left: 10px;
 }
 nav.expanded button::after { transform: rotate(225deg); }
-.top-nav .menu, #secondary, .mobile-user { display: none; }
+.top-nav .menu, #secondary, .mobile-user, .current-page { display: none; }
 .top-nav .theme-toggle { display: grid; place-items: center; padding: 0; flex: 0 0 40px; height: 40px; }
 .top-nav .auth-btn { border: 1px solid var(--outline); color: var(--accent); }
 .top-nav button:hover, nav a:hover { background: var(--wash); }
@@ -119,6 +119,14 @@ nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
   .expanded #secondary { display: contents; }
   nav { order: -1; margin: 0; }
   .brand { margin-right: auto; }
+  .current-page {
+    display: block;
+    letter-spacing: normal;
+    font-size: .9375rem;
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .brand-name { display: none; }
 }
 @media (max-width: 540px) {
   .user-badge { display: none; }
