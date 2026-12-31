@@ -25,7 +25,7 @@ const GRAPH_STYLE: StylesheetJson = [
   { selector: 'node[kind = "Service"]', style: { shape: 'round-rectangle', 'background-color': '#deeee6' } },
   { selector: 'node[kind = "EventMessage"], node[kind = "Schema"]', style: { shape: 'diamond' } },
   { selector: 'node[kind = "DataStore"]', style: { shape: 'barrel' } },
-  { selector: 'node[?start]', style: { 'border-width': 4, 'border-color': '#12213b' } },
+  { selector: 'node[?start]', style: { 'border-width': 4 } },
   { selector: '[provenance = "inferred"]', style: { 'border-style': 'dashed', 'line-style': 'dashed' } },
   { selector: '[provenance = "unresolved"]', style: { 'border-style': 'dotted', 'line-style': 'dotted', 'border-color': '#b45309' } },
   {
@@ -38,7 +38,6 @@ const GRAPH_STYLE: StylesheetJson = [
       'target-arrow-shape': 'triangle',
       'line-color': '#64748b',
       'target-arrow-color': '#64748b',
-      'text-background-color': '#ffffff',
       'text-background-opacity': 1,
     },
   },
@@ -76,13 +75,26 @@ export class ImpactGraphRenderer {
         },
       })),
     ];
+    const graphStyle = (): StylesheetJson => {
+      const theme = getComputedStyle(container);
+      return [
+        ...GRAPH_STYLE,
+        { selector: 'node, edge', style: {
+          color: theme.color,
+          'text-background-color': theme.getPropertyValue('--wash').trim(),
+        } },
+        { selector: 'node[?start]', style: { 'border-color': theme.color } },
+      ];
+    };
     const cy: Core = cytoscape({
       container,
       elements,
-      style: GRAPH_STYLE,
+      style: graphStyle(),
       layout: { name: 'breadthfirst', directed: true, padding: 16, spacingFactor: 1.1 },
     });
     cy.on('tap', 'edge', (evt) => onEdgeSelected(evt.target.id()));
+    const themeObserver = new MutationObserver(() => cy.style(graphStyle()));
+    themeObserver.observe(document.documentElement, { attributeFilter: ['data-theme'] });
     // Cytoscape resizes the canvas but leaves its origin at the old screen coordinates.
     let width = cy.width();
     let height = cy.height();
@@ -103,6 +115,11 @@ export class ImpactGraphRenderer {
       width = nextWidth;
       height = nextHeight;
     });
-    return { destroy: () => cy.destroy() };
+    return {
+      destroy: () => {
+        themeObserver.disconnect();
+        cy.destroy();
+      },
+    };
   }
 }

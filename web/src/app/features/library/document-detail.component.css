@@ -27,8 +27,8 @@
 
 .badge.current,
 .conf-high {
-  background: #e1f5e8;
-  color: #12602f;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 .pill,
@@ -41,13 +41,13 @@
 }
 
 .conf-med {
-  background: #fff3d1;
-  color: #744500;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 
 .conf-low,
 .pill.pii {
-  background: #fde8ea;
+  background: var(--danger-bg);
   color: var(--danger);
 }
 

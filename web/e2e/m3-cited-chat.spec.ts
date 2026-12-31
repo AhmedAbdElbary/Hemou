@@ -4,6 +4,30 @@ function sseBody(events: Array<{ type: string; data: Record<string, unknown> }>)
   return events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e.data)}\n\n`).join('');
 }
 
+test('night mode follows the device until a choice is made and survives reload', async ({ page }) => {
+  await page.route('**/api/chat/conversations', route => route.fulfill({ json: [] }));
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  const toggle = page.getByRole('button', { name: 'Night mode' });
+  const workspace = page.locator('.chat-shell');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(workspace).toHaveCSS('color-scheme', 'dark');
+  const nightSurface = await workspace.evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(workspace).not.toHaveCSS('background-color', nightSurface);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(toggle).toBeInViewport();
+  await toggle.press('Space');
+  await expect(workspace).toHaveCSS('background-color', nightSurface);
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(workspace).toHaveCSS('background-color', nightSurface);
+  await toggle.click();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(workspace).toHaveCSS('color-scheme', 'light');
+});
+
 test('US-1, US-2, US-3: cited chat answers and source preview drawer with stubbed backend', async ({ page }) => {
   await page.route('**/api/chat/conversations', async (route) => {
     await route.fulfill({ json: [] });

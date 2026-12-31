@@ -88,14 +88,14 @@
 .kind-badge,
 .prov-badge {
   padding: 1px 7px;
-  border: 1px solid #8292ab;
+  border: 1px solid var(--outline);
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 600;
 }
 
 .prov-badge[data-provenance='declared'] {
-  background: #e1f5e8;
+  background: var(--success-bg);
 }
 
 .prov-badge[data-provenance='inferred'] {
@@ -105,7 +105,7 @@
 
 .prov-badge[data-provenance='unresolved'] {
   border-style: dotted;
-  background: #fff3d1;
+  background: var(--warning-bg);
 }
 
 .truncation-banner,
@@ -113,15 +113,15 @@
   padding: 8px 12px;
   border-left: 4px solid #b26b00;
   border-radius: 8px;
-  background: #fff8e6;
+  background: var(--warning-bg);
 }
 
 .error-banner {
   padding: 8px 12px;
   border-left: 4px solid var(--danger);
   border-radius: 8px;
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .graph-canvas {

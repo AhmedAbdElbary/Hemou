@@ -88,20 +88,20 @@ tbody tr.selected .title-cell {
 }
 
 [data-status='Indexed'] {
-  background: #e1f5e8;
-  color: #12602f;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 [data-status='Failed'],
 [data-status='Unsupported'] {
-  background: #fde8ea;
+  background: var(--danger-bg);
   color: var(--danger);
 }
 
 [data-status='NeedsReview'],
 [data-status='NeedsOcr'] {
-  background: #fff3d1;
-  color: #744500;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 
 .pagination {
@@ -122,6 +122,6 @@ tbody tr.selected .title-cell {
   padding: 10px 14px;
   border-left: 4px solid var(--danger);
   border-radius: 8px;
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }

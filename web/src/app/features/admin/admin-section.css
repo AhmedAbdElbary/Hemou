@@ -23,6 +23,7 @@ h2 {
 
 .form-row {
   display: grid;
+  align-items: end;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 12px;
   margin-bottom: 12px;
@@ -78,18 +79,18 @@ td {
 }
 
 .dead-letter {
-  background: #fff4f5;
+  background: var(--danger-bg);
 }
 
 .status-badge.dead {
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .status-badge.failed,
 .badge-ext {
-  background: #fff3d1;
-  color: #744500;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 
 .test-result {
@@ -98,7 +99,7 @@ td {
 }
 
 .test-ok {
-  color: #12602f;
+  color: var(--success);
 }
 
 .test-failed {
@@ -115,16 +116,16 @@ td {
 }
 
 .error-banner {
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .success-banner {
-  background: #e1f5e8;
-  color: #12602f;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 .warning-banner {
-  background: #fff3d1;
-  color: #744500;
+  background: var(--warning-bg);
+  color: var(--warning);
 }

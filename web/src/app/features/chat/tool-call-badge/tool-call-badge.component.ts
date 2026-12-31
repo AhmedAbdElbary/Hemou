@@ -28,15 +28,15 @@ import { I18nService } from '../../../core/i18n/i18n.service';
       gap: 0.4rem;
       padding: 0.25rem 0.6rem;
       border-radius: 999px;
-      background: #e8f1ff;
-      color: #164488;
+      background: var(--tint);
+      color: var(--accent);
       font-size: 0.8rem;
-      border: 1px solid #b6d4fe;
+      border: 1px solid var(--line);
     }
     .tool-call-badge.failed {
-      background: #fdecea;
-      color: #842029;
-      border-color: #f5c2c7;
+      background: var(--danger-bg);
+      color: var(--danger);
+      border-color: var(--danger);
     }
     .tool-name {
       font-weight: 600;

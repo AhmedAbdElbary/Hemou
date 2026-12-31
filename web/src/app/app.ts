@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { environment } from '../environments/environment';
 import { AuthService } from './core/auth/auth.service';
@@ -16,6 +16,9 @@ export class App {
   protected readonly isDemoMode = environment.demoMode;
   protected readonly demoBannerDismissed = signal(false);
   protected readonly menuOpen = signal(false);
+  protected readonly nightMode = signal(false);
+  private readonly themeKey = 'hemou.theme';
+  private stopFollowing?: () => void;
 
   protected readonly primaryLinks = ['library', 'code', 'contracts', 'impact'];
   protected readonly secondaryLinks = computed(() => {
@@ -25,6 +28,43 @@ export class App {
     if (this.auth.hasAnyRole(['Admin'])) links.push('jobs', 'admin', 'audit', 'evaluation');
     return links;
   });
+
+  constructor() {
+    const system = window.matchMedia?.('(prefers-color-scheme: dark)');
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(this.themeKey);
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+      console.warn('Cannot read the saved Hemou theme.', error);
+    }
+    if (saved === 'dark' || saved === 'light') {
+      this.applyTheme(saved === 'dark');
+    } else {
+      this.applyTheme(system?.matches ?? false);
+      const followSystem = (event: MediaQueryListEvent) => this.applyTheme(event.matches);
+      system?.addEventListener('change', followSystem);
+      const stopFollowing = () => system?.removeEventListener('change', followSystem);
+      inject(DestroyRef).onDestroy(stopFollowing);
+      this.stopFollowing = stopFollowing;
+    }
+  }
+
+  protected toggleTheme(): void {
+    this.stopFollowing?.();
+    this.applyTheme(!this.nightMode());
+    try {
+      localStorage.setItem(this.themeKey, this.nightMode() ? 'dark' : 'light');
+    } catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+      console.warn('Cannot save the Hemou theme in this browser.', error);
+    }
+  }
+
+  private applyTheme(dark: boolean): void {
+    this.nightMode.set(dark);
+    document.documentElement.dataset['theme'] = dark ? 'dark' : 'light';
+  }
 
   protected dismissDemoBanner(): void {
     this.demoBannerDismissed.set(true);

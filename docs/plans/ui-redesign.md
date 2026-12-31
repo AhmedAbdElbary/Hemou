@@ -48,7 +48,9 @@ Each step is a separate, reviewable commit on the same PR. Paths below are relat
 - **Documents:** In `library/document-upload/document-upload.component.ts`, make the file chooser keyboard reachable with visible focus while retaining the native file input and drag/drop. Verify keyboard activation as well as the existing `m4` upload flow. Document selection must not fire when downloading.
 - **Explorers and admin:** Give both impact tables local scroll regions. Verify the graph remains usable after resizing without resetting user zoom or selection. Expose the active admin section to assistive technology, not just through color.
 
-Keep existing identifiers, route guards, service calls, keyboard shortcuts, streaming announcements, redaction, sanitization and permissions intact. Do not change backend code, API contracts, schemas, workflow rules, authentication, demo data or build budgets. Dark mode and new product features are not part of this pass.
+Keep existing identifiers, route guards, service calls, keyboard shortcuts, streaming announcements, redaction, sanitization and permissions intact. Do not change backend code, API contracts, schemas, workflow rules, authentication, demo data or build budgets.
+
+**Night mode (requested after approval):** Add a keyboard-accessible app-bar toggle, initially follow the device preference and remember explicit choices locally. Use dark surfaces and muted accents across the same five areas, keeping original document content intact. Exercise switching, reload and responsive layout in Playwright.
 
 ## Acceptance and evidence
 

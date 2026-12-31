@@ -28,7 +28,7 @@ button:hover, .filter-toggle[aria-expanded="true"] {
   background: var(--tint);
 }
 .scope-chip.active { background: var(--tint); border-color: var(--accent); color: var(--accent); }
-.filter-toggle { border-color: var(--outline); background: white; }
+.filter-toggle { border-color: var(--outline); background: var(--paper); }
 #chat-filters:not([hidden]) { gap: 16px; margin-top: 14px; }
 label { max-width: 100%; }
 input, select { color: var(--ink); }

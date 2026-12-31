@@ -109,8 +109,8 @@ export type AdminTab = 'sources' | 'jobs' | 'formats-types' | 'profiles-provider
     .admin-tabs button.active { border-bottom-color: var(--accent); color: var(--ink); }
     .admin-content { min-width: 0; }
     .error-banner, .success-banner { margin: 0; padding: 10px 14px; border-left: 4px solid; border-radius: 8px; }
-    .error-banner { background: #fde8ea; color: #8b1522; }
-    .success-banner { background: #e1f5e8; color: #12602f; }
+    .error-banner { background: var(--danger-bg); color: var(--danger); }
+    .success-banner { background: var(--success-bg); color: var(--success); }
   `],
 })
 export class AdminDashboardComponent {

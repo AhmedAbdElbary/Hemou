@@ -70,9 +70,9 @@ import { AuditEntryDto, AuditService, AuditVerificationDto } from '../../core/au
   `,
   styles: [`
     .chain-badge { padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; }
-    .chain-badge.valid { background: #e1f5e8; color: #12602f; }
-    .chain-badge.expired { background: #fff3d1; color: #744500; }
-    .chain-badge.broken { background: #fde8ea; color: #8b1522; }
+    .chain-badge.valid { background: var(--success-bg); color: var(--success); }
+    .chain-badge.expired { background: var(--warning-bg); color: var(--warning); }
+    .chain-badge.broken { background: var(--danger-bg); color: var(--danger); }
     .filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; margin-bottom: 16px; }
     .filters input { flex: 1 1 170px; min-width: 0; }
     td { min-width: 100px; overflow-wrap: anywhere; }

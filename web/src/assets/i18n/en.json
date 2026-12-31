@@ -1,6 +1,7 @@
 {
   "app": {
     "title": "Hemou",
+    "nightMode": "Night mode",
     "demo": "Interactive demo",
     "demoHint": "Exploring synthetic data in your browser.",
     "repository": "View on GitHub"

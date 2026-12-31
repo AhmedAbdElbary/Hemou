@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --ink: #202522;
   --muted: #535e59;
   --line: #dce2dc;
@@ -6,10 +7,38 @@
   --paper: #fff;
   --wash: #f6f7f3;
   --accent: #246151;
+  --on-accent: #fff;
+  --accent-hover: #174b3e;
   --tint: #deeee6;
   --danger: #b42332;
+  --danger-bg: #fde8ea;
+  --warning: #744500;
+  --warning-bg: #fff3d1;
+  --success: #12602f;
+  --success-bg: #e1f5e8;
   --radius: 18px;
   --shadow: 0 1px 2px #2025220a;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e4e9e5;
+  --muted: #b3bdb7;
+  --line: #39433f;
+  --outline: #83928a;
+  --paper: #1b211f;
+  --wash: #121715;
+  --accent: #a2d6be;
+  --on-accent: #10392d;
+  --accent-hover: #bde6d2;
+  --tint: #293f36;
+  --danger: #ffb3b6;
+  --danger-bg: #482529;
+  --warning: #f3d297;
+  --warning-bg: #41331d;
+  --success: #b1dfbb;
+  --success-bg: #203e2c;
+  --shadow: none;
 }
 
 *, *::before, *::after {
@@ -30,7 +59,7 @@ button, input, select, textarea {
 }
 
 :where(input:not([type="checkbox"], [type="radio"]), select, textarea, button) {
-  background: white;
+  background: var(--paper);
   border: 1px solid var(--outline);
   border-radius: 8px;
   padding: 7px 12px;
@@ -39,13 +68,13 @@ button, input, select, textarea {
 
 :where(button:not(:disabled), select, summary) { cursor: pointer; }
 :where(button:disabled) { opacity: .55; cursor: not-allowed; }
-::placeholder { color: #616b65; opacity: 1; }
+::placeholder { color: var(--muted); opacity: 1; }
 :where(a) { color: var(--accent); text-underline-offset: 3px; }
 :where(h1, h2, h3) { line-height: 1.25; letter-spacing: -.025em; }
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
-  box-shadow: 0 0 0 2px white;
+  box-shadow: 0 0 0 2px var(--paper);
 }
 
 .sr-only {
@@ -98,6 +127,7 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 .table-scroll tbody tr:hover { background: var(--wash); }
+.table-scroll .btn { white-space: nowrap; max-width: none; padding: 6px 14px; }
 
 .btn {
   display: inline-flex;
@@ -114,10 +144,10 @@ button, input, select, textarea {
   text-decoration: none;
 }
 .btn:hover:not(:disabled) { background: var(--tint); border-color: var(--accent); }
-.btn.primary { background: var(--accent); color: white; border-color: transparent; }
-.btn.primary:hover:not(:disabled) { background: #174b3e; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn.danger { color: var(--danger); border-color: var(--danger); }
-.btn.danger:hover:not(:disabled) { background: #fff1f2; border-color: var(--danger); }
+.btn.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger); }
 .badge {
   display: inline-block;
   color: var(--accent);

@@ -3,7 +3,7 @@
   display: flex;
   height: 100%;
   min-height: 340px;
-  background: white;
+  background: var(--paper);
 }
 .history-toggle { display: none; }
 .chat {
@@ -51,11 +51,11 @@
 .text:not(.markdown-body) { white-space: pre-wrap; }
 .message.error, .redacted-banner {
   padding: 12px;
-  background: #fff1f2;
+  background: var(--danger-bg);
   color: var(--danger);
   border-radius: 10px;
 }
-.redacted-banner { background: #fff5de; color: #804300; }
+.redacted-banner { background: var(--warning-bg); color: var(--warning); }
 .pending, .stopped, .hint { font-size: .8125rem; color: var(--muted); }
 .impact-link { display: inline-block; margin-top: 12px; font-size: .875rem; font-weight: 600; }
 

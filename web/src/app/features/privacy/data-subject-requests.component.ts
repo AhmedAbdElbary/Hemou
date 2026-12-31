@@ -293,22 +293,22 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
     .field-row input { width: 100%; min-width: 0; }
     .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
     .actions-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .confirm-box { margin-top: 16px; padding: 16px; border: 1px solid var(--danger); background: #fff4f5; border-radius: 10px; }
-    .confirm-box h3 { margin: 0 0 8px; font-size: 1rem; color: #8b1522; }
+    .confirm-box { margin-top: 16px; padding: 16px; border: 1px solid var(--danger); background: var(--danger-bg); border-radius: 10px; }
+    .confirm-box h3 { margin: 0 0 8px; font-size: 1rem; color: var(--danger); }
     .scope-list { margin: 0 0 12px; padding-left: 20px; font-size: 0.88rem; }
     .scope-list li { margin-bottom: 4px; }
     .status-banner, .error-banner { margin: 0; padding: 10px 14px; border-left: 4px solid; border-radius: 8px; font-size: 0.9rem; }
-    .status-banner { background: #e1f5e8; color: #12602f; }
-    .error-banner { background: #fde8ea; color: #8b1522; }
+    .status-banner { background: var(--success-bg); color: var(--success); }
+    .error-banner { background: var(--danger-bg); color: var(--danger); }
     .list-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
     .list-header h2 { margin: 0; }
-    .inprogress-hint { font-size: 0.85rem; color: #744500; background: #fff3d1; padding: 4px 10px; border-radius: 6px; }
+    .inprogress-hint { font-size: 0.85rem; color: var(--warning); background: var(--warning-bg); padding: 4px 10px; border-radius: 6px; }
     td { vertical-align: top; min-width: 100px; }
     .status-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
     .status-badge.pending { background: var(--tint); }
-    .status-badge.inprogress { background: #fff3d1; color: #744500; }
-    .status-badge.completed { background: #e1f5e8; color: #12602f; }
-    .status-badge.failed { background: #fde8ea; color: #8b1522; }
+    .status-badge.inprogress { background: var(--warning-bg); color: var(--warning); }
+    .status-badge.completed { background: var(--success-bg); color: var(--success); }
+    .status-badge.failed { background: var(--danger-bg); color: var(--danger); }
     .failure-reason { margin-top: 4px; font-size: 0.8rem; color: var(--danger); }
     .sub-meta { font-size: 0.8rem; color: var(--muted); }
     .steps-list { margin: 0; padding-left: 18px; font-size: 0.82rem; }

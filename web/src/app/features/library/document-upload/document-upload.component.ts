@@ -86,7 +86,7 @@ export interface UploadJobProgress {
       display: inline-block;
       padding: 8px 16px;
       background: var(--accent);
-      color: #fff;
+      color: var(--on-accent);
       border-radius: 99px;
       font-weight: 600;
       cursor: pointer;

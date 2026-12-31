@@ -24,7 +24,7 @@
   padding: 5px;
   text-decoration: underline;
 }
-.relogin-banner { background: #fff2d5; color: #804300; }
+.relogin-banner { background: var(--warning-bg); color: var(--warning); }
 
 .top-nav {
   display: flex;
@@ -70,11 +70,12 @@ nav button::after {
 }
 nav.expanded button::after { transform: rotate(225deg); }
 .top-nav .menu, #secondary, .mobile-user { display: none; }
+.top-nav .theme-toggle { display: grid; place-items: center; padding: 0; flex: 0 0 40px; height: 40px; }
 .top-nav .auth-btn { border: 1px solid var(--outline); color: var(--accent); }
 .top-nav button:hover, nav a:hover { background: var(--wash); }
 nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
   background: var(--tint);
-  color: #174b3e;
+  color: var(--accent);
   font-weight: 700;
 }
 .user-badge { overflow: hidden; text-overflow: ellipsis; }
@@ -123,4 +124,7 @@ nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
   .top-nav { padding: 9px; gap: 6px; }
   .brand { font-size: 1.1rem; gap: 5px; margin-inline: auto; }
   .top-nav button { padding-inline: 9px; }
+}
+@media (max-width: 359px) {
+  .brand svg { display: none; }
 }

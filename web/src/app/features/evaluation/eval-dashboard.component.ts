@@ -104,13 +104,13 @@ import { EvalComparisonDto, EvalRunSummaryDto, EvaluationService } from '../../c
     </section>
   `,
   styles: [`
-    .regressed { background: #fff4f5; }
+    .regressed { background: var(--danger-bg); }
     .metric-chips { min-width: 260px; }
     .metric-chip { display: inline-block; margin: 0 4px 4px 0; padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; }
-    .metric-chip.passed { background: #e1f5e8; color: #12602f; }
-    .metric-chip.failed { background: #fde8ea; color: #8b1522; }
+    .metric-chip.passed { background: var(--success-bg); color: var(--success); }
+    .metric-chip.failed { background: var(--danger-bg); color: var(--danger); }
     .metric-chip.unmeasured { background: var(--tint); color: var(--muted); }
-    .metric-chip.diagnostic { background: #fff3d1; color: #744500; }
+    .metric-chip.diagnostic { background: var(--warning-bg); color: var(--warning); }
     .compare-controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; margin-top: 16px; }
     .compare-controls select { flex: 1 1 220px; min-width: 0; max-width: 100%; }
     .comparison-panel { margin-top: 20px; }

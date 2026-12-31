@@ -21,12 +21,12 @@
 }
 
 [data-status='Completed'] {
-  background: #e1f5e8;
-  color: #12602f;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 [data-status='Failed'] {
-  background: #fde8ea;
+  background: var(--danger-bg);
   color: var(--danger);
 }
 
@@ -43,8 +43,8 @@
 }
 
 .alert.error {
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .state-msg {

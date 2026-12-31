@@ -13,9 +13,9 @@
   <header class="top-nav">
     <span class="brand">
       <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <path d="M3 3h8v12l10-5v8L3 27Z" fill="#246151"/>
+        <path d="M3 3h8v12l10-5v8L3 27Z" fill="var(--accent)"/>
         <path d="M29 29h-8V17l-10 5v-8l18-9Z" fill="#60907b"/>
-        <path d="m11 14 10-5v8l-10 5Z" fill="#173f35"/>
+        <path d="M11 14l10-5v8l-10 5Z" fill="var(--ink)"/>
       </svg>
       {{ i18n.t('app.title') }}
     </span>
@@ -42,6 +42,18 @@
         </div>
       </div>
     </nav>
+    <button type="button" class="theme-toggle" [attr.aria-pressed]="nightMode()"
+      [attr.aria-label]="i18n.t('app.nightMode')" [title]="i18n.t('app.nightMode')" (click)="toggleTheme()">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        @if (nightMode()) {
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+        } @else {
+          <path d="M20.8 14a9 9 0 0 1-10.6-10.8A9 9 0 1 0 20.8 14Z"/>
+        }
+      </svg>
+    </button>
     @if (auth.isAuthenticated()) {
       <span class="user-badge" [title]="auth.displayName()"><span class="sr-only">{{ i18n.t('auth.signedInAs') }}</span> {{ auth.displayName() }}</span>
       <button type="button" class="auth-btn" (click)="auth.logout()">{{ i18n.t('auth.signOut') }}</button>

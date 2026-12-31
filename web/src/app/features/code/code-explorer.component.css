@@ -170,7 +170,7 @@ h2 {
 }
 
 .code-line.line-highlighted {
-  background: #fff0b3;
+  background: var(--warning-bg);
 }
 
 .line-num {
@@ -191,8 +191,8 @@ h2 {
   padding: 10px 14px;
   border-left: 4px solid var(--danger);
   border-radius: 8px;
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
   font-size: 0.9rem;
 }
 

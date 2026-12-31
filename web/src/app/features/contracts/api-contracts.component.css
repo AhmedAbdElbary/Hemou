@@ -124,22 +124,22 @@ h3,
 }
 
 .method-badge {
-  background: #e1f5e8;
-  color: #12602f;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 .method-badge[data-method='POST'],
 .method-badge[data-method='PUT'],
 .method-badge[data-method='PATCH'],
 .auth-unknown {
-  background: #fff3d1;
-  color: #744500;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 
 .method-badge[data-method='DELETE'],
 .auth-anonymous {
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .auth-unknown {
@@ -147,8 +147,8 @@ h3,
 }
 
 .direction-badge {
-  background: #f3e8ff;
-  color: #6b21a8;
+  background: var(--tint);
+  color: var(--accent);
 }
 
 .operation-summary {
@@ -194,7 +194,7 @@ h3,
   margin: 6px 0 0;
   padding: 10px;
   border-radius: 8px;
-  background: var(--ink);
+  background: #202522;
   color: #e2e8f0;
   font-size: 0.75rem;
   overflow-wrap: normal;
@@ -209,8 +209,8 @@ h3,
   padding: 10px 14px;
   border-left: 4px solid var(--danger);
   border-radius: 8px;
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 @media (max-width: 900px) {

@@ -17,8 +17,8 @@
 .new-chat-btn { width: 100%; }
 .conv-list { list-style: none; margin: 12px 0; padding: 0; }
 .conv-item { border: 1px solid transparent; border-radius: 12px; padding: 8px; margin-bottom: 8px; }
-.conv-item:hover { background: white; }
-.conv-item.active { background: white; border-color: var(--line); box-shadow: inset 3px 0 var(--accent), var(--shadow); }
+.conv-item:hover { background: var(--paper); }
+.conv-item.active { background: var(--paper); border-color: var(--line); box-shadow: inset 3px 0 var(--accent), var(--shadow); }
 .conv-select, .icon-btn { background: transparent; border: none; text-align: left; }
 .conv-select {
   width: 100%;

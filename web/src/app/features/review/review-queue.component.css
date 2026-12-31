@@ -117,13 +117,13 @@ h2 {
 }
 
 .alert.error {
-  background: #fde8ea;
-  color: #8b1522;
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .alert.success {
-  background: #e1f5e8;
-  color: #12602f;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 @media (max-width: 900px) {

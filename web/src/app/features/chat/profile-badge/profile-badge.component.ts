@@ -36,12 +36,12 @@ export function resolveIndexProfile(citation: CitationEventDto): IndexProfile {
       color: var(--accent);
     }
     .profile-badge[data-profile='code'] {
-      background: #e1e7ef;
-      color: #34455d;
+      background: light-dark(#e1e7ef, #303c4d);
+      color: light-dark(#34455d, #c5d6ed);
     }
     .profile-badge[data-profile='api_specs'] {
-      background: #f1e7d7;
-      color: #674521;
+      background: var(--warning-bg);
+      color: var(--warning);
     }
   `,
 })

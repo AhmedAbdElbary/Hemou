@@ -156,12 +156,12 @@ import { I18nService } from '../../../core/i18n/i18n.service';
       background: var(--tint);
     }
     .status-pill { font-weight: 700; }
-    .status-pill[data-status='Executed'] { background: #e1f5e8; color: #12602f; }
+    .status-pill[data-status='Executed'] { background: var(--success-bg); color: var(--success); }
     .status-pill[data-status='Rejected'],
     .status-pill[data-status='Expired'],
-    .status-pill[data-status='Failed'] { background: #fde8ea; color: #8b1522; }
+    .status-pill[data-status='Failed'] { background: var(--danger-bg); color: var(--danger); }
     .status-pill[data-status='ReconfirmationRequired'],
-    .status-pill[data-status='AwaitingReauthorization'] { background: #fff3d1; color: #744500; }
+    .status-pill[data-status='AwaitingReauthorization'] { background: var(--warning-bg); color: var(--warning); }
     .meta-row {
       display: flex;
       flex-wrap: wrap;
@@ -195,8 +195,8 @@ import { I18nService } from '../../../core/i18n/i18n.service';
       margin-bottom: 10px;
       font-size: 0.85rem;
     }
-    .notice-banner { background: #fff3d1; color: #744500; }
-    .error-banner { background: #fde8ea; color: #8b1522; }
+    .notice-banner { background: var(--warning-bg); color: var(--warning); }
+    .error-banner { background: var(--danger-bg); color: var(--danger); }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .edit-box textarea, .edit-box input, .note-row input {
       width: 100%;
