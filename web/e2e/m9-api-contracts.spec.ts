@@ -37,7 +37,7 @@ const detail = {
       methodOrDirection: 'POST',
       pathOrTopic: '/api/v1/orders',
       summary: 'Create an order',
-      requestSchema: { type: 'object', required: ['order_id', 'customer_id'], properties: { order_id: { type: 'string' } } },
+      requestSchema: { type: 'object', required: ['order_id', 'customer_id'], properties: { order_id: { type: 'string', pattern: '^[A-Z0-9]'.repeat(40) } } },
       responseSchema: { type: 'object' },
       effectiveAuth: { kind: 'requirements', alternatives: [[{ scheme: 'bearerAuth', scopes: [] }]] },
     },
@@ -139,6 +139,9 @@ test('M9: Engineer browses API contracts and follows a routed API citation from 
   await expect(create.locator('.operation-path')).toHaveText('/api/v1/orders');
   await expect(create.locator('[data-testid="effective-auth"]')).toContainText('bearerAuth');
   await expect(page.locator('[data-operation="getOrder"] [data-testid="effective-auth"]')).toContainText('Unknown (not declared)');
+
+  await create.locator('[data-testid="request-schema"] summary').click();
+  expect(await page.locator('.shell-main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 
   await page.getByRole('link', { name: 'Chat' }).click();
   await expect(page.getByTestId('chat-scope-auto')).toHaveAttribute('aria-pressed', 'true');

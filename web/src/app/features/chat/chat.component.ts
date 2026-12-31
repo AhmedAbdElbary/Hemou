@@ -46,6 +46,7 @@ export class ChatComponent implements OnInit {
   protected readonly i18n = inject(I18nService);
 
   private readonly messageList = viewChild.required<ElementRef<HTMLElement>>('messageList');
+  private readonly historyToggle = viewChild<ElementRef<HTMLButtonElement>>('historyToggle');
   private abortController: AbortController | null = null;
   private lastFocusedElement: HTMLElement | null = null;
   private streamGeneration = 0;
@@ -119,7 +120,7 @@ export class ChatComponent implements OnInit {
   }
 
   protected newChat(): void {
-    this.historyOpen.set(false);
+    this.closeHistory();
     this.streamGeneration++;
     this.stop();
     this.isStreaming.set(false);
@@ -130,7 +131,7 @@ export class ChatComponent implements OnInit {
   }
 
   protected selectConversation(id: string): void {
-    this.historyOpen.set(false);
+    this.closeHistory();
     if (!this.conversationService) {
       return;
     }
@@ -351,5 +352,13 @@ export class ChatComponent implements OnInit {
     ];
     const text = candidates.find((c): c is string => typeof c === 'string' && c.trim().length > 0);
     return text ?? this.i18n.t('chat.errors.noDetails');
+  }
+
+  // Closing the mobile History view hides the focused control, so focus returns to its toggle.
+  private closeHistory(): void {
+    if (this.historyOpen()) {
+      this.historyOpen.set(false);
+      this.historyToggle()?.nativeElement.focus();
+    }
   }
 }

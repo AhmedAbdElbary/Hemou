@@ -204,6 +204,28 @@ test('US-1, US-2, US-3: cited chat answers and source preview drawer with stubbe
   await expect(spChip).toBeFocused();
 });
 
+test('phone: deleting the open conversation from History returns focus to the toggle', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const id = '33333333-3333-3333-3333-333333333333';
+  let conversations = [{ id, title: 'Pump review' }];
+  await page.route('**/api/chat/conversations', route => route.fulfill({ json: conversations }));
+  await page.route(`**/api/chat/conversations/${id}`, route => {
+    if (route.request().method() !== 'DELETE') {
+      return route.fulfill({ json: { id, title: 'Pump review', messages: [] } });
+    }
+    conversations = [];
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/');
+  const history = page.getByRole('button', { name: 'History' });
+  await history.click();
+  await page.getByRole('button', { name: 'Pump review', exact: true }).press('Enter');
+  await expect(history).toBeFocused();
+  await history.click();
+  await page.getByRole('button', { name: 'Delete Pump review' }).press('Enter');
+  await expect(history).toBeFocused();
+});
+
 test('phone: edit a starter question, retain filters and draft across history, then send', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.route('**/api/chat/conversations', route => route.fulfill({ json: [] }));

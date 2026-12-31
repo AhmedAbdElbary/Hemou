@@ -11,8 +11,8 @@
     [attr.inert]="activeCitation() ? '' : null"
     [conversations]="conversations()"
     [activeId]="conversationId()"
-    (newChat)="newChat(); historyToggle.focus()"
-    (selectConversation)="selectConversation($event); historyToggle.focus()"
+    (newChat)="newChat()"
+    (selectConversation)="selectConversation($event)"
     (renameConversation)="renameConversation($event)"
     (deleteConversation)="deleteConversation($event)" />
 
