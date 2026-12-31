@@ -134,6 +134,7 @@ test('M12: Admin manages external AI provider, tests connection, binds profile, 
   });
 
   await signInWithMockOidc(page, 'admin-m12');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'Admin' }).click();
   await expect(page).toHaveURL(/\/admin$/);
 

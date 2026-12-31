@@ -44,6 +44,15 @@ test('US-4: filters document library by Drawing type and pump skid P-101', async
 
   await page.route('**/api/knowledge/documents**', async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/doc-p101-1/preview')) {
+      return route.fulfill({ json: { ...allDocs[0], previewKind: 'text', textContent: 'Drawing revision C' } });
+    }
+    if (url.pathname.endsWith('/doc-p101-1')) {
+      return route.fulfill({ json: {
+        ...allDocs[0], isCurrentRevision: true, extractedFields: [], revisionHistory: [],
+        warnings: [], classificationConfidence: null, contentHash: 'a'.repeat(64),
+      } });
+    }
     const docType = url.searchParams.get('documentType');
     const metaKey = url.searchParams.get('metadataKey');
     const metaVal = url.searchParams.get('metadataValue');
@@ -69,12 +78,29 @@ test('US-4: filters document library by Drawing type and pump skid P-101', async
   await page.locator('nav a[href="/library"]').click();
   await expect(page.locator('table tbody tr')).toHaveCount(2);
 
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(page.getByLabel('Search documents')).toBeInViewport();
+  await expect(page.getByLabel('Filter by document type')).toBeHidden();
+  await page.getByRole('button', { name: 'Filters' }).click();
   await page.getByLabel('Filter by document type').selectOption('Drawing');
   await page.getByLabel('Filter by metadata key').fill('equipment_tag');
   await page.getByLabel('Filter by metadata value').fill('P-101');
-  await page.getByLabel('Filter by metadata value').press('Enter');
+  await page.getByLabel('Filter by metadata value').press('Tab');
+  await page.getByRole('button', { name: 'Filters (3)' }).click();
 
   await expect(page.locator('table tbody tr')).toHaveCount(1);
   await expect(page.locator('table tbody tr').first()).toContainText('Pump Skid P-101 General Arrangement');
   await expect(page.locator('table tbody tr').first()).toContainText('Drawing');
+  await page.getByRole('button', { name: 'Title' }).click();
+  await expect(page.getByRole('columnheader', { name: /Title/ })).toHaveAttribute('aria-sort', 'ascending');
+  const title = page.getByRole('button', { name: allDocs[0].title });
+  await title.press('Enter');
+  await expect(title).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByRole('heading', { name: allDocs[0].title })).toBeVisible();
+  const preview = page.getByRole('button', { name: 'Preview', exact: true });
+  await preview.press('Enter');
+  await expect(page.getByRole('dialog')).toContainText('Drawing revision C');
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeFocused();
+  expect(await page.locator('.shell-main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });

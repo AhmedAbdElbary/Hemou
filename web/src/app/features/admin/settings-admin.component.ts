@@ -22,7 +22,7 @@ import { AdminSettingsDto, extractAdminApiError } from './admin.models';
       @if (loading()) {
         <p>Loading settings...</p>
       } @else {
-        <form class="admin-form" (ngSubmit)="save()" data-testid="settings-form">
+        <form class="surface admin-form" (ngSubmit)="save()" data-testid="settings-form">
           <div class="form-row">
             <label class="checkbox-label">
               <input type="checkbox" [(ngModel)]="ocrEnabled" name="ocrEnabled" data-testid="settings-ocr-enabled" />
@@ -53,22 +53,14 @@ import { AdminSettingsDto, extractAdminApiError } from './admin.models';
               <input type="number" [(ngModel)]="retrievalCacheTtlSeconds" name="retrievalCacheTtlSeconds" min="0" required data-testid="settings-cache-ttl" />
             </label>
           </div>
-          <button type="submit" [disabled]="saving()" data-testid="settings-save-btn">
+          <button type="submit" class="btn primary" [disabled]="saving()" data-testid="settings-save-btn">
             {{ saving() ? 'Saving...' : 'Save Settings' }}
           </button>
         </form>
       }
     </section>
   `,
-  styles: [`
-    .admin-section { display: flex; flex-direction: column; gap: 1rem; }
-    .admin-form { border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; background: #f8fafc; }
-    .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
-    .form-row label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 500; }
-    .checkbox-label { flex-direction: row !important; align-items: center; align-self: end; }
-    .error-banner { padding: 0.5rem 0.75rem; background: #fee2e2; color: #991b1b; border-radius: 4px; }
-    .success-banner { padding: 0.5rem 0.75rem; background: #dcfce7; color: #166534; border-radius: 4px; }
-  `],
+  styleUrls: ['./admin-section.css'],
 })
 export class SettingsAdminComponent implements OnInit {
   private readonly adminApi = inject(AdminApiService);

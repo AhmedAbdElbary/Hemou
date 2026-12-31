@@ -121,6 +121,14 @@ describe('DocumentLibraryComponent', () => {
     }
   });
 
+  it('loads the document once from the keyboard-focusable title button', () => {
+    (fixture.nativeElement.querySelector('tbody button.title-btn') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(detailSpy).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.querySelector('tbody button.title-btn').getAttribute('aria-current')).toBe('true');
+  });
+
   it('surfaces error message when list fails', () => {
     listSpy.mockReturnValueOnce(throwError(() => new Error('boom')));
     const refreshBtn = fixture.nativeElement.querySelector('button.refresh-btn') as HTMLButtonElement;

@@ -1,6 +1,7 @@
 import {
   Component,
   ElementRef,
+  afterRenderEffect,
   computed,
   effect,
   inject,
@@ -35,7 +36,7 @@ export class SourcePreviewDrawerComponent {
   readonly documentId = input<string | null>(null);
   readonly closed = output<void>();
 
-  protected readonly drawerEl = viewChild<ElementRef<HTMLElement>>('drawerEl');
+  protected readonly drawerEl = viewChild<ElementRef<HTMLDialogElement>>('drawerEl');
   protected readonly closeBtn = viewChild<ElementRef<HTMLButtonElement>>('closeBtn');
   protected readonly preview = signal<DocumentPreviewDto | null>(null);
   protected readonly loading = signal(false);
@@ -92,6 +93,14 @@ export class SourcePreviewDrawerComponent {
   });
 
   constructor() {
+    afterRenderEffect(() => {
+      const dialog = this.drawerEl()?.nativeElement;
+      if (dialog && !dialog.open) {
+        dialog.showModal();
+        this.closeBtn()?.nativeElement.focus();
+      }
+    });
+
     effect((onCleanup) => {
       const docId = this.activeDocumentId();
       if (!docId) {
@@ -99,8 +108,6 @@ export class SourcePreviewDrawerComponent {
         this.error.set(null);
         return;
       }
-
-      queueMicrotask(() => this.closeBtn()?.nativeElement.focus());
 
       this.loading.set(true);
       this.error.set(null);
@@ -145,10 +152,16 @@ export class SourcePreviewDrawerComponent {
     });
   }
 
+  protected close(): void {
+    this.drawerEl()?.nativeElement.close();
+    this.closed.emit();
+  }
+
   protected onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
+      event.preventDefault();
       event.stopPropagation();
-      this.closed.emit();
+      this.close();
       return;
     }
 

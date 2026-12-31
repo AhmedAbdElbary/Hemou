@@ -19,7 +19,7 @@ import { AdminJobDto, extractAdminApiError } from './admin.models';
         <p class="success-banner" role="status" data-testid="jobs-status">{{ statusMessage() }}</p>
       }
 
-      <form class="filters" (ngSubmit)="load()">
+      <form class="surface admin-form filters" (ngSubmit)="load()">
         <select [(ngModel)]="statusFilter" name="statusFilter" aria-label="Status filter" data-testid="jobs-status-filter">
           <option value="">All statuses</option>
           <option value="Queued">Queued</option>
@@ -34,13 +34,14 @@ import { AdminJobDto, extractAdminApiError } from './admin.models';
           name="sourceFilter"
           placeholder="Filter by source"
           data-testid="jobs-source-filter" />
-        <button type="submit" data-testid="jobs-filter-btn">Filter</button>
+        <button type="submit" class="btn primary" data-testid="jobs-filter-btn">Filter</button>
       </form>
 
       @if (loading()) {
         <p>Loading jobs...</p>
       } @else {
         <p class="count-meta" data-testid="jobs-total">Total jobs: {{ totalCount() }}</p>
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="Jobs table">
         <table class="admin-table" data-testid="jobs-table">
           <thead>
             <tr>
@@ -61,7 +62,7 @@ import { AdminJobDto, extractAdminApiError } from './admin.models';
                 <td>{{ job.source }}</td>
                 <td>{{ job.kind }}</td>
                 <td>
-                  <span class="status-badge" [class.dead]="job.status === 'DeadLettered'" [class.failed]="job.status === 'Failed'">
+                  <span class="badge status-badge" [class.dead]="job.status === 'DeadLettered'" [class.failed]="job.status === 'Failed'">
                     {{ job.status }}
                   </span>
                 </td>
@@ -72,6 +73,7 @@ import { AdminJobDto, extractAdminApiError } from './admin.models';
                   @if (canRetry(job)) {
                     <button
                       type="button"
+                      class="btn"
                       [disabled]="retryingId() === job.id"
                       (click)="retry(job)"
                       [attr.data-testid]="'job-retry-' + job.id">
@@ -83,23 +85,11 @@ import { AdminJobDto, extractAdminApiError } from './admin.models';
             }
           </tbody>
         </table>
+        </div>
       }
     </section>
   `,
-  styles: [`
-    .admin-section { display: flex; flex-direction: column; gap: 0.75rem; }
-    .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-    .count-meta { font-size: 0.85rem; color: #475569; margin: 0; }
-    .admin-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    .admin-table th, .admin-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
-    .mono { font-family: monospace; }
-    .dead-letter { background: #fef2f2; }
-    .status-badge { padding: 0.15rem 0.45rem; border-radius: 4px; font-size: 0.8rem; background: #e2e8f0; }
-    .status-badge.dead { background: #fee2e2; color: #991b1b; font-weight: 600; }
-    .status-badge.failed { background: #fef3c7; color: #92400e; font-weight: 600; }
-    .error-banner { padding: 0.5rem 0.75rem; background: #fee2e2; color: #991b1b; border-radius: 4px; }
-    .success-banner { padding: 0.5rem 0.75rem; background: #dcfce7; color: #166534; border-radius: 4px; }
-  `],
+  styleUrls: ['./admin-section.css'],
 })
 export class JobsAdminComponent implements OnInit {
   private readonly adminApi = inject(AdminApiService);

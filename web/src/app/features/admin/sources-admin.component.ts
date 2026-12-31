@@ -19,7 +19,7 @@ import { AdminSourceDto, DataClassification, extractAdminApiError } from './admi
         <p class="success-banner" role="status" data-testid="sources-status">{{ statusMessage() }}</p>
       }
 
-      <form class="admin-form" (ngSubmit)="saveSource()" data-testid="source-form">
+      <form class="surface admin-form" (ngSubmit)="saveSource()" data-testid="source-form">
         <div class="form-row">
           <label>
             Name (kebab/alphanumeric, <= 64)
@@ -91,11 +91,12 @@ import { AdminSourceDto, DataClassification, extractAdminApiError } from './admi
           </p>
         }
         <div class="action-row">
-          <button type="submit" [disabled]="saving()" data-testid="source-save-btn">
+          <button type="submit" class="btn primary" [disabled]="saving()" data-testid="source-save-btn">
             {{ saving() ? 'Saving...' : 'Save Source' }}
           </button>
           <button
             type="button"
+            class="btn"
             [disabled]="savingEgress() || !name.trim()"
             (click)="saveExternalEgress()"
             data-testid="source-save-egress-btn">
@@ -107,6 +108,7 @@ import { AdminSourceDto, DataClassification, extractAdminApiError } from './admi
       @if (loading()) {
         <p>Loading sources...</p>
       } @else {
+        <div class="surface table-scroll" tabindex="0" role="region" aria-label="Sources table">
         <table class="admin-table" data-testid="sources-table">
           <thead>
             <tr>
@@ -133,28 +135,17 @@ import { AdminSourceDto, DataClassification, extractAdminApiError } from './admi
                 <td>{{ src.allowExternalAiEgress ? 'Allowed' : 'Blocked' }}</td>
                 <td>{{ src.enabled ? 'Yes' : 'No' }}</td>
                 <td>
-                  <button type="button" (click)="editSource(src)" data-testid="source-edit-btn">Edit</button>
+                  <button type="button" class="btn" (click)="editSource(src)" data-testid="source-edit-btn">Edit</button>
                 </td>
               </tr>
             }
           </tbody>
         </table>
+        </div>
       }
     </section>
   `,
-  styles: [`
-    .admin-section { display: flex; flex-direction: column; gap: 1rem; }
-    .admin-form { border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; background: #f8fafc; }
-    .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
-    .form-row label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; font-weight: 500; }
-    .checkbox-label { flex-direction: row !important; align-items: center; align-self: end; }
-    .action-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-    .hint { font-size: 0.85rem; color: #475569; margin: 0.5rem 0; }
-    .admin-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    .admin-table th, .admin-table td { border-bottom: 1px solid #e2e8f0; padding: 0.5rem; text-align: left; }
-    .error-banner { padding: 0.5rem 0.75rem; background: #fee2e2; color: #991b1b; border-radius: 4px; }
-    .success-banner { padding: 0.5rem 0.75rem; background: #dcfce7; color: #166534; border-radius: 4px; }
-  `],
+  styleUrls: ['./admin-section.css'],
 })
 export class SourcesAdminComponent implements OnInit {
   private readonly adminApi = inject(AdminApiService);

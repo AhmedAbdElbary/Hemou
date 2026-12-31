@@ -15,7 +15,7 @@
   "overrides": {
     "beasties": "^0.5.5",
     "cross-spawn": "^7.1.0",
-    "tar": "^8.1.4"
+    "tar": "^8.2.3"
   },
   "dependencies": {
     "@angular/common": "^21.2.0",

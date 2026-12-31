@@ -30,11 +30,13 @@ export interface UploadJobProgress {
       (dragover)="onDragOver($event)"
       (dragleave)="onDragLeave($event)"
       (drop)="onDrop($event)">
-      <h2>{{ i18n.t('upload.heading') }}</h2>
-      <p>{{ i18n.t('upload.dropHint') }}</p>
+      <div>
+        <h2>{{ i18n.t('upload.heading') }}</h2>
+        <p>{{ i18n.t('upload.dropHint') }}</p>
+      </div>
       <label class="upload-btn">
         {{ i18n.t('upload.chooseFile') }}
-        <input type="file" hidden (change)="onFileSelected($event)" />
+        <input type="file" class="file-input" (change)="onFileSelected($event)" />
       </label>
 
       @if (isUploading()) {
@@ -55,35 +57,60 @@ export interface UploadJobProgress {
   `,
   styles: `
     .upload-dropzone {
-      border: 2px dashed #cbd5e1;
-      border-radius: 8px;
-      padding: 1rem;
-      margin-bottom: 1rem;
-      background: #f8fafc;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border: 1px dashed var(--outline);
+      border-radius: var(--radius);
+      padding: var(--panel-pad);
+      margin-bottom: var(--section-gap);
+      background: var(--paper);
+      overflow-wrap: anywhere;
+    }
+    .upload-dropzone h2 {
+      margin: 0;
+      font-size: 1rem;
+    }
+    .upload-dropzone p {
+      margin: 4px 0 0;
+      color: var(--muted);
     }
     .upload-dropzone.drag-over {
-      border-color: #2563eb;
-      background: #eff6ff;
+      border-color: var(--accent);
+      background-color: var(--tint);
     }
     .upload-btn {
+      position: relative;
       display: inline-block;
-      padding: 0.4rem 0.8rem;
-      background: #1d4ed8;
-      color: #fff;
-      border-radius: 6px;
+      padding: 10px 18px;
+      background: var(--accent);
+      color: var(--on-accent);
+      border-radius: 99px;
+      font-weight: 600;
       cursor: pointer;
-      font-size: 0.875rem;
+    }
+    .upload-btn:focus-within {
+      outline: 3px solid var(--ink);
+      outline-offset: 2px;
+    }
+    .file-input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
     }
     .upload-feedback {
-      margin-top: 0.75rem;
+      flex-basis: 100%;
       display: flex;
-      gap: 1.5rem;
+      flex-wrap: wrap;
+      gap: 4px 24px;
       font-size: 0.875rem;
     }
-    .upload-error {
-      margin-top: 0.5rem;
-      color: #b91c1c;
-      font-size: 0.875rem;
+    .upload-dropzone .upload-error {
+      margin: 8px 0 0;
+      color: var(--danger);
     }
   `,
 })

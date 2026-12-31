@@ -1,7 +1,208 @@
-html,
+:root {
+  color-scheme: light;
+  --ink: #202522;
+  --muted: #535e59;
+  --line: #dce2dc;
+  --outline: #79847d;
+  --paper: #fff;
+  --wash: #f6f7f3;
+  --accent: #246151;
+  --on-accent: #fff;
+  --accent-hover: #174b3e;
+  --tint: #deeee6;
+  --danger: #b42332;
+  --danger-bg: #fde8ea;
+  --warning: #744500;
+  --warning-bg: #fff3d1;
+  --success: #12602f;
+  --success-bg: #e1f5e8;
+  --radius: 18px;
+  --shadow: 0 1px 2px #2025220a;
+  --gutter: clamp(16px, 3vw, 32px);
+  --panel-pad: 20px;
+  --section-gap: 24px;
+}
+
+@media (max-width: 768px) {
+  :root {
+    --panel-pad: 16px;
+    --section-gap: 16px;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e4e9e5;
+  --muted: #b3bdb7;
+  --line: #39433f;
+  --outline: #83928a;
+  --paper: #1b211f;
+  --wash: #121715;
+  --accent: #a2d6be;
+  --on-accent: #10392d;
+  --accent-hover: #bde6d2;
+  --tint: #293f36;
+  --danger: #ffb3b6;
+  --danger-bg: #482529;
+  --warning: #f3d297;
+  --warning-bg: #41331d;
+  --success: #b1dfbb;
+  --success-bg: #203e2c;
+  --shadow: none;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  color: #0f172a;
-  background: #fff;
+  font: 0.9375rem/1.5 Roboto, 'Segoe UI', system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--wash);
 }
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+  accent-color: var(--accent);
+}
+
+:where(input:not([type="checkbox"], [type="radio"]), select, textarea, button) {
+  background: var(--paper);
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  padding: 7px 12px;
+  max-width: 100%;
+}
+
+:where(input[type="text"], input[type="search"], input[type="number"], input[type="url"], select) {
+  min-height: 42px;
+  min-width: 0;
+  line-height: 1.4;
+}
+:where(input[type="checkbox"], input[type="radio"]) { margin: 0; width: 16px; height: 16px; }
+
+:where(button:not(:disabled), select, summary) { cursor: pointer; }
+:where(button:disabled) { opacity: .55; cursor: not-allowed; }
+::placeholder { color: var(--muted); opacity: 1; }
+:where(a) { color: var(--accent); text-underline-offset: 3px; }
+:where(h1, h2, h3) { line-height: 1.25; letter-spacing: -.025em; }
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+}
+
+.workspace {
+  width: min(100%, 1440px);
+  margin-inline: auto;
+  padding: var(--gutter);
+}
+
+.workspace :where(h2, h3, h4, p) { margin: 0; }
+.workspace :where(label) { line-height: 1.4; }
+.workspace :where(input, select, textarea) { font-size: .9375rem; font-weight: 400; }
+.workspace :where(.surface) { min-width: 0; }
+.workspace :where(.btn) { line-height: 1.4; }
+
+.page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: var(--section-gap);
+}
+
+.page-heading h1 { font-size: clamp(1.55rem, 2.3vw, 2rem); font-weight: 600; margin: 0; }
+.page-heading p { margin: 8px 0 0; color: var(--muted); max-width: 78ch; }
+.surface {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.table-scroll { max-width: 100%; overflow: auto; }
+.table-scroll table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.table-scroll :is(th, td) {
+  padding: 12px var(--panel-pad);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.table-scroll th {
+  background: var(--wash);
+  color: var(--muted);
+  font-size: .8125rem;
+  line-height: 1.4;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.table-scroll tbody tr:hover { background: var(--wash); }
+.table-scroll .btn { white-space: nowrap; max-width: none; padding: 6px 14px; min-height: 36px; }
+.table-scroll td:has(.btn) { padding-block: 8px; }
+.table-scroll td .btn + .btn { margin-top: 4px; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 99px;
+  border: 1px solid var(--outline);
+  background: var(--paper);
+  min-height: 42px;
+  padding: 8px 18px;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+}
+.btn:hover:not(:disabled) { background: var(--tint); border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn.danger { color: var(--danger); border-color: var(--danger); }
+.btn.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger); }
+.badge {
+  display: inline-block;
+  color: var(--accent);
+  background: var(--tint);
+  font-size: .75rem;
+  font-weight: 650;
+  border-radius: 99px;
+  padding: 3px 9px;
+}
+
+/* Markdown is inserted at runtime, outside Angular's scoped component styles. */
+:is(.markdown-body, .markdown-preview) {
+  overflow-wrap: anywhere;
+}
+:is(.markdown-body, .markdown-preview) > * { margin-block: 0 12px; }
+:is(.markdown-body, .markdown-preview) > :last-child { margin-bottom: 0; }
+:is(.markdown-body, .markdown-preview) :is(ul, ol) { padding-inline-start: 24px; }
+:is(.markdown-body, .markdown-preview) li + li { margin-top: 4px; }
+:is(.markdown-body, .markdown-preview) pre {
+  padding: 14px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--wash);
+}
+:is(.markdown-body, .markdown-preview) :not(pre) > code {
+  font-size: .9em;
+  background: var(--wash);
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+:is(.markdown-body, .markdown-preview) table { display: block; overflow: auto; }

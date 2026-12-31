@@ -1,11 +1,13 @@
-<section class="contracts">
-  <header class="contracts-header">
-    <h1>{{ i18n.t('contracts.title') }}</h1>
-    <p class="contracts-subtitle">{{ i18n.t('contracts.subtitle') }}</p>
+<section class="workspace contracts">
+  <header class="page-heading">
+    <div>
+      <h1>{{ i18n.t('contracts.title') }}</h1>
+      <p>{{ i18n.t('contracts.subtitle') }}</p>
+    </div>
   </header>
 
   <div class="contracts-layout">
-    <aside class="contract-list-panel" [attr.aria-label]="i18n.t('contracts.list.heading')">
+    <aside class="surface contract-list-panel" [attr.aria-label]="i18n.t('contracts.list.heading')">
       <form class="contract-filters" (submit)="applyFilters($event)">
         <select
           class="filter-select"
@@ -25,7 +27,7 @@
           [placeholder]="i18n.t('contracts.filters.pathPlaceholder')"
           [attr.aria-label]="i18n.t('contracts.filters.path')"
           (input)="onPathInput($event)" />
-        <button type="submit" class="filter-btn">{{ i18n.t('contracts.filters.apply') }}</button>
+        <button type="submit" class="btn primary filter-btn">{{ i18n.t('contracts.filters.apply') }}</button>
       </form>
 
       <h2>{{ i18n.t('contracts.list.heading') }}</h2>
@@ -58,19 +60,19 @@
         </ul>
       }
       <nav class="pager" [attr.aria-label]="i18n.t('contracts.pager.label')">
-        <button type="button" class="pager-btn" [disabled]="page() <= 1" (click)="goToPage(page() - 1)">
+        <button type="button" class="btn pager-btn" [disabled]="page() <= 1" (click)="goToPage(page() - 1)">
           {{ i18n.t('contracts.pager.previous') }}
         </button>
         <span class="pager-status" data-testid="contracts-pager-status">
           {{ i18n.t('contracts.pager.page') }} {{ page() }} / {{ totalPages() }} · {{ totalCount() }} {{ i18n.t('contracts.pager.total') }}
         </span>
-        <button type="button" class="pager-btn" [disabled]="page() >= totalPages()" (click)="goToPage(page() + 1)">
+        <button type="button" class="btn pager-btn" [disabled]="page() >= totalPages()" (click)="goToPage(page() + 1)">
           {{ i18n.t('contracts.pager.next') }}
         </button>
       </nav>
     </aside>
 
-    <section class="contract-detail" [attr.aria-label]="i18n.t('contracts.detail.heading')">
+    <section class="surface contract-detail" [attr.aria-label]="i18n.t('contracts.detail.heading')">
       @if (detailLoading()) {
         <p class="muted">{{ i18n.t('contracts.detail.loading') }}</p>
       } @else if (detailError()) {
@@ -95,6 +97,7 @@
           @if (d.securitySchemes.length === 0) {
             <p class="muted">{{ i18n.t('contracts.security.none') }}</p>
           } @else {
+            <div class="table-scroll" tabindex="0" role="region" [attr.aria-label]="i18n.t('contracts.security.heading')">
             <table class="scheme-table">
               <thead>
                 <tr>
@@ -113,6 +116,7 @@
                 }
               </tbody>
             </table>
+            </div>
           }
         </section>
 

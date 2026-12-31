@@ -174,6 +174,20 @@ test('US-7: OrderPlaced impact from a cited chat answer and the Impact Explorer'
   await slider.fill(String(MAX_DEPTH));
   await expect(page.getByTestId('truncation-banner')).toContainText('Results are truncated by workload bounds: the node limit was reached.');
 
+  const graph = page.locator('.graph-canvas');
+  await expect(graph.locator('canvas').first()).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 780 });
+  // A resized canvas can be visible while its entire graph is still offscreen.
+  await expect.poll(() => graph.evaluate(container =>
+    Array.from(container.querySelectorAll('canvas')).some(canvas => {
+      if (canvas.clientWidth > container.clientWidth + 1) return false;
+      const context = canvas.getContext('2d');
+      if (!context) return false;
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      return pixels.some((value, i) => i % 4 === 3 && value > 0);
+    }),
+  )).toBe(true);
+  await expect(page.getByTestId('depth-value')).toHaveText(String(MAX_DEPTH));
   await page.getByRole('button', { name: 'View evidence: order-service → OrderPlaced' }).click();
   const drawer = page.getByTestId('evidence-drawer');
   await expect(drawer.getByTestId('evidence-commit')).toHaveText(COMMIT_SHA.slice(0, 7));

@@ -51,9 +51,27 @@ test('M4: authenticated OIDC login, upload smoke, and SSE Bearer header', async 
   await signInWithMockOidc(page, 'doccontrol');
 
   // Upload smoke via Library
+  await page.setViewportSize({ width: 390, height: 780 });
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  await menu.click();
+  await expect(page.getByRole('link', { name: 'Review', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await menu.press('Enter');
   await page.locator('nav a[href="/library"]').click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await expect(menu).toBeFocused();
+  await expect(page.locator('.current-page')).toHaveText('Library');
   await expect(page.locator('app-document-upload')).toBeVisible();
-  await page.locator('app-document-upload input[type="file"]').setInputFiles({
+  const fileInput = page.locator('app-document-upload input[type="file"]');
+  await page.getByRole('button', { name: 'Refresh' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(fileInput).toBeFocused();
+  const chooser = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  await (await chooser).setFiles({
     name: 'spec.md',
     mimeType: 'text/markdown',
     buffer: Buffer.from('# Pump P-101\nSpec body.'),
@@ -62,6 +80,7 @@ test('M4: authenticated OIDC login, upload smoke, and SSE Bearer header', async 
   expect(uploadAuthHeader).toMatch(/^Bearer /);
 
   // Chat SSE Bearer header assertion
+  await menu.click();
   await page.locator('nav a[href="/"]').click();
   await page.locator('.composer textarea').fill('Check pump P-101');
   await page.locator('.composer button.send').click();

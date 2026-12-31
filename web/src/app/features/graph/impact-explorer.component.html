@@ -1,11 +1,13 @@
-<section class="impact">
-  <header class="impact-header">
-    <h1>{{ i18n.t('impact.title') }}</h1>
-    <p class="impact-framing" data-testid="impact-framing">{{ i18n.t('impact.framing') }}</p>
+<section class="workspace impact">
+  <header class="page-heading">
+    <div>
+      <h1>{{ i18n.t('impact.title') }}</h1>
+      <p class="impact-framing" data-testid="impact-framing">{{ i18n.t('impact.framing') }}</p>
+    </div>
   </header>
 
   <div class="impact-layout">
-    <aside class="impact-controls" [attr.aria-label]="i18n.t('impact.search.heading')">
+    <aside class="surface impact-controls" [attr.aria-label]="i18n.t('impact.search.heading')">
       <form class="impact-search" role="search" (submit)="search($event)">
         <input
           type="search"
@@ -14,7 +16,7 @@
           [placeholder]="i18n.t('impact.search.placeholder')"
           [attr.aria-label]="i18n.t('impact.search.label')"
           (input)="onQueryInput($event)" />
-        <button type="submit" class="impact-btn">{{ i18n.t('impact.search.button') }}</button>
+        <button type="submit" class="btn primary impact-btn">{{ i18n.t('impact.search.button') }}</button>
       </form>
       @if (searching()) {
         <p class="muted">{{ i18n.t('impact.search.loading') }}</p>
@@ -71,12 +73,12 @@
         <span class="muted">{{ i18n.t('impact.depth.max') }}: {{ sliderMax() }}</span>
       </label>
 
-      <button type="button" class="impact-btn" [disabled]="!nodeId() || loading()" (click)="refresh()">
+      <button type="button" class="btn primary impact-btn" [disabled]="!nodeId() || loading()" (click)="refresh()">
         {{ i18n.t('impact.refresh') }}
       </button>
     </aside>
 
-    <section class="impact-results" [attr.aria-label]="i18n.t('impact.results.heading')">
+    <section class="surface impact-results" [attr.aria-label]="i18n.t('impact.results.heading')">
       @if (loading()) {
         <p class="muted">{{ i18n.t('impact.results.loading') }}</p>
       } @else if (error()) {
@@ -112,6 +114,7 @@
 
       @if (result(); as r) {
         @if (!loading() && !error()) {
+          <div class="table-scroll" tabindex="0" role="region" [attr.aria-label]="i18n.t('impact.table.nodes')">
           <table class="impact-table" data-testid="impact-nodes">
             <caption>{{ i18n.t('impact.table.nodes') }} ({{ r.nodes.length }})</caption>
             <thead>
@@ -135,7 +138,9 @@
               }
             </tbody>
           </table>
+          </div>
 
+          <div class="table-scroll" tabindex="0" role="region" [attr.aria-label]="i18n.t('impact.table.edges')">
           <table class="impact-table" data-testid="impact-edges">
             <caption>{{ i18n.t('impact.table.edges') }} ({{ r.edges.length }})</caption>
             <thead>
@@ -167,6 +172,7 @@
               }
             </tbody>
           </table>
+          </div>
         }
       }
     </section>

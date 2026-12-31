@@ -112,6 +112,7 @@ test('M6: Admin views & exports audit log, verifies chain, inspects eval compari
 
   await signInWithMockOidc(page, 'admin-e2e');
 
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'Audit' }).click();
   await expect(page.getByTestId('audit-chain-badge')).toContainText('chain valid');
   await expect(page.getByTestId('audit-table')).toContainText('ChatTurnCompleted');
@@ -119,6 +120,7 @@ test('M6: Admin views & exports audit log, verifies chain, inspects eval compari
   await expect.poll(() => exportedCsv).toBe(true);
   expect(sawTraceparent).toBe(true);
 
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'Evaluation' }).click();
   await expect(page.getByTestId('eval-runs-table')).toContainText('faithfulness: Unmeasured');
   await page.getByTestId('eval-compare-btn').click();

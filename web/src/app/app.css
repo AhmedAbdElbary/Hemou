@@ -4,64 +4,137 @@
   height: 100dvh;
 }
 
-.demo-banner {
+.shell-main { flex: 1; min-height: 0; overflow-y: auto; }
+
+.demo-banner, .relogin-banner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 12px;
-  padding: 8px 20px;
-  background: #eff6ff;
-  border-bottom: 1px solid #bfdbfe;
-  color: #1e3a8a;
-  font-size: 0.85rem;
+  padding: 6px 16px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: .8125rem;
 }
-
-.demo-banner a {
-  color: #1d4ed8;
+.demo-banner a { margin-left: 6px; font-weight: 600; }
+.demo-banner button, .relogin-banner button {
   font-weight: 600;
-  margin-left: 6px;
+  background: transparent;
+  border: none;
+  padding: 5px;
+  text-decoration: underline;
 }
-
-.demo-banner-dismiss {
-  padding: 2px 10px;
-  border: 1px solid #93c5fd;
-  border-radius: 4px;
-  background: #ffffff;
-  color: #1e3a8a;
-  cursor: pointer;
-  font-size: 0.8rem;
-  white-space: nowrap;
-}
+.relogin-banner { background: var(--warning-bg); color: var(--warning); }
 
 .top-nav {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 20px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
+  gap: clamp(12px, 1.6vw, 28px);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  padding: 12px var(--gutter);
+  font-size: .875rem;
+  white-space: nowrap;
 }
-
 .brand {
-  font-weight: 700;
-  margin-right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-weight: 650;
+  letter-spacing: -.04em;
 }
-
-.top-nav a {
+nav { position: relative; margin-right: auto; }
+#destinations { display: flex; gap: 4px; }
+nav a, .top-nav button {
+  display: block;
+  border: 0;
+  padding: 9px 13px;
+  border-radius: 99px;
   text-decoration: none;
-  color: #334155;
-  padding: 4px 8px;
-  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font-weight: 550;
 }
-
-.top-nav a.active {
-  background: #e2e8f0;
-  color: #0f172a;
-  font-weight: 600;
+nav button::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-3px) rotate(45deg);
+  margin-left: 10px;
 }
+nav.expanded button::after { transform: rotate(225deg); }
+.top-nav .menu, #secondary, .mobile-user, .current-page { display: none; }
+.top-nav .theme-toggle { display: grid; place-items: center; padding: 0; flex: 0 0 40px; height: 40px; }
+.top-nav .auth-btn { border: 1px solid var(--outline); color: var(--accent); }
+.top-nav button:hover, nav a:hover { background: var(--wash); }
+nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 700;
+}
+.user-badge { overflow: hidden; text-overflow: ellipsis; }
 
-.shell-main {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+#secondary, #destinations {
+  --panel: 0 2px 6px #2025221a, 0 10px 28px #2025221c;
+}
+#secondary {
+  position: absolute;
+  border: 1px solid var(--line);
+  z-index: 10;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 224px;
+  padding: 8px;
+  background: var(--paper);
+  border-radius: 12px;
+  box-shadow: var(--panel);
+  max-height: 65dvh;
+  overflow: auto;
+}
+.expanded #secondary { display: grid; }
+@media (max-width: 1049px) {
+  .top-nav .menu { display: block; }
+  .top-nav .more, #destinations { display: none; }
+  .expanded #destinations {
+    display: grid;
+    border: 1px solid var(--line);
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 8px);
+    left: 0;
+    width: min(280px, 92vw);
+    padding: 8px;
+    background: var(--paper);
+    border-radius: 12px;
+    box-shadow: var(--panel);
+    max-height: 65dvh;
+    overflow: auto;
+  }
+  .expanded #secondary { display: contents; }
+  nav { order: -1; margin: 0; }
+  .brand { margin-right: auto; }
+  .current-page {
+    display: block;
+    letter-spacing: normal;
+    font-size: .9375rem;
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .brand-name { display: none; }
+}
+@media (max-width: 540px) {
+  .user-badge { display: none; }
+  .mobile-user { display: block; white-space: normal; overflow-wrap: anywhere; padding: 10px 13px; }
+  .top-nav { padding: 9px; gap: 6px; }
+  .brand { font-size: 1.1rem; gap: 5px; margin-inline: auto; }
+  .top-nav button { padding-inline: 9px; }
+}
+@media (max-width: 359px) {
+  .brand svg { display: none; }
 }

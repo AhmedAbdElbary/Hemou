@@ -11,17 +11,17 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <section class="dsr-page">
-      <header class="dsr-header">
+    <section class="workspace dsr-page">
+      <header class="page-heading">
         <div>
           <h1>Privacy &amp; Data Subject Requests</h1>
-          <p class="subtitle">
+          <p>
             Export or delete your personal data under GDPR. Requests run asynchronously; refresh to check progress.
           </p>
         </div>
         <button
           type="button"
-          class="secondary-btn"
+          class="btn secondary-btn"
           [disabled]="loading()"
           (click)="loadRequests()"
           data-testid="dsr-refresh-btn">
@@ -41,7 +41,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
         }
       </div>
 
-      <section class="card" aria-labelledby="self-service-heading">
+      <section class="surface card" aria-labelledby="self-service-heading">
         <h2 id="self-service-heading">My Data</h2>
 
         <div class="field-row">
@@ -58,7 +58,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
         <div class="actions-row">
           <button
             type="button"
-            class="primary-btn"
+            class="btn primary primary-btn"
             [disabled]="submitting()"
             (click)="requestSelfExport()"
             data-testid="dsr-export-btn">
@@ -67,7 +67,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
 
           <button
             type="button"
-            class="danger-btn"
+            class="btn danger danger-btn"
             [disabled]="submitting()"
             (click)="openDeleteConfirm(null)"
             data-testid="dsr-delete-btn">
@@ -110,7 +110,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
             <div class="actions-row">
               <button
                 type="button"
-                class="danger-btn"
+                class="btn danger danger-btn"
                 [disabled]="submitting() || deleteConfirmText.trim() !== 'DELETE'"
                 (click)="confirmDelete()"
                 data-testid="dsr-delete-confirm-submit">
@@ -118,7 +118,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
               </button>
               <button
                 type="button"
-                class="secondary-btn"
+                class="btn secondary-btn"
                 [disabled]="submitting()"
                 (click)="cancelDeleteConfirm()"
                 data-testid="dsr-delete-confirm-cancel">
@@ -130,7 +130,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
       </section>
 
       @if (isAdmin()) {
-        <section class="card admin-card" aria-labelledby="admin-dsr-heading" data-testid="dsr-admin-section">
+        <section class="surface card admin-card" aria-labelledby="admin-dsr-heading" data-testid="dsr-admin-section">
           <h2 id="admin-dsr-heading">Admin: Act on Behalf of a Subject</h2>
           <p class="audit-note" data-testid="dsr-admin-audit-note">
             Admin actions on behalf of another user are recorded in the immutable audit log.
@@ -163,7 +163,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
           <div class="actions-row">
             <button
               type="button"
-              class="secondary-btn"
+              class="btn secondary-btn"
               [disabled]="loading() || !adminSubjectId.trim()"
               (click)="loadAdminSubjectRequests()"
               data-testid="dsr-admin-load-btn">
@@ -171,7 +171,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
             </button>
             <button
               type="button"
-              class="primary-btn"
+              class="btn primary primary-btn"
               [disabled]="submitting() || !adminSubjectId.trim()"
               (click)="requestAdminExport()"
               data-testid="dsr-admin-export-btn">
@@ -179,7 +179,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
             </button>
             <button
               type="button"
-              class="danger-btn"
+              class="btn danger danger-btn"
               [disabled]="submitting() || !adminSubjectId.trim()"
               (click)="openDeleteConfirm(adminSubjectId.trim())"
               data-testid="dsr-admin-delete-btn">
@@ -189,7 +189,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
         </section>
       }
 
-      <section class="card" aria-labelledby="requests-heading">
+      <section class="surface card" aria-labelledby="requests-heading">
         <div class="list-header">
           <h2 id="requests-heading">
             @if (activeSubjectFilter()) {
@@ -210,6 +210,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
         } @else if (requests().length === 0) {
           <p class="empty-state" data-testid="dsr-empty">No data subject requests found.</p>
         } @else {
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Data subject requests">
           <table class="dsr-table" data-testid="dsr-table">
             <thead>
               <tr>
@@ -261,7 +262,7 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
                     @if (req.type === 'Export' && req.status === 'Completed') {
                       <button
                         type="button"
-                        class="primary-btn small-btn"
+                        class="btn primary primary-btn"
                         (click)="downloadExport(req.id)"
                         [attr.data-testid]="'dsr-download-' + req.id">
                         Download export
@@ -274,50 +275,44 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
               }
             </tbody>
           </table>
+          </div>
         }
       </section>
     </section>
   `,
   styles: [`
-    .dsr-page { padding: 1.5rem; max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
-    .dsr-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
-    .dsr-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
-    .subtitle { margin: 0; color: #475569; font-size: 0.92rem; }
-    .card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 1rem 1.25rem; background: #fff; }
-    .card h2 { margin: 0 0 0.75rem; font-size: 1.15rem; }
-    .admin-card { border-color: #cbd5e1; background: #f8fafc; }
-    .audit-note { margin: 0 0 0.75rem; font-size: 0.88rem; color: #334155; font-weight: 500; }
-    .field-row { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.75rem; }
-    .field-row label { font-size: 0.88rem; font-weight: 600; color: #1e293b; }
-    .field-row input { padding: 0.45rem 0.6rem; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.92rem; }
-    .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
-    .actions-row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-    .primary-btn, .secondary-btn, .danger-btn { padding: 0.45rem 0.9rem; border-radius: 6px; border: 1px solid transparent; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
-    .primary-btn { background: #0f172a; color: #fff; }
-    .secondary-btn { background: #f1f5f9; color: #0f172a; border-color: #cbd5e1; }
-    .danger-btn { background: #b91c1c; color: #fff; }
-    .small-btn { padding: 0.3rem 0.65rem; font-size: 0.82rem; }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    .confirm-box { margin-top: 1rem; padding: 1rem; border: 1px solid #fecaca; background: #fef2f2; border-radius: 6px; }
-    .confirm-box h3 { margin: 0 0 0.5rem; font-size: 1rem; color: #991b1b; }
-    .scope-list { margin: 0 0 0.75rem; padding-left: 1.25rem; font-size: 0.88rem; color: #334155; }
-    .scope-list li { margin-bottom: 0.25rem; }
-    .status-banner { padding: 0.6rem 0.85rem; border-radius: 6px; background: #dcfce7; color: #166534; margin: 0; font-size: 0.9rem; }
-    .error-banner { padding: 0.6rem 0.85rem; border-radius: 6px; background: #fee2e2; color: #991b1b; margin: 0; font-size: 0.9rem; }
-    .list-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; }
+    .dsr-page { max-width: 1100px; display: flex; flex-direction: column; gap: var(--section-gap); overflow-wrap: anywhere; }
+    .page-heading { margin-bottom: 0; }
+    .live-region:empty { margin-bottom: -16px; }
+    .card { padding: var(--panel-pad); min-width: 0; }
+    .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
+    .admin-card { border-top: 4px solid var(--ink); }
+    .audit-note { margin: 0 0 12px; font-size: 0.88rem; font-weight: 500; }
+    .field-row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; min-width: 0; }
+    .field-row label { font-size: 0.85rem; font-weight: 600; }
+    .field-row input { width: 100%; min-width: 0; }
+    .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); column-gap: 16px; }
+    .actions-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .confirm-box { margin-top: 16px; padding: 16px; border: 1px solid var(--danger); background: var(--danger-bg); border-radius: 10px; }
+    .confirm-box h3 { margin: 0 0 8px; font-size: 1rem; color: var(--danger); }
+    .scope-list { margin: 0 0 12px; padding-left: 20px; font-size: 0.88rem; }
+    .scope-list li { margin-bottom: 4px; }
+    .status-banner, .error-banner { margin: 0; padding: 10px 14px; border-left: 4px solid; border-radius: 8px; font-size: 0.9rem; }
+    .status-banner { background: var(--success-bg); color: var(--success); }
+    .error-banner { background: var(--danger-bg); color: var(--danger); }
+    .list-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
     .list-header h2 { margin: 0; }
-    .inprogress-hint { font-size: 0.85rem; color: #92400e; background: #fef3c7; padding: 0.25rem 0.6rem; border-radius: 4px; }
-    .dsr-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    .dsr-table th, .dsr-table td { border-bottom: 1px solid #e2e8f0; padding: 0.55rem 0.5rem; text-align: left; vertical-align: top; }
-    .status-badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 4px; font-size: 0.8rem; font-weight: 600; }
-    .status-badge.pending { background: #e2e8f0; color: #334155; }
-    .status-badge.inprogress { background: #fef3c7; color: #92400e; }
-    .status-badge.completed { background: #dcfce7; color: #166534; }
-    .status-badge.failed { background: #fee2e2; color: #991b1b; }
-    .failure-reason { margin-top: 0.25rem; font-size: 0.8rem; color: #991b1b; }
-    .sub-meta { font-size: 0.8rem; color: #64748b; }
-    .steps-list { margin: 0; padding-left: 1.1rem; font-size: 0.82rem; }
-    .empty-state { color: #64748b; margin: 0.5rem 0 0; }
+    .inprogress-hint { font-size: 0.85rem; color: var(--warning); background: var(--warning-bg); padding: 4px 10px; border-radius: 6px; }
+    td { vertical-align: top; min-width: 100px; }
+    .status-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .status-badge.pending { background: var(--tint); }
+    .status-badge.inprogress { background: var(--warning-bg); color: var(--warning); }
+    .status-badge.completed { background: var(--success-bg); color: var(--success); }
+    .status-badge.failed { background: var(--danger-bg); color: var(--danger); }
+    .failure-reason { margin-top: 4px; font-size: 0.8rem; color: var(--danger); }
+    .sub-meta { font-size: 0.8rem; color: var(--muted); }
+    .steps-list { margin: 0; padding-left: 18px; font-size: 0.82rem; }
+    .empty-state { color: var(--muted); margin: 8px 0 0; }
   `],
 })
 export class DataSubjectRequestsComponent implements OnInit {

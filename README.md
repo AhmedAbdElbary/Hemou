@@ -29,7 +29,7 @@
 
 ## Screenshots
 
-Captured from the running stack behind the Caddy TLS proxy using synthetic engineering and multi-service demo data.
+Captured from the Angular Pages demo using synthetic engineering and multi-service data. Hemou follows the device theme until you use **Night mode** in the app bar. The browser remembers your choice. On smaller screens, **Menu** opens navigation and **History** opens saved conversations.
 
 | Cited Streaming Chat | GraphRAG Service Impact Explorer |
 | :---: | :---: |
@@ -38,15 +38,15 @@ Captured from the running stack behind the Caddy TLS proxy using synthetic engin
 | ![Document library](docs/screenshots/library.png) | ![Admin and external AI governance](docs/screenshots/admin.png) |
 
 <details>
-<summary><strong>More UI Screens (5):</strong> API Contracts, Audit Log, Privacy & DSR, Evaluation Dashboard, Ingestion Jobs</summary>
+<summary><strong>More UI Screens (6):</strong> API Contracts, Audit Log, Privacy & DSR, Evaluation Dashboard, Ingestion Jobs, Night Mode</summary>
 
 | API Contracts | Tamper-Evident Audit Log |
 | :---: | :---: |
 | ![API contracts](docs/screenshots/contracts.png) | ![Audit log](docs/screenshots/audit.png) |
 | **GDPR Privacy & DSR** | **Evaluation Dashboard** |
 | ![Privacy and DSR panel](docs/screenshots/privacy.png) | ![Evaluation dashboard](docs/screenshots/evaluation.png) |
-| **Ingestion Jobs & Dead-Letter Queue** | |
-| ![Ingestion jobs](docs/screenshots/jobs.png) | |
+| **Ingestion Jobs & Dead-Letter Queue** | **Night Mode** |
+| ![Ingestion jobs](docs/screenshots/jobs.png) | ![Cited chat in night mode](docs/screenshots/chat-night.png) |
 
 </details>
 

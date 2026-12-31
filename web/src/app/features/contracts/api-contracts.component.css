@@ -1,325 +1,227 @@
-.contracts {
-  padding: 1.25rem 1.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  height: 100%;
-  box-sizing: border-box;
-}
-
-.contracts-header h1 {
-  margin: 0;
-  font-size: 1.35rem;
-  color: #0f172a;
-}
-
-.contracts-subtitle {
-  margin: 0.25rem 0 0;
-  font-size: 0.9rem;
-  color: #475569;
-}
-
 .contracts-layout {
   display: grid;
-  grid-template-columns: 340px 1fr;
-  gap: 1.25rem;
-  flex: 1;
-  min-height: 0;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: var(--section-gap);
+  align-items: start;
 }
 
 .contract-list-panel,
 .contract-detail {
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 0.85rem;
-  overflow-y: auto;
-}
-
-.contract-list-panel {
-  background: #f8fafc;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.contract-list-panel h2 {
-  margin: 0.25rem 0 0;
-  font-size: 0.95rem;
-  color: #1e293b;
+  min-width: 0;
+  padding: var(--panel-pad);
+  overflow-wrap: anywhere;
 }
 
 .contract-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
 }
 
-.filter-select,
-.filter-input {
-  padding: 0.4rem 0.55rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background: #fff;
-  font: inherit;
-  font-size: 0.85rem;
+.filter-select {
+  grid-column: 1 / -1;
 }
 
-.filter-input {
-  flex: 1;
-  min-width: 120px;
+h3,
+.contract-list-panel h2 {
+  margin: var(--section-gap) 0 12px;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
-.filter-btn,
-.pager-btn {
-  padding: 0.4rem 0.8rem;
-  border: 1px solid #4f46e5;
-  border-radius: 6px;
-  background: #4f46e5;
-  color: #fff;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.pager-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.contract-list {
-  list-style: none;
+.contract-list,
+.operation-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
+  list-style: none;
 }
 
-.contract-item {
+.scheme-table td { min-width: 104px; }
+.scheme-table td:last-child { min-width: 220px; }
+
+.contract-item,
+.operation-card {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.5rem 0.65rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background: #fff;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
   color: inherit;
   text-decoration: none;
 }
 
-.contract-item.selected,
 .contract-item:hover,
-.contract-item:focus-visible {
-  border-color: #4f46e5;
-  background: #eef2ff;
+.contract-item.selected {
+  border-color: var(--accent);
+  background: var(--tint);
 }
 
-.contract-title {
+.contract-item.selected {
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+
+.operation-card {
+  border-left: 3px solid var(--ink);
+}
+
+.contract-title,
+.operation-path {
   font-weight: 600;
-  font-size: 0.88rem;
-  color: #0f172a;
+  font-size: 0.9rem;
 }
 
-.contract-meta {
-  font-size: 0.75rem;
-  color: #64748b;
-  font-family: ui-monospace, monospace;
+.contract-meta,
+.detail-version,
+.operation-identifier {
   margin: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.contract-top,
+.operation-top,
+.detail-header h2,
+.effective-auth,
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pager {
+  justify-content: space-between;
+  margin-top: 16px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.detail-header h2 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
 }
 
 .kind-badge,
 .method-badge,
-.direction-badge {
+.direction-badge,
+.auth-badge {
+  padding: 1px 7px;
+  border-radius: 4px;
   font-size: 0.7rem;
   font-weight: 700;
   text-transform: uppercase;
-  padding: 0.1rem 0.4rem;
-  border-radius: 4px;
-  background: #e0e7ff;
-  color: #3730a3;
+}
+
+.kind-badge {
+  background: var(--tint);
+  color: var(--accent);
 }
 
 .method-badge {
-  background: #dcfce7;
-  color: #166534;
+  background: var(--success-bg);
+  color: var(--success);
 }
 
 .method-badge[data-method='POST'],
 .method-badge[data-method='PUT'],
-.method-badge[data-method='PATCH'] {
-  background: #fef3c7;
-  color: #92400e;
+.method-badge[data-method='PATCH'],
+.auth-unknown {
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 
-.method-badge[data-method='DELETE'] {
-  background: #fee2e2;
-  color: #991b1b;
+.method-badge[data-method='DELETE'],
+.auth-anonymous {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.auth-unknown {
+  border: 1px dashed #b26b00;
 }
 
 .direction-badge {
-  background: #f3e8ff;
-  color: #6b21a8;
-}
-
-.pager {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-top: auto;
-  font-size: 0.8rem;
-  color: #475569;
-}
-
-.detail-header h2 {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 1.1rem;
-  color: #0f172a;
-}
-
-.security-schemes h3,
-.operation-group h3 {
-  margin: 1rem 0 0.5rem;
-  font-size: 0.95rem;
-  color: #1e293b;
-}
-
-.scheme-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.8rem;
-}
-
-.scheme-table th,
-.scheme-table td {
-  text-align: left;
-  border-bottom: 1px solid #e2e8f0;
-  padding: 0.3rem 0.4rem;
-}
-
-.operation-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.operation-card {
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  padding: 0.6rem 0.75rem;
-  background: #f8fafc;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.contract-top,
-.operation-top {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.operation-path {
-  font-weight: 600;
-  font-size: 0.88rem;
-}
-
-.detail-version,
-.operation-identifier {
-  font-size: 0.75rem;
-  color: #64748b;
-  font-family: ui-monospace, monospace;
+  background: var(--tint);
+  color: var(--accent);
 }
 
 .operation-summary {
   margin: 0;
-  font-size: 0.82rem;
-  color: #334155;
+  font-size: 0.85rem;
 }
 
 .effective-auth {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
   font-size: 0.8rem;
 }
 
 .auth-label {
   font-weight: 600;
-  color: #475569;
-}
-
-.auth-badge {
-  padding: 0.1rem 0.45rem;
-  border-radius: 4px;
-  font-weight: 600;
-}
-
-.auth-unknown {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px dashed #d97706;
-}
-
-.auth-anonymous {
-  background: #fee2e2;
-  color: #991b1b;
+  color: var(--muted);
 }
 
 .auth-group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.1rem 0.4rem;
-  border: 1px solid #cbd5e1;
+  gap: 5px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
   border-radius: 4px;
-  background: #fff;
 }
 
 .auth-op {
   font-size: 0.7rem;
   font-weight: 700;
-  color: #64748b;
-}
-
-.auth-scopes {
-  color: #475569;
+  color: var(--muted);
 }
 
 .schema-viewer summary {
-  cursor: pointer;
   font-size: 0.8rem;
   font-weight: 600;
-  color: #3730a3;
+  color: var(--accent);
+  cursor: pointer;
 }
 
 .schema-viewer pre {
-  margin: 0.35rem 0 0;
-  padding: 0.5rem;
-  background: #0f172a;
+  overflow: auto;
+  max-height: 320px;
+  margin: 6px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: #202522;
   color: #e2e8f0;
-  border-radius: 6px;
   font-size: 0.75rem;
-  overflow-x: auto;
+  overflow-wrap: normal;
 }
 
 .muted {
   font-size: 0.88rem;
-  color: #64748b;
+  color: var(--muted);
 }
 
 .error-banner {
-  font-size: 0.88rem;
-  color: #991b1b;
-  background: #fee2e2;
-  border: 1px solid #fca5a5;
-  border-radius: 6px;
-  padding: 0.6rem 0.75rem;
+  padding: 10px 14px;
+  border-left: 4px solid var(--danger);
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+@media (max-width: 900px) {
+  .contracts-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contract-list-panel {
+    max-height: 45vh;
+    overflow: auto;
+  }
 }

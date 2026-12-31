@@ -1,10 +1,11 @@
 @if (isOpen()) {
-  <aside
+  <dialog
     #drawerEl
     class="preview-drawer"
     role="dialog"
     aria-modal="true"
     aria-labelledby="preview-drawer-title"
+    (cancel)="$event.preventDefault(); close()"
     (keydown)="onKeydown($event)">
     <header class="drawer-header">
       <div>
@@ -39,7 +40,7 @@
           type="button"
           class="close-btn"
           [attr.aria-label]="i18n.t('preview.close')"
-          (click)="closed.emit()">
+          (click)="close()">
           ✕
         </button>
       </div>
@@ -63,5 +64,5 @@
         }
       }
     </div>
-  </aside>
+  </dialog>
 }

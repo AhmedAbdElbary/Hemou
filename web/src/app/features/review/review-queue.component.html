@@ -1,6 +1,9 @@
-<section class="review-page">
-  <header class="page-header">
-    <h1>Document Review Queue</h1>
+<section class="workspace review-page">
+  <header class="page-heading">
+    <div>
+      <h1>Document Review Queue</h1>
+      <p>Check extracted values against the source page before accepting them.</p>
+    </div>
     <div class="header-actions">
       <select [value]="statusFilter()" (change)="onStatusFilterChange($event)" aria-label="Filter review items by status">
         <option value="Pending">Pending</option>
@@ -9,7 +12,7 @@
         <option value="Rejected">Rejected</option>
         <option value="">All</option>
       </select>
-      <button type="button" class="refresh-btn" (click)="loadItems()">Refresh</button>
+      <button type="button" class="btn refresh-btn" (click)="loadItems()">Refresh</button>
     </div>
   </header>
 
@@ -21,7 +24,7 @@
   }
 
   <div class="split-layout">
-    <div class="left-pane">
+    <div class="surface left-pane">
       <h2>Queue Items ({{ items().length }})</h2>
       @if (isLoading()) {
         <p class="muted">Loading review items...</p>
@@ -38,7 +41,7 @@
                 (click)="selectItem(item)">
                 <div class="card-top">
                   <strong>{{ item.fileName }}</strong>
-                  <span class="status-pill">{{ item.status }}</span>
+                  <span class="badge status-pill">{{ item.status }}</span>
                 </div>
                 <div class="card-meta">{{ item.documentType }} · {{ item.fieldName ?? 'Document' }}</div>
                 <div class="card-reason">{{ item.reason }}</div>
@@ -89,16 +92,16 @@
 
           @if (item.status === 'Pending') {
             <div class="decision-actions">
-              <button type="button" class="btn-accept" [disabled]="submitting()" (click)="submitDecision('Accept')">Accept</button>
-              <button type="button" class="btn-correct" [disabled]="submitting() || !correctedValue().trim()" (click)="submitDecision('Correct')">Correct</button>
-              <button type="button" class="btn-reject" [disabled]="submitting()" (click)="submitDecision('Reject')">Reject</button>
+              <button type="button" class="btn btn-accept" [disabled]="submitting()" (click)="submitDecision('Accept')">Accept</button>
+              <button type="button" class="btn primary btn-correct" [disabled]="submitting() || !correctedValue().trim()" (click)="submitDecision('Correct')">Correct</button>
+              <button type="button" class="btn danger btn-reject" [disabled]="submitting()" (click)="submitDecision('Reject')">Reject</button>
             </div>
           }
         </div>
       }
     </div>
 
-    <div class="right-pane">
+    <div class="surface right-pane">
       <h2>Document Region Preview</h2>
       <app-pdf-region-viewer
         [pdfUrl]="pdfUrl()"

@@ -1,59 +1,41 @@
-.filter-bar {
+:host {
+  display: block;
+  border-bottom: 1px solid var(--line);
+  padding: 12px var(--gutter);
+  color: var(--muted);
+  font-size: .8125rem;
+  max-height: 40%;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.filter-bar, .scope-selector, .filter-toggle, #chat-filters:not([hidden]), label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  font-size: 0.85rem;
+  gap: 8px;
 }
-
-.scope-selector {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.scope-label {
+.filter-bar { justify-content: space-between; }
+.scope-label { margin-right: 6px; font-weight: 600; }
+button {
+  padding: 8px 12px;
   font-weight: 600;
-  color: #475569;
+  border-color: transparent;
+  background: var(--wash);
 }
-
-.scope-chip {
-  padding: 0.2rem 0.65rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 999px;
-  background: #fff;
-  color: #475569;
-  font-size: 0.82rem;
-  font-weight: 500;
-  cursor: pointer;
+button:hover, .filter-toggle[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--tint);
 }
-
-.scope-chip.active {
-  border-color: #4f46e5;
-  background: #4f46e5;
-  color: #fff;
-}
-
-.filter-field {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.filter-field select,
-.filter-field input {
-  padding: 0.25rem 0.5rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  font-size: 0.85rem;
-}
-
-.filter-checkbox {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  cursor: pointer;
+.scope-chip.active { background: var(--tint); border-color: var(--accent); color: var(--accent); }
+.filter-toggle { border-color: var(--outline); background: var(--paper); }
+#chat-filters:not([hidden]) { gap: 16px; margin-top: 16px; }
+label { max-width: 100%; }
+input, select { color: var(--ink); }
+@media (max-width: 620px) {
+  :host { padding-block: 4px 12px; }
+  .scope-label { display: none; }
+  .scope-selector { gap: 4px; }
+  button { padding: 8px 6px; }
+  #chat-filters:not([hidden]) { gap: 8px; }
 }

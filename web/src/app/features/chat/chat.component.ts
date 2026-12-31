@@ -46,6 +46,7 @@ export class ChatComponent implements OnInit {
   protected readonly i18n = inject(I18nService);
 
   private readonly messageList = viewChild.required<ElementRef<HTMLElement>>('messageList');
+  private readonly historyToggle = viewChild<ElementRef<HTMLButtonElement>>('historyToggle');
   private abortController: AbortController | null = null;
   private lastFocusedElement: HTMLElement | null = null;
   private streamGeneration = 0;
@@ -54,6 +55,7 @@ export class ChatComponent implements OnInit {
   // G2: Start with empty conversationId on first turn and reuse server-assigned ID from SSE.
   protected readonly conversationId = signal('');
   protected readonly conversations = signal<ConversationSummaryDto[]>([]);
+  protected readonly historyOpen = signal(false);
   protected readonly filter = signal<ChatFilterOptions>({});
   protected readonly activeCitation = signal<CitationEventDto | null>(null);
   protected readonly messages = signal<ChatMessage[]>([]);
@@ -64,9 +66,8 @@ export class ChatComponent implements OnInit {
 
   constructor() {
     afterRenderEffect(() => {
-      this.messages();
       const list = this.messageList().nativeElement;
-      list.scrollTop = list.scrollHeight;
+      list.scrollTop = this.messages().length ? list.scrollHeight : 0;
     });
   }
 
@@ -119,6 +120,7 @@ export class ChatComponent implements OnInit {
   }
 
   protected newChat(): void {
+    this.closeHistory();
     this.streamGeneration++;
     this.stop();
     this.isStreaming.set(false);
@@ -129,6 +131,7 @@ export class ChatComponent implements OnInit {
   }
 
   protected selectConversation(id: string): void {
+    this.closeHistory();
     if (!this.conversationService) {
       return;
     }
@@ -349,5 +352,13 @@ export class ChatComponent implements OnInit {
     ];
     const text = candidates.find((c): c is string => typeof c === 'string' && c.trim().length > 0);
     return text ?? this.i18n.t('chat.errors.noDetails');
+  }
+
+  // Closing the mobile History view hides the focused control, so focus returns to its toggle.
+  private closeHistory(): void {
+    if (this.historyOpen()) {
+      this.historyOpen.set(false);
+      this.historyToggle()?.nativeElement.focus();
+    }
   }
 }
