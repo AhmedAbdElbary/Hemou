@@ -1,11 +1,13 @@
-<section class="code-explorer">
-  <header class="code-header">
-    <h1>{{ i18n.t('code.title') }}</h1>
-    <p class="code-subtitle">{{ i18n.t('code.subtitle') }}</p>
+<section class="workspace code-explorer">
+  <header class="page-heading">
+    <div>
+      <h1>{{ i18n.t('code.title') }}</h1>
+      <p>{{ i18n.t('code.subtitle') }}</p>
+    </div>
   </header>
 
   <div class="code-layout">
-    <aside class="repo-sidebar" [attr.aria-label]="i18n.t('code.repos.heading')">
+    <aside class="surface repo-sidebar" [attr.aria-label]="i18n.t('code.repos.heading')">
       <h2>{{ i18n.t('code.repos.heading') }}</h2>
       @if (reposLoading()) {
         <p class="muted">{{ i18n.t('code.repos.loading') }}</p>
@@ -32,7 +34,7 @@
     </aside>
 
     <div class="code-main">
-      <form class="search-bar" (submit)="searchSymbols($event)">
+      <form class="surface search-bar" (submit)="searchSymbols($event)">
         <input
           type="search"
           class="search-input"
@@ -79,11 +81,11 @@
           <option value="enum">Enum</option>
         </select>
 
-        <button type="submit" class="search-btn">{{ i18n.t('code.search.button') }}</button>
+        <button type="submit" class="btn primary search-btn">{{ i18n.t('code.search.button') }}</button>
       </form>
 
       <div class="results-and-preview">
-        <section class="symbol-results" [attr.aria-label]="i18n.t('code.results.heading')">
+        <section class="surface symbol-results" [attr.aria-label]="i18n.t('code.results.heading')">
           @if (symbolsLoading()) {
             <p class="muted">{{ i18n.t('code.search.loading') }}</p>
           } @else if (symbolsError()) {
@@ -113,7 +115,7 @@
           }
         </section>
 
-        <section class="snapshot-panel" [attr.aria-label]="i18n.t('code.preview.heading')">
+        <section class="surface snapshot-panel" [attr.aria-label]="i18n.t('code.preview.heading')">
           @if (snapshotLoading()) {
             <p class="muted">{{ i18n.t('code.preview.loading') }}</p>
           } @else if (snapshotError()) {
@@ -127,7 +129,7 @@
                 {{ snap.language }} · {{ shortSha(snap.commitSha) }} · {{ snap.lineCount }} lines
               </span>
             </header>
-            <div class="snapshot-code" role="region" [attr.aria-label]="snap.relativePath">
+            <div class="snapshot-code" role="region" tabindex="0" [attr.aria-label]="snap.relativePath">
               @for (line of snap.lines; track $index; let idx = $index) {
                 <div
                   class="code-line"
