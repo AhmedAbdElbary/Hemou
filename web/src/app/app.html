@@ -13,9 +13,9 @@
   <header class="top-nav">
     <span class="brand">
       <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <path d="M3 8 16 1l13 7v16l-13 7-13-7Z" fill="#3369ef"/>
-        <path d="M10 10v14m12-16v14M10 19l12-6" stroke="white" stroke-width="3.5"/>
-        <circle cx="22" cy="8" r="3" fill="#68ebdc"/>
+        <path d="M3 3h8v12l10-5v8L3 27Z" fill="#246151"/>
+        <path d="M29 29h-8V17l-10 5v-8l18-9Z" fill="#60907b"/>
+        <path d="m11 14 10-5v8l-10 5Z" fill="#173f35"/>
       </svg>
       {{ i18n.t('app.title') }}
     </span>
@@ -26,6 +26,9 @@
       <button #menu type="button" class="menu" aria-controls="destinations"
         [attr.aria-expanded]="menuOpen()" (click)="menuOpen.set(!menuOpen())">{{ i18n.t('nav.menu') }}</button>
       <div id="destinations">
+        @if (auth.isAuthenticated()) {
+          <span class="mobile-user">{{ i18n.t('auth.signedInAs') }} {{ auth.displayName() }}</span>
+        }
         <a routerLink="/" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: true }" (click)="menuOpen.set(false)">{{ i18n.t('nav.chat') }}</a>
         @for (link of primaryLinks; track link) {
           <a [routerLink]="'/' + link" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="menuOpen.set(false)">{{ i18n.t('nav.' + link) }}</a>

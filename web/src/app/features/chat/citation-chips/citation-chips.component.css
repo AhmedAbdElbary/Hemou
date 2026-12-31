@@ -8,7 +8,7 @@
 .citations-label {
   font-size: 0.78rem;
   font-weight: 600;
-  color: #475569;
+  color: var(--muted);
 }
 
 .chips {
@@ -18,10 +18,10 @@
 }
 
 .citation-chip {
-  padding: 0.25rem 0.6rem;
-  border: 1px solid #93c5fd;
-  background: #eff6ff;
-  color: #1e40af;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: var(--wash);
+  color: var(--ink);
   border-radius: 8px;
   overflow-wrap: anywhere;
   text-align: left;
@@ -31,7 +31,6 @@
 
 .citation-chip:hover,
 .citation-chip:focus-visible {
-  background: #dbeafe;
-  outline: 2px solid #2563eb;
-  outline-offset: 1px;
+  border-color: var(--accent);
+  background: var(--tint);
 }

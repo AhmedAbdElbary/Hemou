@@ -8,7 +8,7 @@
 .code-citations-label {
   font-size: 0.78rem;
   font-weight: 600;
-  color: #475569;
+  color: var(--muted);
 }
 
 .code-chips {
@@ -20,11 +20,11 @@
 .code-citation-chip {
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding: 0.25rem 0.6rem;
-  border: 1px solid #a5b4fc;
-  background: #eef2ff;
-  color: #3730a3;
-  border-radius: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: var(--wash);
+  color: var(--ink);
+  border-radius: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.76rem;
   text-decoration: none;
@@ -32,7 +32,6 @@
 
 .code-citation-chip:hover,
 .code-citation-chip:focus-visible {
-  background: #e0e7ff;
-  outline: 2px solid #4f46e5;
-  outline-offset: 1px;
+  border-color: var(--accent);
+  background: var(--tint);
 }

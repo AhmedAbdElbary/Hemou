@@ -62,11 +62,11 @@ export interface UploadJobProgress {
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      border: 2px dashed #8fa3c4;
+      border: 1px dashed var(--outline);
       border-radius: var(--radius);
       padding: 16px 20px;
       margin-bottom: 16px;
-      background: radial-gradient(#c5d2ea 1px, transparent 1px) 0 0 / 16px 16px, var(--paper);
+      background: var(--paper);
       overflow-wrap: anywhere;
     }
     .upload-dropzone h2 {
@@ -87,7 +87,7 @@ export interface UploadJobProgress {
       padding: 8px 16px;
       background: var(--accent);
       color: #fff;
-      border-radius: 8px;
+      border-radius: 99px;
       font-weight: 600;
       cursor: pointer;
     }

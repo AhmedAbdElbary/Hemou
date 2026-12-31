@@ -128,8 +128,7 @@
   height: clamp(280px, 50vh, 480px);
   border: 1px solid var(--line);
   border-radius: 8px;
-  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size: 24px 24px;
+  background: var(--wash);
 }
 
 .graph-canvas[hidden] {

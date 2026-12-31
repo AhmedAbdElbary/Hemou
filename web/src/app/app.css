@@ -12,8 +12,8 @@
   justify-content: center;
   gap: 12px;
   padding: 6px 16px;
-  background: #dfebff;
-  color: #1a3b79;
+  background: var(--tint);
+  color: var(--ink);
   font-size: .8125rem;
 }
 .demo-banner a { margin-left: 6px; font-weight: 600; }
@@ -30,8 +30,9 @@
   display: flex;
   align-items: center;
   gap: clamp(12px, 1.6vw, 28px);
-  background: #101e37;
-  color: #dae4f7;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
   padding: 12px clamp(14px, 2vw, 32px);
   font-size: .875rem;
   white-space: nowrap;
@@ -40,9 +41,9 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  color: white;
-  font-size: 1.3rem;
-  font-weight: 700;
+  color: var(--ink);
+  font-size: 1.375rem;
+  font-weight: 650;
   letter-spacing: -.04em;
 }
 nav { position: relative; margin-right: auto; }
@@ -51,7 +52,7 @@ nav a, .top-nav button {
   display: block;
   border: 0;
   padding: 9px 13px;
-  border-radius: 8px;
+  border-radius: 99px;
   text-decoration: none;
   color: inherit;
   background: transparent;
@@ -68,27 +69,18 @@ nav button::after {
   margin-left: 10px;
 }
 nav.expanded button::after { transform: rotate(225deg); }
-.top-nav .menu, #secondary { display: none; }
-.top-nav .auth-btn { border: 1px solid #7988a1; padding-block: 7px; }
-.top-nav button:hover, nav a:hover { background: #293c59; }
+.top-nav .menu, #secondary, .mobile-user { display: none; }
+.top-nav .auth-btn { border: 1px solid var(--outline); color: var(--accent); }
+.top-nav button:hover, nav a:hover { background: var(--wash); }
 nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
-  background: #284576;
-  color: white;
-  box-shadow: inset 0 -2px #77baff;
+  background: var(--tint);
+  color: #174b3e;
+  font-weight: 700;
 }
 .user-badge { overflow: hidden; text-overflow: ellipsis; }
-.user-badge::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  background: #68ebdc;
-  border-radius: 50%;
-  margin: 0 9px 2px 0;
-}
 
 #secondary, #destinations {
-  --panel: 0 16px 44px #09193033;
+  --panel: 0 2px 6px #2025221a, 0 10px 28px #2025221c;
 }
 #secondary {
   position: absolute;
@@ -97,7 +89,7 @@ nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
   right: 0;
   width: 224px;
   padding: 8px;
-  background: #182b49;
+  background: var(--paper);
   border-radius: 12px;
   box-shadow: var(--panel);
   max-height: 65dvh;
@@ -115,7 +107,7 @@ nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
     left: 0;
     width: min(280px, 92vw);
     padding: 8px;
-    background: #182b49;
+    background: var(--paper);
     border-radius: 12px;
     box-shadow: var(--panel);
     max-height: 65dvh;
@@ -127,6 +119,7 @@ nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
 }
 @media (max-width: 540px) {
   .user-badge { display: none; }
+  .mobile-user { display: block; white-space: normal; overflow-wrap: anywhere; padding: 10px 13px; }
   .top-nav { padding: 9px; gap: 6px; }
   .brand { font-size: 1.1rem; gap: 5px; margin-inline: auto; }
   .top-nav button { padding-inline: 9px; }

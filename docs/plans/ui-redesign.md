@@ -4,9 +4,9 @@ Make the engineering assistant easier to use from the first question to the sour
 
 ## Design direction
 
-Give Hemou a distinctive engineering notebook identity: a custom geometric mark, fine blueprint lines and a few example questions on the empty workspace. Keep decoration away from active reading and data tables.
+Use the updated Material-inspired direction: a custom folded-paper mark, a small engineering illustration and a few example questions on the empty workspace. Keep decoration away from active reading and data tables.
 
-Use a light workspace with a deep ink header, white reading surfaces, a cool gray background, and a single strong blue for primary actions and selection. Reserve amber, red, and green for labelled states. Use the existing system fonts, a 4/8 px spacing scale, clear heading levels, modest radii and borders rather than nested cards. No remote assets or new packages.
+Use a light app bar, white reading surfaces, a warm neutral background, and a muted evergreen accent for primary actions and selection. Use labelled states, system fonts, a 4/8 px spacing scale, clear heading levels, and quiet boundaries rather than nested cards or glows. No remote assets or new packages.
 
 ```text
 Desktop

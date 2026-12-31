@@ -32,16 +32,16 @@ export function resolveIndexProfile(citation: CitationEventDto): IndexProfile {
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.02em;
-      background: #e0f2fe;
-      color: #075985;
+      background: var(--tint);
+      color: var(--accent);
     }
     .profile-badge[data-profile='code'] {
-      background: #ede9fe;
-      color: #5b21b6;
+      background: #e1e7ef;
+      color: #34455d;
     }
     .profile-badge[data-profile='api_specs'] {
-      background: #dcfce7;
-      color: #166534;
+      background: #f1e7d7;
+      color: #674521;
     }
   `,
 })
