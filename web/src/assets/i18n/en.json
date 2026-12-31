@@ -1,6 +1,9 @@
 {
   "app": {
-    "title": "Hemou"
+    "title": "Hemou",
+    "demo": "Interactive demo",
+    "demoHint": "Exploring synthetic data in your browser.",
+    "repository": "View on GitHub"
   },
   "chat": {
     "newChat": "New chat",
@@ -71,6 +74,11 @@
     "highlightRegionLabel": "Highlighted extraction region"
   },
   "nav": {
+    "menu": "Menu",
+    "more": "More",
+    "admin": "Admin",
+    "audit": "Audit",
+    "evaluation": "Evaluation",
     "chat": "Chat",
     "library": "Library",
     "code": "Code",

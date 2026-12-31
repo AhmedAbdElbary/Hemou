@@ -15,24 +15,31 @@ export class App {
   protected readonly i18n = inject(I18nService);
   protected readonly isDemoMode = environment.demoMode;
   protected readonly demoBannerDismissed = signal(false);
+  protected readonly menuOpen = signal(false);
 
-  protected readonly canAccessReview = computed(() =>
-    this.auth.hasAnyRole(['DocumentController', 'Admin']),
-  );
-
-  protected readonly canAccessJobs = computed(() =>
-    this.auth.hasAnyRole(['Admin']),
-  );
-
-  protected readonly canAccessApprovals = computed(() =>
-    this.auth.hasAnyRole(['Approver', 'Admin']),
-  );
-
-  protected readonly canAccessAudit = computed(() =>
-    this.auth.hasAnyRole(['Admin']),
-  );
+  protected readonly primaryLinks = ['library', 'code', 'contracts', 'impact'];
+  protected readonly secondaryLinks = computed(() => {
+    const links = ['privacy'];
+    if (this.auth.hasAnyRole(['Approver', 'Admin'])) links.push('approvals');
+    if (this.auth.hasAnyRole(['DocumentController', 'Admin'])) links.push('review');
+    if (this.auth.hasAnyRole(['Admin'])) links.push('jobs', 'admin', 'audit', 'evaluation');
+    return links;
+  });
 
   protected dismissDemoBanner(): void {
     this.demoBannerDismissed.set(true);
+  }
+
+  protected dismissOutside(nav: HTMLElement, target: EventTarget | null): void {
+    if (this.menuOpen() && target instanceof Node && !nav.contains(target)) {
+      this.menuOpen.set(false);
+    }
+  }
+
+  protected closeMenu(menu: HTMLButtonElement, more: HTMLButtonElement): void {
+    if (this.menuOpen()) {
+      this.menuOpen.set(false);
+      (menu.offsetWidth ? menu : more).focus();
+    }
   }
 }

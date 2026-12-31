@@ -198,6 +198,7 @@ test('US-5: Engineer drafts CR, Approver edits & confirms, live SSE updates Engi
   });
 
   await signInWithMockOidc(approverPage, 'approver');
+  await approverPage.getByRole('button', { name: 'More', exact: true }).click();
   await approverPage.locator('nav a[href="/approvals"]').click();
 
   const approverCard = approverPage.locator(`[data-approval-id="${approvalId}"]`);

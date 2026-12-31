@@ -2,44 +2,50 @@
   @if (isDemoMode && !demoBannerDismissed()) {
     <div class="demo-banner" role="status" data-testid="demo-mode-banner">
       <span>
-        <strong>Interactive Static Demo (GitHub Pages)</strong> — exploring Hemou's Angular 21 UI with realistic in-browser synthetic data. Clone &amp; run via Docker Compose for the live .NET 10 + PostgreSQL/pgvector + Ollama stack.
-        <a href="https://github.com/AhmedAbdElbary/Hemou" target="_blank" rel="noopener noreferrer">View GitHub repository</a>
+        <strong>{{ i18n.t('app.demo') }}</strong> {{ i18n.t('app.demoHint') }}
+        <a href="https://github.com/AhmedAbdElbary/Hemou" target="_blank" rel="noopener noreferrer">{{ i18n.t('app.repository') }}</a>
       </span>
       <button type="button" class="demo-banner-dismiss" aria-label="Dismiss demo banner" (click)="dismissDemoBanner()">
         Dismiss
       </button>
     </div>
   }
-  <nav class="top-nav" aria-label="Primary navigation">
-    <span class="brand">{{ i18n.t('app.title') }}</span>
-    <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">{{ i18n.t('nav.chat') }}</a>
-    <a routerLink="/library" routerLinkActive="active">{{ i18n.t('nav.library') }}</a>
-    <a routerLink="/code" routerLinkActive="active">{{ i18n.t('nav.code') }}</a>
-    <a routerLink="/contracts" routerLinkActive="active">{{ i18n.t('nav.contracts') }}</a>
-    <a routerLink="/impact" routerLinkActive="active">{{ i18n.t('nav.impact') }}</a>
-    <a routerLink="/privacy" routerLinkActive="active">{{ i18n.t('nav.privacy') }}</a>
-    @if (canAccessApprovals()) {
-      <a routerLink="/approvals" routerLinkActive="active">{{ i18n.t('nav.approvals') }}</a>
-    }
-    @if (canAccessReview()) {
-      <a routerLink="/review" routerLinkActive="active">{{ i18n.t('nav.review') }}</a>
-    }
-    @if (canAccessJobs()) {
-      <a routerLink="/jobs" routerLinkActive="active">{{ i18n.t('nav.jobs') }}</a>
-    }
-    @if (canAccessAudit()) {
-      <a routerLink="/admin" routerLinkActive="active">Admin</a>
-      <a routerLink="/audit" routerLinkActive="active">Audit</a>
-      <a routerLink="/evaluation" routerLinkActive="active">Evaluation</a>
-    }
-    <span class="nav-spacer"></span>
+  <header class="top-nav">
+    <span class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M3 8 16 1l13 7v16l-13 7-13-7Z" fill="#3369ef"/>
+        <path d="M10 10v14m12-16v14M10 19l12-6" stroke="white" stroke-width="3.5"/>
+        <circle cx="22" cy="8" r="3" fill="#68ebdc"/>
+      </svg>
+      {{ i18n.t('app.title') }}
+    </span>
+    <nav #nav aria-label="Primary navigation" [class.expanded]="menuOpen()"
+      (keydown.escape)="closeMenu(menu, more)"
+      (focusout)="dismissOutside(nav, $event.relatedTarget)"
+      (document:click)="dismissOutside(nav, $event.target)">
+      <button #menu type="button" class="menu" aria-controls="destinations"
+        [attr.aria-expanded]="menuOpen()" (click)="menuOpen.set(!menuOpen())">{{ i18n.t('nav.menu') }}</button>
+      <div id="destinations">
+        <a routerLink="/" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: true }" (click)="menuOpen.set(false)">{{ i18n.t('nav.chat') }}</a>
+        @for (link of primaryLinks; track link) {
+          <a [routerLink]="'/' + link" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="menuOpen.set(false)">{{ i18n.t('nav.' + link) }}</a>
+        }
+        <button #more type="button" class="more" aria-controls="secondary"
+          [attr.aria-expanded]="menuOpen()" (click)="menuOpen.set(!menuOpen())">{{ i18n.t('nav.more') }}</button>
+        <div id="secondary">
+          @for (link of secondaryLinks(); track link) {
+            <a [routerLink]="'/' + link" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="menuOpen.set(false)">{{ i18n.t('nav.' + link) }}</a>
+          }
+        </div>
+      </div>
+    </nav>
     @if (auth.isAuthenticated()) {
-      <span class="user-badge">{{ i18n.t('auth.signedInAs') }} {{ auth.displayName() }}</span>
+      <span class="user-badge" [title]="auth.displayName()"><span class="sr-only">{{ i18n.t('auth.signedInAs') }}</span> {{ auth.displayName() }}</span>
       <button type="button" class="auth-btn" (click)="auth.logout()">{{ i18n.t('auth.signOut') }}</button>
     } @else {
       <button type="button" class="auth-btn" (click)="auth.login()">{{ i18n.t('auth.signIn') }}</button>
     }
-  </nav>
+  </header>
   @if (auth.requiresRelogin()) {
     <div class="relogin-banner" role="alert">
       <span>{{ i18n.t('auth.reloginPrompt') }}</span>

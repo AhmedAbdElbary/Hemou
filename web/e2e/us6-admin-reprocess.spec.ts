@@ -61,6 +61,7 @@ test('US-6: Admin adds a new format and document type via config and triggers re
   });
 
   await signInWithMockOidc(page, 'admin-us6');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'Admin' }).click();
   await expect(page).toHaveURL(/\/admin$/);
 
@@ -102,6 +103,8 @@ test('US-6: Non-Admin user is forbidden from /admin', async ({ page }) => {
   );
 
   await signInWithMockOidc(page, 'reader-us6');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Privacy' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(0);
 
   await page.goto('/admin');

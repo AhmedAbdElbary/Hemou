@@ -42,4 +42,21 @@ describe('App', () => {
     const loaded = await privacyRoute!.loadComponent!();
     expect(loaded).toBeTruthy();
   });
+
+  it('opens secondary navigation for the current role and dismisses it on Escape', () => {
+    TestBed.inject(AuthService).setTestSession('approver', ['Approver']);
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const more = el.querySelector<HTMLButtonElement>('.more')!;
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    more.click();
+    fixture.detectChanges();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(Array.from(el.querySelectorAll('#secondary a'), a => a.textContent?.trim()))
+      .toEqual(['Privacy', 'Approvals']);
+    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+  });
 });
