@@ -1,8 +1,8 @@
 .code-citations {
-  margin-top: 0.6rem;
+  margin-top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 4px;
 }
 
 .code-citations-label {
@@ -14,7 +14,7 @@
 .code-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 8px;
 }
 
 .code-citation-chip {

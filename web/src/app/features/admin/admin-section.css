@@ -7,32 +7,36 @@
 }
 
 .admin-section {
-  gap: 20px;
+  gap: var(--section-gap);
 }
 
 h2 {
   margin: 0;
-  padding-left: 10px;
+  padding-left: 12px;
   border-left: 4px solid var(--accent);
   font-size: 1.05rem;
 }
 
 .admin-form {
-  padding: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: var(--panel-pad);
 }
+
+.admin-form > button { justify-self: start; }
 
 .form-row {
   display: grid;
   align-items: end;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 16px;
 }
 
 .form-row label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
   font-size: 0.82rem;
   font-weight: 600;
@@ -48,6 +52,7 @@ h2 {
   flex-direction: row;
   align-items: center;
   align-self: end;
+  min-height: 32px;
 }
 
 .action-row,
@@ -55,6 +60,7 @@ h2 {
 .badge-group {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 

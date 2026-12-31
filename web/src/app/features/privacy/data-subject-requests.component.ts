@@ -281,17 +281,17 @@ import { DataSubjectRequestsService } from './data-subject-requests.service';
     </section>
   `,
   styles: [`
-    .dsr-page { max-width: 1100px; display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
+    .dsr-page { max-width: 1100px; display: flex; flex-direction: column; gap: var(--section-gap); overflow-wrap: anywhere; }
     .page-heading { margin-bottom: 0; }
     .live-region:empty { margin-bottom: -16px; }
-    .card { padding: 18px 20px; min-width: 0; }
+    .card { padding: var(--panel-pad); min-width: 0; }
     .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
     .admin-card { border-top: 4px solid var(--ink); }
     .audit-note { margin: 0 0 12px; font-size: 0.88rem; font-weight: 500; }
-    .field-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; min-width: 0; }
+    .field-row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; min-width: 0; }
     .field-row label { font-size: 0.85rem; font-weight: 600; }
     .field-row input { width: 100%; min-width: 0; }
-    .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+    .admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); column-gap: 16px; }
     .actions-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .confirm-box { margin-top: 16px; padding: 16px; border: 1px solid var(--danger); background: var(--danger-bg); border-radius: 10px; }
     .confirm-box h3 { margin: 0 0 8px; font-size: 1rem; color: var(--danger); }

@@ -1,7 +1,7 @@
 .code-layout {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--section-gap);
   align-items: start;
 }
 
@@ -11,11 +11,11 @@
   min-width: 0;
   max-height: 70vh;
   overflow: auto;
-  padding: 14px;
+  padding: var(--panel-pad);
 }
 
 h2 {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -37,7 +37,7 @@ h2 {
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 9px 12px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);
@@ -78,15 +78,15 @@ h2 {
 
 .code-main {
   display: grid;
-  gap: 14px;
+  gap: var(--section-gap);
   min-width: 0;
 }
 
 .search-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px;
+  gap: 12px;
+  padding: var(--panel-pad);
 }
 
 .search-input {
@@ -103,7 +103,7 @@ h2 {
 .results-and-preview {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-  gap: 14px;
+  gap: var(--section-gap);
   align-items: start;
 }
 
@@ -208,7 +208,7 @@ h2 {
   }
 
   .repo-sidebar {
-    max-height: 180px;
+    max-height: 32dvh;
   }
 
   .repo-list {

@@ -1,7 +1,7 @@
 .detail-panel {
   display: block;
-  margin-top: 20px;
-  padding: clamp(14px, 3vw, 24px);
+  margin-top: var(--section-gap);
+  padding: var(--panel-pad);
   border-top: 4px solid var(--accent);
   overflow-wrap: anywhere;
 }
@@ -16,12 +16,13 @@
 }
 
 .detail-header {
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
 .detail-header h2 {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   font-size: 1.25rem;
 }
 
@@ -81,10 +82,11 @@
 }
 
 .section {
-  margin-top: 20px;
+  margin-top: var(--section-gap);
 }
 
 .section h3 {
+  margin-bottom: 12px;
   font-size: 0.78rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -120,7 +122,8 @@
 .proc-grid {
   display: grid;
   grid-template-columns: minmax(96px, 170px) minmax(0, 1fr);
-  gap: 6px 12px;
+  gap: 8px 16px;
+  margin: 0;
 }
 
 .proc-grid dt {

@@ -132,27 +132,24 @@ import { I18nService } from '../../../core/i18n/i18n.service';
       border: 1px solid var(--line);
       border-top: 4px solid var(--accent);
       border-radius: var(--radius);
-      padding: 16px;
-      margin: 8px 0;
+      padding: var(--panel-pad);
       background: var(--paper);
       box-shadow: var(--shadow);
       min-width: 0;
       overflow-wrap: anywhere;
     }
-    .approval-header {
+    .approval-header, .approval-header > div {
       display: flex;
       flex-wrap: wrap;
-      justify-content: space-between;
       align-items: center;
       gap: 8px;
-      margin-bottom: 8px;
     }
+    .approval-header { justify-content: space-between; margin-bottom: 12px; }
     .target-badge, .etag-badge, .status-pill {
       display: inline-block;
       padding: 2px 10px;
       border-radius: 999px;
       font-size: 0.75rem;
-      margin-left: 6px;
       background: var(--tint);
     }
     .status-pill { font-weight: 700; }
@@ -165,27 +162,27 @@ import { I18nService } from '../../../core/i18n/i18n.service';
     .meta-row {
       display: flex;
       flex-wrap: wrap;
-      gap: 12px;
+      gap: 8px 16px;
       font-size: 0.82rem;
       color: var(--muted);
-      margin-bottom: 10px;
+      margin-bottom: 16px;
     }
     .diff-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-      gap: 10px;
-      margin-bottom: 10px;
+      gap: 16px;
+      margin-bottom: 16px;
     }
     .diff-pane { min-width: 0; }
     .diff-pane pre, .execution-result pre {
       background: var(--wash);
       border: 1px solid var(--line);
       border-radius: 8px;
-      padding: 10px;
+      padding: 12px;
       font-size: 0.78rem;
       max-height: 320px;
       overflow: auto;
-      margin: 4px 0 0;
+      margin: 8px 0 0;
     }
     .diff-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
     .notice-banner, .error-banner {
@@ -197,10 +194,11 @@ import { I18nService } from '../../../core/i18n/i18n.service';
     }
     .notice-banner { background: var(--warning-bg); color: var(--warning); }
     .error-banner { background: var(--danger-bg); color: var(--danger); }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+    .edit-box label { display: block; margin-top: 12px; }
     .edit-box textarea, .edit-box input, .note-row input {
       width: 100%;
-      margin-top: 4px;
+      margin-top: 8px;
     }
     .sod-hint { font-size: 0.8rem; color: var(--muted); font-style: italic; }
   `,

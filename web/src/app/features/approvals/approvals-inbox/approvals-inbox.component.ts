@@ -71,13 +71,13 @@ import { ApprovalCardComponent } from '../approval-card/approval-card.component'
     .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--line); }
     .tabs button { padding: 10px 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
     .tabs button.active { border-bottom-color: var(--accent); color: var(--ink); }
-    .inbox-layout { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .inbox-layout { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--section-gap); align-items: start; }
     .approval-list { list-style: none; padding: 0; margin: 0; overflow: hidden; }
     .approval-list li { border-bottom: 1px solid var(--line); cursor: pointer; }
     .approval-list button { display: block; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
     .approval-list button:focus-visible { outline-offset: -3px; }
     .approval-list li.selected { background: var(--tint); box-shadow: inset 4px 0 0 var(--accent); }
-    .row-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+    .row-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
     .row-sub { display: block; font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
     .detail-pane { min-width: 0; }
     .empty { padding: 32px; border: 2px dashed var(--line); border-radius: var(--radius); color: var(--muted); text-align: center; }

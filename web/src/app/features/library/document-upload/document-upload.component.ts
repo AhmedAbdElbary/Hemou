@@ -64,8 +64,8 @@ export interface UploadJobProgress {
       gap: 12px;
       border: 1px dashed var(--outline);
       border-radius: var(--radius);
-      padding: 16px 20px;
-      margin-bottom: 16px;
+      padding: var(--panel-pad);
+      margin-bottom: var(--section-gap);
       background: var(--paper);
       overflow-wrap: anywhere;
     }
@@ -84,7 +84,7 @@ export interface UploadJobProgress {
     .upload-btn {
       position: relative;
       display: inline-block;
-      padding: 8px 16px;
+      padding: 10px 18px;
       background: var(--accent);
       color: var(--on-accent);
       border-radius: 99px;

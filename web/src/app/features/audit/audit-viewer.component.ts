@@ -73,7 +73,7 @@ import { AuditEntryDto, AuditService, AuditVerificationDto } from '../../core/au
     .chain-badge.valid { background: var(--success-bg); color: var(--success); }
     .chain-badge.expired { background: var(--warning-bg); color: var(--warning); }
     .chain-badge.broken { background: var(--danger-bg); color: var(--danger); }
-    .filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; margin-bottom: 16px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 12px; padding: var(--panel-pad); margin-bottom: var(--section-gap); }
     .filters input { flex: 1 1 170px; min-width: 0; }
     td { min-width: 100px; overflow-wrap: anywhere; }
     .hash-cell { font-family: ui-monospace, monospace; white-space: nowrap; }

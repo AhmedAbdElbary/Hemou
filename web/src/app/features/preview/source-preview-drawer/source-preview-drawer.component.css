@@ -22,7 +22,7 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 0.75rem;
-  padding: 0.85rem 1rem;
+  padding: var(--panel-pad);
   border-bottom: 1px solid var(--line);
   background: var(--wash);
 }
@@ -33,7 +33,7 @@
 }
 
 .drawer-meta {
-  margin: 0.2rem 0 0;
+  margin: 8px 0 0;
   font-size: 0.8rem;
   color: var(--muted);
 }
@@ -48,7 +48,7 @@
   font-size: 0.8rem;
   color: var(--accent);
   text-decoration: none;
-  padding: 0.25rem 0.5rem;
+  padding: 8px 16px;
   border: 1px solid var(--outline);
   border-radius: 99px;
 }
@@ -65,7 +65,7 @@
 .drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 1rem;
+  padding: var(--panel-pad);
 }
 
 .markdown-preview {

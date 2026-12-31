@@ -1,7 +1,7 @@
 .impact-layout {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: 324px minmax(0, 1fr);
+  gap: var(--section-gap);
   align-items: start;
 }
 
@@ -9,9 +9,9 @@
 .impact-results {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
   min-width: 0;
-  padding: 14px;
+  padding: var(--panel-pad);
   overflow-wrap: anywhere;
 }
 
@@ -20,8 +20,11 @@
 .drawer-header {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
+
+.impact-results h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.evidence-drawer p + p { margin-top: 12px; }
 
 .impact-input {
   flex: 1 1 140px;
@@ -67,11 +70,11 @@
 }
 
 .direction-toggle legend {
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .toggle-btn {
-  padding: 6px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);
@@ -136,7 +139,7 @@
 }
 
 .impact-table caption {
-  padding: 6px 0;
+  padding: 0 0 12px;
   font-weight: 700;
   text-align: left;
 }
@@ -165,7 +168,7 @@
   inset: 0 0 0 auto;
   z-index: 50;
   width: min(480px, 100vw);
-  padding: 16px;
+  padding: var(--panel-pad);
   overflow-y: auto;
   border-left: 4px solid var(--accent);
   background: var(--paper);
@@ -174,6 +177,7 @@
 }
 
 .drawer-header {
+  margin-bottom: 16px;
   justify-content: space-between;
   align-items: center;
 }

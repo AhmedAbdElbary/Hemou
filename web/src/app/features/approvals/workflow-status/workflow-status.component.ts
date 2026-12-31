@@ -38,9 +38,10 @@ import { I18nService } from '../../../core/i18n/i18n.service';
   `,
   styles: `
     .workflow-page { max-width: 860px; overflow-wrap: anywhere; }
-    .run-meta { display: flex; gap: 8px 20px; flex-wrap: wrap; padding: 16px; }
+    .page-heading { margin-top: 16px; }
+    .run-meta { display: flex; gap: 8px 20px; flex-wrap: wrap; padding: var(--panel-pad); }
     h2 { font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 24px 0 10px; }
-    .steps-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+    .steps-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
     .steps-list li { padding: 14px 16px; border-left: 4px solid var(--accent); min-width: 0; }
     .steps-list pre { margin: 8px 0 0; background: var(--wash); padding: 10px; border-radius: 8px; font-size: 0.8rem; white-space: pre-wrap; }
   `,

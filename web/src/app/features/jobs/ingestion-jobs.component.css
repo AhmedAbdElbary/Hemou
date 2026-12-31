@@ -2,9 +2,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
-  padding: 16px;
+  gap: 12px;
+  margin-bottom: var(--section-gap);
+  padding: var(--panel-pad);
 }
 
 .source-input {
@@ -16,7 +16,7 @@
 .checkbox-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-left: auto;
 }
 
@@ -53,7 +53,10 @@
 }
 
 .error-text {
-  min-width: 180px;
+  min-width: 96px;
   overflow-wrap: anywhere;
   color: var(--danger);
 }
+
+.table-wrap :is(th, td) { padding-inline: 12px; }
+.table-wrap td:not(.error-text) { white-space: nowrap; }

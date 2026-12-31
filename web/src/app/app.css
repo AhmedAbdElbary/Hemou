@@ -33,7 +33,7 @@
   background: var(--paper);
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  padding: 12px clamp(14px, 2vw, 32px);
+  padding: 12px var(--gutter);
   font-size: .875rem;
   white-space: nowrap;
 }
@@ -85,6 +85,7 @@ nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
 }
 #secondary {
   position: absolute;
+  border: 1px solid var(--line);
   z-index: 10;
   top: calc(100% + 8px);
   right: 0;
@@ -102,6 +103,7 @@ nav a.active, nav:has(#secondary .active) .more, nav.expanded button {
   .top-nav .more, #destinations { display: none; }
   .expanded #destinations {
     display: grid;
+    border: 1px solid var(--line);
     position: absolute;
     z-index: 10;
     top: calc(100% + 8px);

@@ -2,11 +2,11 @@
 .sidebar {
   height: 100%;
   overflow-y: auto;
-  padding: 20px 16px;
+  padding: var(--panel-pad) 16px;
   background: var(--wash);
   border-right: 1px solid var(--line);
 }
-.sidebar-header { display: flex; flex-direction: column-reverse; gap: 28px; }
+.sidebar-header { display: flex; flex-direction: column-reverse; gap: 24px; }
 .sidebar-header h2 {
   font-size: .71875rem;
   text-transform: uppercase;
@@ -28,7 +28,7 @@
   overflow-wrap: anywhere;
 }
 .conv-select:hover, .active .conv-select { color: var(--accent); }
-.conv-actions { display: flex; gap: 6px; }
+.conv-actions { display: flex; gap: 8px; margin-top: 4px; }
 .icon-btn { padding: 6px; font-size: .78rem; color: var(--muted); }
 .icon-btn:hover { background: var(--wash); }
 .icon-btn.danger { color: var(--danger); }

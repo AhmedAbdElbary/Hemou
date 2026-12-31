@@ -30,7 +30,7 @@ export type AdminTab = 'sources' | 'jobs' | 'formats-types' | 'profiles-provider
       <header class="page-heading">
         <div>
           <h1>Administration</h1>
-          <p>Manage sources, jobs, formats, document types, templates, index profiles, AI providers, and settings.</p>
+          <p>Manage ingestion, document types, index profiles and AI providers.</p>
         </div>
         <div class="header-links">
           <a routerLink="/audit" class="btn">Audit Log</a>
@@ -39,8 +39,9 @@ export type AdminTab = 'sources' | 'jobs' | 'formats-types' | 'profiles-provider
       </header>
 
       <div class="surface reprocess-bar" data-testid="reprocess-bar">
-        <span class="reprocess-title">Re-process Documents (US-6):</span>
+        <label class="reprocess-title" for="reprocess-source">Document source</label>
         <input
+          id="reprocess-source"
           type="text"
           [(ngModel)]="reprocessSource"
           name="reprocessSource"
@@ -97,10 +98,10 @@ export type AdminTab = 'sources' | 'jobs' | 'formats-types' | 'profiles-provider
     </section>
   `,
   styles: [`
-    .admin-dashboard { display: flex; flex-direction: column; gap: 16px; }
+    .admin-dashboard { display: flex; flex-direction: column; gap: var(--section-gap); }
     .page-heading { margin-bottom: 0; }
     .header-links { display: flex; flex-wrap: wrap; gap: 8px; }
-    .reprocess-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border-left: 4px solid var(--accent); }
+    .reprocess-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: var(--panel-pad); border-left: 4px solid var(--accent); }
     .reprocess-bar input[type='text'] { flex: 1 1 220px; min-width: 0; max-width: 360px; }
     .reprocess-title { font-weight: 700; font-size: 0.9rem; }
     .checkbox-label { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; }

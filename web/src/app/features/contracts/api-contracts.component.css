@@ -1,32 +1,30 @@
 .contracts-layout {
   display: grid;
   grid-template-columns: 340px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--section-gap);
   align-items: start;
 }
 
 .contract-list-panel,
 .contract-detail {
   min-width: 0;
-  padding: 14px;
+  padding: var(--panel-pad);
   overflow-wrap: anywhere;
 }
 
 .contract-filters {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
 }
 
-.filter-select,
-.filter-input {
-  flex: 1 1 120px;
-  min-width: 0;
+.filter-select {
+  grid-column: 1 / -1;
 }
 
 h3,
 .contract-list-panel h2 {
-  margin: 16px 0 8px;
+  margin: var(--section-gap) 0 12px;
   font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -42,12 +40,15 @@ h3,
   list-style: none;
 }
 
+.scheme-table td { min-width: 104px; }
+.scheme-table td:last-child { min-width: 220px; }
+
 .contract-item,
 .operation-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);
@@ -92,18 +93,18 @@ h3,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .pager {
   justify-content: space-between;
-  margin-top: 12px;
+  margin-top: 16px;
   font-size: 0.8rem;
   color: var(--muted);
 }
 
 .detail-header h2 {
-  margin: 0 0 4px;
+  margin: 0 0 8px;
   font-size: 1.2rem;
 }
 

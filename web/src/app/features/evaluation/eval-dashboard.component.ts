@@ -111,9 +111,10 @@ import { EvalComparisonDto, EvalRunSummaryDto, EvaluationService } from '../../c
     .metric-chip.failed { background: var(--danger-bg); color: var(--danger); }
     .metric-chip.unmeasured { background: var(--tint); color: var(--muted); }
     .metric-chip.diagnostic { background: var(--warning-bg); color: var(--warning); }
-    .compare-controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; margin-top: 16px; }
+    .compare-controls { display: flex; flex-wrap: wrap; gap: 12px; padding: var(--panel-pad); margin-top: var(--section-gap); }
     .compare-controls select { flex: 1 1 220px; min-width: 0; max-width: 100%; }
-    .comparison-panel { margin-top: 20px; }
+    .comparison-panel { margin-top: var(--section-gap); }
+    .comparison-panel h2 { margin-bottom: 12px; }
     h2 { padding-left: 10px; border-left: 4px solid var(--accent); font-size: 1.05rem; }
   `],
 })

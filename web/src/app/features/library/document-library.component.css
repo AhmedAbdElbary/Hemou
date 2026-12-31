@@ -1,14 +1,14 @@
 .filters {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  padding: 16px;
-  margin-bottom: 16px;
+  gap: 12px;
+  padding: var(--panel-pad);
+  margin-bottom: var(--section-gap);
 }
 
 .search-input {
   width: 100%;
-  min-height: 46px;
+  min-height: 44px;
   font-size: 1rem;
 }
 
@@ -16,7 +16,7 @@
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-  gap: 8px;
+  gap: 12px;
 }
 
 .filters .btn[aria-expanded='true'] {
@@ -109,7 +109,8 @@ tbody tr.selected .title-cell {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin-top: 12px;
+  margin-top: 16px;
+  font-size: .875rem;
 }
 
 .state-msg {
