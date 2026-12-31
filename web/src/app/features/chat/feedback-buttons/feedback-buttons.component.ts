@@ -49,7 +49,7 @@ import { environment } from '../../../../environments/environment';
     }
   `,
   styles: [`
-    .feedback-bar { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.5rem; font-size: 0.8rem; }
+    .feedback-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem; font-size: 0.8rem; }
     .fb-btn, .fb-submit { padding: 0.2rem 0.5rem; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; cursor: pointer; }
     .fb-btn.selected { background: #e0f2fe; border-color: #0284c7; font-weight: 600; }
     .fb-status { color: #15803d; }

@@ -54,6 +54,7 @@ export class ChatComponent implements OnInit {
   // G2: Start with empty conversationId on first turn and reuse server-assigned ID from SSE.
   protected readonly conversationId = signal('');
   protected readonly conversations = signal<ConversationSummaryDto[]>([]);
+  protected readonly historyOpen = signal(false);
   protected readonly filter = signal<ChatFilterOptions>({});
   protected readonly activeCitation = signal<CitationEventDto | null>(null);
   protected readonly messages = signal<ChatMessage[]>([]);
@@ -64,9 +65,8 @@ export class ChatComponent implements OnInit {
 
   constructor() {
     afterRenderEffect(() => {
-      this.messages();
       const list = this.messageList().nativeElement;
-      list.scrollTop = list.scrollHeight;
+      list.scrollTop = this.messages().length ? list.scrollHeight : 0;
     });
   }
 
@@ -119,6 +119,7 @@ export class ChatComponent implements OnInit {
   }
 
   protected newChat(): void {
+    this.historyOpen.set(false);
     this.streamGeneration++;
     this.stop();
     this.isStreaming.set(false);
@@ -129,6 +130,7 @@ export class ChatComponent implements OnInit {
   }
 
   protected selectConversation(id: string): void {
+    this.historyOpen.set(false);
     if (!this.conversationService) {
       return;
     }

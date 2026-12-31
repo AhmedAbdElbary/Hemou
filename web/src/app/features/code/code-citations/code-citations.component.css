@@ -18,8 +18,8 @@
 }
 
 .code-citation-chip {
-  display: inline-flex;
-  align-items: center;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 0.25rem 0.6rem;
   border: 1px solid #a5b4fc;
   background: #eef2ff;

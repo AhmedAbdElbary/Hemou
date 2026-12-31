@@ -22,7 +22,9 @@
   border: 1px solid #93c5fd;
   background: #eff6ff;
   color: #1e40af;
-  border-radius: 999px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  text-align: left;
   font-size: 0.78rem;
   cursor: pointer;
 }

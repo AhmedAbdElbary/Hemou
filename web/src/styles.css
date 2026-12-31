@@ -125,3 +125,22 @@ button, input, select, textarea {
   border-radius: 99px;
   padding: 3px 9px;
 }
+
+/* Markdown is inserted at runtime, outside Angular's scoped component styles. */
+:is(.markdown-body, .markdown-preview) {
+  overflow-wrap: anywhere;
+}
+:is(.markdown-body, .markdown-preview) :first-child { margin-top: 0; }
+:is(.markdown-body, .markdown-preview) pre {
+  padding: 14px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--wash);
+}
+:is(.markdown-body, .markdown-preview) :not(pre) > code {
+  font-size: .9em;
+  background: var(--wash);
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+:is(.markdown-body, .markdown-preview) table { display: block; overflow: auto; }

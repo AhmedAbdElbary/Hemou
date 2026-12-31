@@ -51,7 +51,17 @@ test('M4: authenticated OIDC login, upload smoke, and SSE Bearer header', async 
   await signInWithMockOidc(page, 'doccontrol');
 
   // Upload smoke via Library
+  await page.setViewportSize({ width: 390, height: 780 });
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  await menu.click();
+  await expect(page.getByRole('link', { name: 'Review', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await menu.press('Enter');
   await page.locator('nav a[href="/library"]').click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('app-document-upload')).toBeVisible();
   await page.locator('app-document-upload input[type="file"]').setInputFiles({
     name: 'spec.md',
@@ -62,6 +72,7 @@ test('M4: authenticated OIDC login, upload smoke, and SSE Bearer header', async 
   expect(uploadAuthHeader).toMatch(/^Bearer /);
 
   // Chat SSE Bearer header assertion
+  await menu.click();
   await page.locator('nav a[href="/"]').click();
   await page.locator('.composer textarea').fill('Check pump P-101');
   await page.locator('.composer button.send').click();

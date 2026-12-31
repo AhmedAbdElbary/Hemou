@@ -1,4 +1,4 @@
-import { Component, inject, input, output } from '@angular/core';
+import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { ChatFilterOptions, ChatScope, normalizeScopes } from '../../../core/chat/chat-stream.service';
 import { I18nService } from '../../../core/i18n/i18n.service';
 
@@ -19,6 +19,11 @@ export class ChatFilterBarComponent {
 
   readonly filter = input<ChatFilterOptions>({});
   readonly filterChange = output<ChatFilterOptions>();
+  protected readonly expanded = signal(false);
+  protected readonly activeCount = computed(() => {
+    const { documentType, source, includeSuperseded } = this.filter();
+    return [documentType, source, includeSuperseded].filter(Boolean).length;
+  });
 
   protected isScopeSelected(scope: ChatScope): boolean {
     return normalizeScopes(this.filter().scopes).includes(scope);
