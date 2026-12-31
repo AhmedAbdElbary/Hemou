@@ -34,7 +34,7 @@ export interface UploadJobProgress {
       <p>{{ i18n.t('upload.dropHint') }}</p>
       <label class="upload-btn">
         {{ i18n.t('upload.chooseFile') }}
-        <input type="file" hidden (change)="onFileSelected($event)" />
+        <input type="file" class="file-input" (change)="onFileSelected($event)" />
       </label>
 
       @if (isUploading()) {
@@ -55,35 +55,55 @@ export interface UploadJobProgress {
   `,
   styles: `
     .upload-dropzone {
-      border: 2px dashed #cbd5e1;
-      border-radius: 8px;
-      padding: 1rem;
-      margin-bottom: 1rem;
-      background: #f8fafc;
+      border: 2px dashed #8fa3c4;
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      margin-bottom: 16px;
+      background: radial-gradient(#c5d2ea 1px, transparent 1px) 0 0 / 16px 16px, var(--paper);
+      overflow-wrap: anywhere;
+    }
+    .upload-dropzone h2 {
+      margin: 0;
+      font-size: 1rem;
+    }
+    .upload-dropzone p {
+      margin: 4px 0 10px;
+      color: var(--muted);
     }
     .upload-dropzone.drag-over {
-      border-color: #2563eb;
-      background: #eff6ff;
+      border-color: var(--accent);
+      background-color: var(--tint);
     }
     .upload-btn {
+      position: relative;
       display: inline-block;
-      padding: 0.4rem 0.8rem;
-      background: #1d4ed8;
+      padding: 8px 16px;
+      background: var(--accent);
       color: #fff;
-      border-radius: 6px;
+      border-radius: 8px;
+      font-weight: 600;
       cursor: pointer;
-      font-size: 0.875rem;
+    }
+    .upload-btn:focus-within {
+      outline: 3px solid var(--ink);
+      outline-offset: 2px;
+    }
+    .file-input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
     }
     .upload-feedback {
-      margin-top: 0.75rem;
+      margin-top: 12px;
       display: flex;
-      gap: 1.5rem;
+      flex-wrap: wrap;
+      gap: 4px 24px;
       font-size: 0.875rem;
     }
-    .upload-error {
-      margin-top: 0.5rem;
-      color: #b91c1c;
-      font-size: 0.875rem;
+    .upload-dropzone .upload-error {
+      margin: 8px 0 0;
+      color: var(--danger);
     }
   `,
 })

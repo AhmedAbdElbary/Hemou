@@ -1,147 +1,146 @@
 .detail-panel {
-  margin-top: 1.25rem;
-  border: 1px solid #d0d7de;
-  border-radius: 8px;
-  padding: 1rem;
-  background: #ffffff;
+  display: block;
+  margin-top: 20px;
+  padding: clamp(14px, 3vw, 24px);
+  border-top: 4px solid var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.detail-header,
+.header-actions,
+.badges,
+.chunk-card header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .detail-header {
-  display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
+  gap: 12px;
 }
 
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.35rem;
-}
-
-.badge,
-.pill,
-.conf-badge {
-  display: inline-block;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  background: #eaeef2;
-  color: #24292f;
+.detail-header h2 {
+  margin: 0 0 6px;
+  font-size: 1.25rem;
 }
 
 .badge.current,
 .conf-high {
-  background: #dafbe1;
-  color: #116329;
+  background: #e1f5e8;
+  color: #12602f;
+}
+
+.pill,
+.conf-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
 }
 
 .conf-med {
-  background: #fff8c5;
-  color: #7d4e00;
+  background: #fff3d1;
+  color: #744500;
 }
 
 .conf-low,
 .pill.pii {
-  background: #ffebe9;
-  color: #cf222e;
+  background: #fde8ea;
+  color: var(--danger);
 }
 
 .pill.corrected {
-  background: #ddf4ff;
-  color: #0969da;
+  background: var(--tint);
+  color: var(--accent);
 }
 
 .tabs {
   display: flex;
-  gap: 0.5rem;
-  margin: 1rem 0;
-  border-bottom: 1px solid #d0d7de;
-  padding-bottom: 0.5rem;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 16px 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .tabs button {
-  border: 1px solid transparent;
-  background: transparent;
-  padding: 0.35rem 0.75rem;
-  border-radius: 6px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
 
 .tabs button.active {
-  background: #0969da;
-  color: #fff;
+  border-bottom-color: var(--accent);
+  color: var(--ink);
 }
 
 .section {
-  margin-top: 1rem;
+  margin-top: 20px;
 }
 
-.meta-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
+.section h3 {
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
-.meta-table th,
-.meta-table td {
-  border-bottom: 1px solid #eaeef2;
-  padding: 0.45rem 0.5rem;
-  text-align: left;
-}
-
-.rev-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
+.rev-list,
+.chunks-list {
   display: grid;
-  gap: 0.35rem;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .rev-link {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  font: inherit;
   text-align: left;
-  background: #f6f8fa;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  padding: 0.4rem 0.65rem;
+  color: inherit;
   cursor: pointer;
 }
 
 .rev-link.active {
-  border-color: #0969da;
-  background: #ddf4ff;
+  border-color: var(--accent);
+  background: var(--tint);
 }
 
 .proc-grid {
   display: grid;
-  grid-template-columns: 160px 1fr;
-  gap: 0.35rem 0.75rem;
-  font-size: 0.9rem;
+  grid-template-columns: minmax(96px, 170px) minmax(0, 1fr);
+  gap: 6px 12px;
 }
 
-.chunks-list {
-  display: grid;
-  gap: 0.75rem;
+.proc-grid dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.proc-grid dd {
+  margin: 0;
 }
 
 .chunk-card {
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  padding: 0.75rem;
-  background: #f6f8fa;
-}
-
-.chunk-card header {
-  display: flex;
-  gap: 0.75rem;
-  font-size: 0.85rem;
-  margin-bottom: 0.4rem;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--wash);
 }
 
 .chunk-card pre {
-  margin: 0;
+  margin: 8px 0;
   white-space: pre-wrap;
   font-size: 0.85rem;
 }
@@ -151,5 +150,9 @@
 }
 
 .muted {
-  color: #57606a;
+  color: var(--muted);
+}
+
+.error-text {
+  color: var(--danger);
 }

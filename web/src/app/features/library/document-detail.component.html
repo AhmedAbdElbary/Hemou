@@ -1,4 +1,4 @@
-<aside class="detail-panel" aria-label="Document detail">
+<aside class="surface detail-panel" aria-label="Document detail">
   <div class="detail-header">
     <div>
       <h2>{{ detail().title }}</h2>
@@ -14,10 +14,10 @@
       </div>
     </div>
     <div class="header-actions">
-      <button type="button" class="preview-btn" (click)="previewOpen.set(true)">
+      <button type="button" class="btn primary preview-btn" (click)="previewOpen.set(true)">
         Preview
       </button>
-      <button type="button" class="download-btn" (click)="downloadRequested.emit(detail())">
+      <button type="button" class="btn download-btn" (click)="downloadRequested.emit(detail())">
         Download Original
       </button>
     </div>
@@ -54,6 +54,7 @@
       @if (detail().extractedFields.length === 0) {
         <p class="muted">No extracted fields recorded.</p>
       } @else {
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Extracted metadata">
         <table class="meta-table">
           <thead>
             <tr>
@@ -87,6 +88,7 @@
             }
           </tbody>
         </table>
+        </div>
       }
     </section>
 

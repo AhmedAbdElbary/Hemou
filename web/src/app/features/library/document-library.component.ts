@@ -224,6 +224,13 @@ export class DocumentLibraryComponent implements OnInit {
       });
   }
 
+  protected ariaSort(column: string): 'ascending' | 'descending' | null {
+    if (this.sortBy() !== column) {
+      return null;
+    }
+    return this.sortDirection() === 'asc' ? 'ascending' : 'descending';
+  }
+
   protected formatBytes(bytes: number): string {
     if (bytes < 1024) {
       return `${bytes} B`;

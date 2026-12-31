@@ -1,10 +1,13 @@
-<section class="jobs-page">
-  <header class="page-header">
-    <h1>Ingestion Jobs</h1>
-    <button type="button" class="refresh-btn" (click)="loadJobs()">Refresh</button>
+<section class="workspace jobs-page">
+  <header class="page-heading">
+    <div>
+      <h1>Ingestion Jobs</h1>
+      <p>Start source syncs and follow their progress.</p>
+    </div>
+    <button type="button" class="btn refresh-btn" (click)="loadJobs()">Refresh</button>
   </header>
 
-  <div class="actions-bar">
+  <div class="surface actions-bar">
     <input
       type="text"
       class="source-input"
@@ -13,14 +16,14 @@
       (input)="onSourceInput($event)"
       aria-label="Source name" />
 
-    <button type="button" class="start-sync-btn" (click)="startSync()">Start Sync</button>
+    <button type="button" class="btn primary start-sync-btn" (click)="startSync()">Start Sync</button>
 
     <label class="checkbox-label">
       <input type="checkbox" [checked]="onlyOutdated()" (change)="onOnlyOutdatedChange($event)" />
       Only outdated
     </label>
 
-    <button type="button" class="reprocess-btn" (click)="reprocess()">Reprocess</button>
+    <button type="button" class="btn reprocess-btn" (click)="reprocess()">Reprocess</button>
   </div>
 
   @if (statusMessage(); as msg) {
@@ -36,7 +39,7 @@
   } @else if (jobs().length === 0) {
     <p class="state-msg empty">No ingestion jobs yet.</p>
   } @else {
-    <div class="table-wrap">
+    <div class="surface table-scroll table-wrap" tabindex="0" role="region" aria-label="Ingestion jobs table">
       <table>
         <thead>
           <tr>
@@ -59,7 +62,7 @@
             <tr>
               <td>{{ job.source }}</td>
               <td>{{ job.kind }}</td>
-              <td>{{ job.status }}</td>
+              <td><span class="badge" [attr.data-status]="job.status">{{ job.status }}</span></td>
               <td>{{ job.discovered }}</td>
               <td>{{ job.processed }}</td>
               <td>{{ job.skipped }}</td>
