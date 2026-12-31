@@ -179,10 +179,11 @@ public sealed class ExternalAiSecurityTests
             var logScrubber = new SensitiveLogScrubbingProcessor();
             var activityScrubber = new SensitiveDataScrubbingProcessor();
 
+            using var activitySource = new ActivitySource("Hemou.Security.Tests");
             var capturedActivities = new List<Activity>();
             using var listener = new ActivityListener
             {
-                ShouldListenTo = _ => true,
+                ShouldListenTo = source => ReferenceEquals(source, activitySource),
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = activity =>
                 {
@@ -192,7 +193,6 @@ public sealed class ExternalAiSecurityTests
             };
             ActivitySource.AddActivityListener(listener);
 
-            using var activitySource = new ActivitySource("Hemou.Security.Tests");
             using (var activity = activitySource.StartActivity("external-ai-call"))
             {
                 activity?.SetTag("http.request.header.authorization", $"Bearer {sentinel}");
@@ -204,14 +204,12 @@ public sealed class ExternalAiSecurityTests
                 }));
             }
 
-            foreach (var act in capturedActivities)
-            {
-                foreach (var tag in act.TagObjects)
+            var capturedActivity = Assert.Single(capturedActivities);
+            foreach (var tag in capturedActivity.TagObjects)
+                Assert.DoesNotContain(sentinel, tag.Value?.ToString() ?? string.Empty, StringComparison.Ordinal);
+            foreach (var evt in capturedActivity.Events)
+                foreach (var tag in evt.Tags)
                     Assert.DoesNotContain(sentinel, tag.Value?.ToString() ?? string.Empty, StringComparison.Ordinal);
-                foreach (var evt in act.Events)
-                    foreach (var tag in evt.Tags)
-                        Assert.DoesNotContain(sentinel, tag.Value?.ToString() ?? string.Empty, StringComparison.Ordinal);
-            }
 
             // Simulate failing external HTTP call with sentinel in request header & query
             var handler = new EchoFailHandler();
